@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
+from contextlib import contextmanager
 import mimetypes
 import sys
 import threading
@@ -35,7 +37,7 @@ def json_bytes(payload: dict) -> bytes:
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "YanhuWorkbench/0.4"
+    server_version = "YanhuWorkbench/0.5"
     protocol_version = "HTTP/1.1"
 
     # ---------- 基础工具 ----------
@@ -63,24 +65,64 @@ class Handler(BaseHTTPRequestHandler):
     def send_error_json(self, status: int, message: str) -> None:
         self.send_json(status, {"ok": False, "error": message})
 
-    def read_body(self) -> bytes:
-        length = int(self.headers.get("Content-Length") or 0)
-        if length <= 0:
-            return b""
-        if length > config.MAX_UPLOAD_BYTES:
-            raise media.MediaError(f"请求体超过 {config.MAX_UPLOAD_BYTES // (1024 * 1024)}MB 上限")
-        chunks = []
-        remaining = length
-        while remaining > 0:
-            chunk = self.rfile.read(min(remaining, 1024 * 256))
-            if not chunk:
-                break
-            chunks.append(chunk)
-            remaining -= len(chunk)
-        return b"".join(chunks)
+    def parse_request(self):
+        if not super().parse_request():
+            return False
+        host = self.headers.get("Host", "")
+        allowed = {f"{name}:{self.server.server_port}" for name in ("127.0.0.1", "localhost")}
+        if self.server.server_port == 80:
+            allowed.update(("127.0.0.1", "localhost"))
+        origin = self.headers.get("Origin")
+        if host.lower() not in allowed or (origin and origin.lower() != "http://" + host.lower()):
+            self.close_connection = True
+            self.send_error_json(403, "请从本机工作台访问")
+            return False
+        return True
+
+    def body_length(self, limit):
+        self.close_connection = True
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            raise media.MediaError("请求长度无效")
+        if self.headers.get("Transfer-Encoding") or not 0 <= length <= limit:
+            raise media.MediaError(f"请求长度无效或超过 {limit // (1024 * 1024)} MiB")
+        return length
+
+    @contextmanager
+    def uploaded_file(self):
+        remaining = self.body_length(config.MAX_UPLOAD_BYTES)
+        if not remaining:
+            raise media.MediaError("上传内容为空")
+        with tempfile.TemporaryDirectory(dir=config.WORK) as tmp:
+            source = Path(tmp) / "upload"
+            with source.open("wb") as output:
+                while remaining:
+                    chunk = self.rfile.read(min(remaining, 256 * 1024))
+                    if not chunk:
+                        raise media.MediaError("上传中断，请重试")
+                    output.write(chunk)
+                    remaining -= len(chunk)
+            yield source
+
+    def send_file(self, path, mime, extra=None):
+        with path.open("rb") as source:
+            self.send_response(200)
+            self.send_header("Content-Type", mime)
+            self.send_header("Content-Length", str(path.stat().st_size))
+            for key, value in (extra or {}).items():
+                self.send_header(key, value)
+            self.end_headers()
+            try:
+                shutil.copyfileobj(source, self.wfile, 256 * 1024)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
 
     def read_json(self) -> dict:
-        raw = self.read_body()
+        length = self.body_length(4 * 1024 * 1024)
+        raw = self.rfile.read(length)
+        if len(raw) != length:
+            raise media.MediaError("请求体不完整")
         if not raw:
             return {}
         try:
@@ -117,16 +159,19 @@ class Handler(BaseHTTPRequestHandler):
                 mime = self.headers.get("Content-Type", "").split(";")[0]
                 if mime not in {"video/webm", "video/mp4"}:
                     raise media.MediaError("录屏格式需为 WebM 或 MP4")
-                with tempfile.TemporaryDirectory(prefix="yanhu-capture-") as tmp:
-                    source = Path(tmp) / "input"
-                    source.write_bytes(self.read_body())
+                with self.uploaded_file() as source:
+                    tmp = source.parent
                     target = Path(tmp) / ("take.mp4" if mime == "video/mp4" else "take.webm")
                     media.run([config.FFMPEG, "-v", "error", "-i", str(source), "-map", "0:v:0",
                                "-map", "0:a:0?", "-c", "copy", str(target)])
-                    return self._send(200, target.read_bytes(), mime)
+                    return self.send_file(target, mime)
             if path == "/api/offline-transcript":
                 model = self.headers.get("X-Whisper-Model", "Basic")
-                return self.send_json(200, offline_speech.transcribe(self.read_body(), model))
+                with self.uploaded_file() as source:
+                    return self.send_json(200, offline_speech.transcribe(source, model))
+            if path == "/api/waveform":
+                with self.uploaded_file() as source:
+                    return self.send_json(200, {"peaks": media.waveform(source)})
             if path == "/api/analyze":
                 return self.post_analyze()
             if path == "/api/script":
@@ -146,11 +191,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error_json(500, f"服务异常：{exc}")
 
     def do_OPTIONS(self) -> None:  # noqa: N802
-        self._send(204, b"", "text/plain", {
-            "Access-Control-Allow-Origin": "*",
-            "Access-Control-Allow-Headers": "*",
-            "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
-        })
+        self._send(204, b"", "text/plain")
 
     # ---------- 静态资源 ----------
 
@@ -187,13 +228,14 @@ class Handler(BaseHTTPRequestHandler):
             "ffmpegPath": config.FFMPEG,
             "font": bool(config.find_font()),
             "render": bool(config.FFMPEG),
-            "version": "0.4.0",
+            "version": "0.5.0",
         }
 
     def post_analyze(self) -> None:
         filename = unquote(self.headers.get("X-Filename", "upload.mp4"))
         context = unquote(self.headers.get("X-Project-Context", ""))[:1000]
-        result = analyze_mod.analyze(self.read_body(), filename, context)
+        with self.uploaded_file() as source:
+            result = analyze_mod.analyze(source, filename, context)
         return self.send_json(200, result)
 
     def post_script(self) -> None:
@@ -227,7 +269,8 @@ class Handler(BaseHTTPRequestHandler):
         filename = unquote(self.headers.get("X-Filename", "clip.mp4"))
         if not session or not asset:
             raise media.MediaError("缺少会话或素材标识")
-        result = render.save_upload(session, asset, filename, self.read_body())
+        with self.uploaded_file() as source:
+            result = render.save_upload(session, asset, filename, source)
         result["ok"] = True
         return self.send_json(200, result)
 
@@ -253,10 +296,9 @@ class Handler(BaseHTTPRequestHandler):
             output = render.output_path(job_id)
             if not output:
                 return self.send_error_json(404, "成片尚未生成")
-            data = output.read_bytes()
             # HTTP 头只能携带 ASCII，中文文件名必须走 RFC 5987 的 filename*
             encoded = quote(f"盐火成片-{job_id}.mp4")
-            return self._send(200, data, "video/mp4", {
+            return self.send_file(output, "video/mp4", {
                 "Content-Disposition": f"attachment; filename=\"yanhu-{job_id}.mp4\"; filename*=UTF-8''{encoded}",
             })
         job = render.get(job_id)
@@ -278,7 +320,7 @@ def presets_payload() -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description="盐火 AI 宣传视频工作台")
     parser.add_argument("--port", type=int, default=config.DEFAULT_PORT)
-    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--host", choices=["127.0.0.1", "localhost"], default="127.0.0.1")
     parser.add_argument("--open", action="store_true", help="启动后自动打开浏览器")
     parser.add_argument("--verbose", action="store_true")
     args = parser.parse_args()
@@ -302,14 +344,14 @@ def main() -> None:
     httpd.daemon_threads = True
 
     print("=" * 58)
-    print("  盐火 · AI 宣传视频剪辑工作台  v0.4")
+    print("  盐火 · AI 宣传视频剪辑工作台  v0.5")
     print("=" * 58)
     print(f"  地址      {url}")
     print(f"  内容引擎  {state['engine']}（{state['reason']}）")
     print(f"  ffmpeg    {config.FFMPEG or '未找到（MP4 渲染与语义分析不可用）'}")
     print(f"  字幕字体  {config.find_font() or '未找到中文字体'}")
     if removed:
-        print(f"  已清理    {removed} 个过期渲染任务")
+        print(f"  已清理    {removed} 个过期素材会话或渲染任务")
     print("  Ctrl+C 退出")
     print("=" * 58, flush=True)
 

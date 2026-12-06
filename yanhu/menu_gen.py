@@ -348,6 +348,6 @@ def build(brand: dict, store: dict, dishes: list[dict]) -> dict:
         )
 
     skeleton["structure"] = diagnose(skeleton["items"], dishes)
-    skeleton["engine"] = "openai"
+    skeleton["engine"] = "remote"
     skeleton["matched"] = len(incoming) >= len(skeleton["items"]) and len(by_name) > 0
     return skeleton

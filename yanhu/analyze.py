@@ -48,24 +48,14 @@ MOCK_TRANSCRIPT = {
 }
 
 
-def analyze(data: bytes, filename: str, context: str = "") -> dict:
+def analyze(video: Path, filename: str, context: str = "") -> dict:
     media.ensure_tools()
-    if not data:
-        raise media.MediaError("上传内容为空")
-    if len(data) > config.MAX_UPLOAD_BYTES:
-        raise media.MediaError(f"单个素材不能超过 {config.MAX_UPLOAD_BYTES // (1024 * 1024)}MB")
-
     state = config.llm_state()
     if not config.MOCK and not config.API_KEY:
-        raise media.MediaError("尚未配置 OPENAI_API_KEY（可设置 YANHU_AI_MOCK=1 使用联调模式）")
+        raise media.MediaError("尚未配置 AI_API_KEY（可设置 YANHU_AI_MOCK=1 使用联调模式）")
 
     with tempfile.TemporaryDirectory(prefix="yanhu-ai-") as tmp:
         directory = Path(tmp)
-        suffix = Path(filename).suffix.lower() or ".mp4"
-        if suffix not in {".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi"}:
-            suffix = ".mp4"
-        video = directory / f"source{suffix}"
-        video.write_bytes(data)
         duration = media.duration_of(video)
         frames = media.extract_frames(video, directory, duration)
         if not frames:
@@ -103,7 +93,7 @@ def analyze(data: bytes, filename: str, context: str = "") -> dict:
             except llm.LLMError as exc:
                 audio_note = f"云端转写未完成（{exc}），可在「按原声选段」识别离线字幕"
                 transcript = {"text": "", "segments": [], "language": "unknown"}
-            engine = "openai"
+            engine = "remote"
 
     return {
         "ok": True,

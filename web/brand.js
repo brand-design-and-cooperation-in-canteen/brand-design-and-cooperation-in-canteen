@@ -96,19 +96,26 @@ window.YH = window.YH || {};
 
   function renderStores() {
     if (!els.storeTabs) return;
-    els.storeTabs.innerHTML = state.stores.map(store => `
-      <button type="button" class="store-tab ${store.id === state.currentStoreId ? "is-active" : ""}" data-id="${store.id}">
-        <b>${store.name || "未命名门店"}</b>
-        <small>${store.city || ""}${store.district || ""} · ${(store.signature || []).length} 道招牌</small>
-      </button>`).join("");
-    els.storeTabs.querySelectorAll(".store-tab").forEach(node => {
+    els.storeTabs.replaceChildren();
+    for (const store of state.stores) {
+      const node = document.createElement("button");
+      node.type = "button";
+      node.className = "store-tab";
+      node.classList.toggle("is-active", store.id === state.currentStoreId);
+      node.dataset.id = store.id;
+      const name = document.createElement("b");
+      const detail = document.createElement("small");
+      name.textContent = store.name || "未命名门店";
+      detail.textContent = (store.city || "") + (store.district || "") + " · " + (store.signature || []).length + " 道招牌";
+      node.append(name, detail);
+      els.storeTabs.append(node);
       node.addEventListener("click", () => {
         state.currentStoreId = node.dataset.id;
         renderStores();
         persist();
         toast("已切换到 " + currentStore().name);
       });
-    });
+    }
     const store = currentStore();
     els.storeName.value = store.name || "";
     els.storeCity.value = `${store.city || ""}${store.district ? " " + store.district : ""}`;

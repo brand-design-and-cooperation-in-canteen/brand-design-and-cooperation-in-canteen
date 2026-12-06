@@ -377,7 +377,7 @@ def build(brief: dict, brand: dict, store: dict) -> dict:
         if incoming:
             skeleton["checklist"] = incoming[:8]
 
-    skeleton["engine"] = "openai"
+    skeleton["engine"] = "remote"
     skeleton["compliance"] = scan_compliance(
         " ".join([skeleton["hook"], skeleton["voiceover"], *skeleton["captions"]])
     )

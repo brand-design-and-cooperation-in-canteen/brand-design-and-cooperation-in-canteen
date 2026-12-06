@@ -22,23 +22,44 @@ TOOLS = ROOT / ".tools"
 for _directory in (WORK, SESSIONS, RENDERS):
     _directory.mkdir(parents=True, exist_ok=True)
 
-MAX_UPLOAD_BYTES = 800 * 1024 * 1024
+MAX_UPLOAD_BYTES = 200 * 1024 * 1024
+
+
+AI_ALIASES = {
+    "AI_API_KEY": "OPENAI_API_KEY", "AI_BASE_URL": "OPENAI_BASE_URL",
+    "AI_TEXT_MODEL": "YANHU_TEXT_MODEL", "AI_VISION_MODEL": "YANHU_VISION_MODEL",
+    "AI_TRANSCRIBE_MODEL": "YANHU_TRANSCRIBE_MODEL",
+}
+
+for current, legacy in AI_ALIASES.items():
+    if os.getenv(legacy) and not os.getenv(current):
+        os.environ[current] = os.environ[legacy]
+
+
+def setting(name, default=""):
+    return os.getenv(name) or os.getenv(AI_ALIASES[name]) or default
 
 
 def load_settings(path):
     if not path.is_file():
         return
+    values = {}
     for line in path.read_text(encoding="utf-8-sig").splitlines():
         key, sep, value = line.strip().partition("=")
         key = key.strip()
-        if sep and key in {"OPENAI_API_KEY", "OPENAI_BASE_URL", "YANHU_TEXT_MODEL",
+        if sep and key in set(AI_ALIASES) | {"OPENAI_API_KEY", "OPENAI_BASE_URL", "YANHU_TEXT_MODEL",
                            "YANHU_TRANSCRIBE_MODEL", "YANHU_VISION_MODEL", "YANHU_AI_MOCK",
                            "YANHU_FFMPEG", "YANHU_FFPROBE", "YANHU_FONT", "YANHU_PORT"}:
             value = value.strip()
             if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
                 value = value[1:-1]
             if value:
-                os.environ.setdefault(key, value)
+                values[key] = value
+    for current, legacy in AI_ALIASES.items():
+        if current not in values and legacy in values:
+            values[current] = values[legacy]
+    for key, value in values.items():
+        os.environ.setdefault(key, value)
 
 
 def normalize_base(value):
@@ -52,13 +73,13 @@ def normalize_base(value):
 load_settings(ROOT / ".env.local")
 load_settings(ROOT / ".env")
 
-VISION_MODEL = os.getenv("YANHU_VISION_MODEL", "gpt-4.1-mini")
-TRANSCRIBE_MODEL = os.getenv("YANHU_TRANSCRIBE_MODEL", "whisper-1")
-TEXT_MODEL = os.getenv("YANHU_TEXT_MODEL", "gpt-4.1-mini")
+VISION_MODEL = setting("AI_VISION_MODEL", "gpt-4.1-mini")
+TRANSCRIBE_MODEL = setting("AI_TRANSCRIBE_MODEL", "whisper-1")
+TEXT_MODEL = setting("AI_TEXT_MODEL", "gpt-4.1-mini")
 
-API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
-API_BASE = normalize_base(os.getenv("OPENAI_BASE_URL", ""))
-endpoint_path = urlsplit(os.getenv("OPENAI_BASE_URL", "").strip()).path.rstrip("/")
+API_KEY = setting("AI_API_KEY", "").strip()
+API_BASE = normalize_base(setting("AI_BASE_URL", ""))
+endpoint_path = urlsplit(setting("AI_BASE_URL", "").strip()).path.rstrip("/")
 API_ROUTE = next((suffix for suffix in ("/responses", "/messages")
                   if endpoint_path.endswith(suffix)), "/chat/completions")
 MOCK = os.getenv("YANHU_AI_MOCK", "").lower() in {"1", "true", "yes"}
@@ -83,7 +104,6 @@ def _candidates(name: str) -> list[str]:
         str(TOOLS / "ffmpeg" / "bin" / exe),
         str(TOOLS / exe),
         shutil.which(name) or "",
-        r"C:/Program Files/Tracktion/Waveform 14/" + exe,
         r"C:/ffmpeg/bin/" + exe,
         r"C:/ProgramData/chocolatey/bin/" + exe,
         f"/usr/bin/{name}",
@@ -125,5 +145,5 @@ def llm_state() -> dict:
     if MOCK:
         return {"engine": "mock", "configured": True, "reason": "YANHU_AI_MOCK=1，语义结果为模拟数据"}
     if API_KEY:
-        return {"engine": "openai", "configured": True, "reason": f"已连接 {API_BASE}"}
-    return {"engine": "local", "configured": False, "reason": "未配置 OPENAI_API_KEY，使用本地内容引擎"}
+        return {"engine": "remote", "configured": True, "reason": f"已连接 {API_BASE}"}
+    return {"engine": "local", "configured": False, "reason": "未配置 AI_API_KEY，使用本地内容引擎"}

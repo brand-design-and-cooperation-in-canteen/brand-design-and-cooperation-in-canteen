@@ -46,25 +46,34 @@ def session_dir(session: str) -> Path:
     return directory
 
 
-def save_upload(session: str, asset_id: str, filename: str, data: bytes) -> dict:
+def save_upload(session: str, asset_id: str, filename: str, data: Path | bytes) -> dict:
     """保存前端上传的素材，返回探测信息。"""
-    if not data:
+    size = len(data) if isinstance(data, bytes) else data.stat().st_size
+    if not size:
         raise media.MediaError("上传内容为空")
-    if len(data) > config.MAX_UPLOAD_BYTES:
+    if size > config.MAX_UPLOAD_BYTES:
         raise media.MediaError(f"单个素材不能超过 {config.MAX_UPLOAD_BYTES // (1024 * 1024)}MB")
 
     directory = session_dir(session)
     suffix = Path(filename).suffix.lower() or ".mp4"
-    if suffix not in {".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi"}:
+    if suffix not in {".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi", ".mp3", ".wav", ".aac", ".m4a", ".ogg", ".flac"}:
         suffix = ".mp4"
     target = directory / "media" / f"{_safe(asset_id, 40)}{suffix}"
-    target.write_bytes(data)
-
-    info = media.probe(target)
+    staging = directory / uuid.uuid4().hex
+    try:
+        if isinstance(data, bytes):
+            staging.write_bytes(data)
+        else:
+            data.replace(staging)
+        info = media.probe(staging)
+        staging.replace(target)
+        directory.touch()
+    finally:
+        staging.unlink(missing_ok=True)
     return {
         "assetId": asset_id,
         "path": target.name,
-        "bytes": len(data),
+        "bytes": size,
         "duration": info["duration"],
         "width": info["width"],
         "height": info["height"],
@@ -103,6 +112,7 @@ def build_command(payload: dict, job_dir: Path) -> tuple[list[str], float]:
 
     width, height = RATIOS.get(payload.get("ratio") or "9:16", RATIOS["9:16"])
     session = session_dir(payload.get("session") or "")
+    session.touch()
     inputs: list[str] = []
     filters: list[str] = []
     concat_parts: list[str] = []
@@ -125,16 +135,32 @@ def build_command(payload: dict, job_dir: Path) -> tuple[list[str], float]:
             continue
 
         inputs.extend(["-i", str(source)])
+        focus = {"left": 0, "right": 1}.get(clip.get("focus"), 0.5)
+        frame = clip.get("frame")
+        if frame in ("fill", "push"):
+            framing = (f"scale={width}:{height}:force_original_aspect_ratio=increase,"
+                       f"crop={width}:{height}:(iw-ow)*{focus}:(ih-oh)/2")
+        else:
+            framing = (f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
+                       f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black")
+        effects = ""
+        if frame == "push":
+            progress = f"min(on/{max(1, round(min(duration, 1) * 30))},1)"
+            zoom = f"1+0.5*{progress}*{progress}*(3-2*{progress})"
+            effects += (f",zoompan=z='{zoom}':x='(iw-iw/zoom)*{focus}':"
+                        f"y='(ih-ih/zoom)/2':d=1:s={width}x{height}:fps=30")
+        if clip.get("transition") == "fade":
+            fade = min(0.3, duration / 2)
+            effects += f",fade=in:st=0:d={fade:.4f},fade=out:st={duration-fade:.4f}:d={fade:.4f}"
+        volume = min(100, max(0, float(clip.get("volume", 100)))) / 100
         filters.append(
             f"[{index}:v]trim=start={start:.3f}:end={start + duration:.3f},"
-            f"setpts=PTS-STARTPTS,scale={width}:{height}:force_original_aspect_ratio=decrease,"
-            f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black,"
-            f"setsar=1,fps=30,format=yuv420p[v{index}]"
+            f"setpts=PTS-STARTPTS,{framing},setsar=1,fps=30{effects},format=yuv420p[v{index}]"
         )
         if info["hasAudio"]:
             filters.append(
                 f"[{index}:a]atrim=start={start:.3f}:end={start + duration:.3f},"
-                f"asetpts=PTS-STARTPTS,aresample=48000,"
+                f"asetpts=PTS-STARTPTS,aresample=48000,volume={volume},"
                 f"aformat=sample_fmts=fltp:channel_layouts=stereo[a{index}]"
             )
         else:
@@ -155,6 +181,27 @@ def build_command(payload: dict, job_dir: Path) -> tuple[list[str], float]:
     if payload.get("cleanSpeech") is True:
         filters.append("[acat]highpass=f=65,afftdn=nr=6,dynaudnorm=f=150:g=7[clean]")
         audio_label = "clean"
+
+    music = payload.get("music")
+    if music:
+        music_id = _safe(music.get("asset"), 40)
+        source = next((session / "media").glob(f"{music_id}.*"), None)
+        if source is None:
+            raise media.MediaError("配乐素材缺失，请重新导入")
+        info = media.probe(source)
+        length = min(total, info["duration"])
+        if not info["hasAudio"] or length <= 0:
+            raise media.MediaError("配乐没有可用音轨")
+        audio_index = len(inputs) // 2
+        inputs.extend(["-i", str(source)])
+        gain = min(100, max(0, float(music.get("gain", 25)))) / 100
+        chain = f"[{audio_index}:a]atrim=duration={length:.4f},asetpts=PTS-STARTPTS,aresample=48000,volume={gain}"
+        if music.get("fade"):
+            fade = min(.6, length / 2)
+            chain += f",afade=in:d={fade:.4f},afade=out:st={length-fade:.4f}:d={fade:.4f}"
+        filters.append(chain + "[music]")
+        filters.append(f"[{audio_label}][music]amix=inputs=2:duration=first:normalize=0[mixed]")
+        audio_label = "mixed"
 
     font = _font_for_job(job_dir)
     label = "vcat"
@@ -298,11 +345,17 @@ def cleanup(max_age_hours: float = 12.0) -> int:
     """清理过期的渲染产物，避免本地磁盘无限增长。"""
     removed = 0
     deadline = time.time() - max_age_hours * 3600
-    for directory in config.RENDERS.iterdir() if config.RENDERS.exists() else []:
-        try:
-            if directory.is_dir() and directory.stat().st_mtime < deadline:
-                shutil.rmtree(directory, ignore_errors=True)
-                removed += 1
-        except OSError:
-            continue
+    for cache in (config.RENDERS, config.SESSIONS):
+        for directory in cache.iterdir():
+            try:
+                if directory.is_symlink() or not directory.is_dir():
+                    continue
+                media_dir = directory / "media"
+                latest = max(directory.stat().st_mtime,
+                             media_dir.stat().st_mtime if media_dir.exists() else 0)
+                if latest < deadline:
+                    shutil.rmtree(directory)
+                    removed += 1
+            except OSError:
+                continue
     return removed

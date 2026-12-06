@@ -29,18 +29,14 @@ def available_models():
     return [name for name in MODELS if model_file(name).is_file()]
 
 
-def transcribe(data, name):
+def transcribe(source, name):
     if name not in available_models():
         raise media.MediaError("所选离线模型或运行组件不可用")
-    if not data:
-        raise media.MediaError("请先选择视频文件")
     if not INFERENCE_SLOT.acquire(blocking=False):
         raise media.MediaError("本机正在识别另一段原声，请稍后重试")
     try:
         with tempfile.TemporaryDirectory(prefix="yanhu-speech-") as tmp:
             work = Path(tmp)
-            source = work / "source"
-            source.write_bytes(data)
             info = media.probe(source)
             if not info["hasAudio"]:
                 raise media.MediaError("素材没有音轨")

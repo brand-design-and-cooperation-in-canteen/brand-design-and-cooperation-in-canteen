@@ -66,6 +66,8 @@
     updateMeta();
   });
 
+  document.addEventListener("yh:reset-upload-cache", () => state.uploaded.clear());
+
   async function upload(assetId, file, name) {
     if (state.uploaded.has(assetId)) return state.uploaded.get(assetId);
     log(`上传素材：${name}`);
@@ -109,12 +111,15 @@
         await upload(assetId, asset.file, asset.name);
       }
 
+      const music = bridge.getMusic();
+      if (music) await upload(music.id, music.file, music.file.name);
       const payload = {
+        music: music && {asset: music.id, gain: music.gain, fade: music.fade},
         session: state.session,
         ratio: els.ratio.value,
         watermark: els.watermark.value.trim(),
         cleanSpeech: document.querySelector("#speechClean").checked,
-        clips: clips.map(clip => ({ asset: clip.assetId, start: clip.start, end: clip.end })),
+        clips: clips.map(clip => ({ asset: clip.assetId, start: clip.start, end: clip.end, frame: clip.frame, focus: clip.focus, transition: clip.transition, volume: clip.volume })),
         subtitles: els.subtitles.checked ? bridge.getSubtitles() : [],
         title: bridge.getProjectTitle()
       };
@@ -163,6 +168,7 @@
           return;
         }
         if (job.status === "error") {
+          state.uploaded.clear();
           log("失败：" + job.message);
           els.progressText.textContent = "渲染失败：" + job.message;
           toast("渲染失败：" + job.message);

@@ -37,12 +37,14 @@
       <main>
         <header class="topbar">
           <div>
-            <span class="eyebrow">WJ-2026-07 · 全流程版 v0.4</span>
+            <span class="eyebrow">WJ-2026-07 · 全流程版 v0.5</span>
             <h1>餐饮品牌内容生产工作台</h1>
           </div>
           <div class="top-actions">
             <span id="saveState" class="save-state">已自动保存</span>
             <button id="newProjectBtn" class="button ghost">新建项目</button>
+            <button id="saveCut" class="button ghost">保存本机剪辑</button>
+            <button id="openCut" class="button ghost">恢复本机剪辑</button>
             <button id="exportBtn" class="button dark">导出项目 JSON</button>
           </div>
         </header>
@@ -149,10 +151,15 @@
                 <button id="captureScreen" class="button ghost" type="button">录制屏幕</button>
                 <input id="fileInput" type="file" accept="video/*" multiple hidden />
               </div>
+              <div class="speech-controls recording-options">
+                <label><input type="checkbox" id="captureMic"> 录制麦克风旁白</label>
+                <label><input type="checkbox" id="captureDelay"> 录前倒数 3 秒</label>
+                <button type="button" id="pauseCapture" class="button ghost" hidden>暂停录制</button>
+              </div>
               <label id="dropZone" class="drop-zone" for="fileInput">
                 <span>⇧</span>
                 <b>拖入视频片段</b>
-                <small>支持浏览器可播放的 MP4、WebM、MOV</small>
+                <small>支持浏览器可播放的 MP4、WebM、MOV，单个文件上限 200 MiB</small>
               </label>
               <div id="assetGrid" class="asset-grid"></div>
               <section class="speech-panel" aria-labelledby="speechHeading">
@@ -177,6 +184,7 @@
             <div><span class="section-no">03</span><h2>让 AI 粗剪，人来做决定</h2></div>
             <div class="heading-actions">
               <button id="autoCutBtn" class="button primary">✦ 根据内容智能成片</button>
+              <button id="storyOrder" class="button ghost">按剧本角色排序</button>
               <button id="clearTimelineBtn" class="button ghost">清空时间线</button>
             </div>
           </div>
@@ -245,6 +253,15 @@
               <div class="track-row">
                 <div class="track-label"><b>T1</b><small>字幕</small></div>
                 <div id="captionTrack" class="track caption-track"><span>尚未生成字幕轨</span></div>
+              </div>
+              <div class="music-track">
+                <strong>配乐轨</strong>
+                <label class="button ghost" for="musicFile">导入配乐</label>
+                <input id="musicFile" type="file" accept="audio/*" hidden>
+                <span id="musicName">未导入</span>
+                <label>音量 <input id="musicGain" type="range" min="0" max="100" value="25"></label>
+                <label><input id="musicFade" type="checkbox" checked> 首尾淡化</label>
+                <button id="removeMusic" class="button ghost" disabled>移除</button>
               </div>
               <div id="clipInspector" class="clip-inspector hidden"></div>
               <div class="timeline-hint"><span>拖拽片段可排序 · 点击片段定位播放头 · 空格播放/暂停 · Ctrl+Z 撤销</span><label>时间线缩放 <input id="timelineZoom" type="range" min="16" max="60" value="28" /></label></div>

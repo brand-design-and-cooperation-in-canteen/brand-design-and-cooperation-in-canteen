@@ -116,3 +116,34 @@ def extract_audio(video: Path, directory: Path) -> Path | None:
     except MediaError:
         return None
     return target if target.exists() and target.stat().st_size > 200 else None
+
+
+def waveform(source: Path) -> list[float]:
+    """从单声道 PCM 分块读取并计算最多 240 个峰值。"""
+    import array
+    import math
+
+    info = probe(source)
+    if not info["hasAudio"]:
+        return []
+    target = source.parent / "envelope.raw"
+    run([config.FFMPEG, "-v", "error", "-i", str(source), "-map", "0:a:0",
+         "-ac", "1", "-ar", "8000", "-f", "s16le", str(target)])
+    samples = target.stat().st_size // 2
+    width = max(1, math.ceil(samples / 240))
+    peaks = []
+    with target.open("rb") as stream:
+        remaining = samples
+        while remaining:
+            count = min(width, remaining)
+            todo = count
+            peak = 0
+            while todo:
+                block = array.array("h")
+                take = min(todo, 8192)
+                block.frombytes(stream.read(take * 2))
+                peak = max(peak, abs(min(block)), max(block))
+                todo -= take
+            peaks.append(round(peak / 32768, 4))
+            remaining -= count
+    return peaks

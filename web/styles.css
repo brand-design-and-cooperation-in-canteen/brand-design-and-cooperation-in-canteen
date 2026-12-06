@@ -392,3 +392,18 @@ h1 { margin: 7px 0 0; font-family: STKaiti, KaiTi, serif; font-size: clamp(23px,
 .speech-row { margin-top: .5rem; }
 .speech-row input { flex: 1 1 12rem; }
 .speech-panel p, .speech-row small { font-size: .85rem; }
+
+.recording-options { padding: 8px 14px; flex-wrap: wrap; }
+.recording-options label { display: inline-flex; gap: 4px; align-items: center; }
+#pauseCapture[hidden] { display: none; }
+.clip-inspector { flex-wrap: wrap; }
+.clip-inspector select { max-width: 12em; }
+
+.music-track { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px; border-top: 1px solid #d9cdbd; }
+.music-track label { display: inline-flex; align-items: center; gap: 5px; }
+#musicName { overflow-wrap: anywhere; }
+
+.trim-handle { position: absolute; z-index: 2; top: 0; bottom: 0; width: 7px; cursor: ew-resize; touch-action: none; background: rgba(255,255,255,.35); }
+.trim-handle[data-edge=start] { left: 0; }
+.trim-handle[data-edge=end] { right: 0; }
+.trim-handle:hover { background: #e5af65; }

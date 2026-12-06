@@ -160,7 +160,7 @@
 
     $("#copyPromptsBtn")?.addEventListener("click", async () => {
       const text = state.script.shots.map(shot => `【${shot.index}. ${shot.name}｜${shot.duration}s】\n${shot.prompt || shot.direction}`).join("\n\n");
-      try { await navigator.clipboard.writeText(text); toast("全部分镜提示词已复制，可直接粘贴到即梦/可灵"); }
+      try { await navigator.clipboard.writeText(text); toast("全部分镜提示词已复制，可粘贴到视频生成工具"); }
       catch { toast("浏览器未允许复制，请手动选择"); }
     });
     $("#toggleChecklistBtn")?.addEventListener("click", () => $("#scriptChecklist").classList.toggle("hidden"));
@@ -182,7 +182,7 @@
         ...data,
         shots: data.shots && data.shots.length ? data.shots : local.shots,
         tags: data.tags && data.tags.length ? data.tags : local.tags,
-        engineLabel: data.engine === "openai" ? "大模型" : data.engine === "mock" ? "联调模式" : "本地内容引擎"
+        engineLabel: data.engine === "remote" ? "大模型" : data.engine === "mock" ? "联调模式" : "本地内容引擎"
       };
     } catch (error) {
       return { ...local, engineLabel: "本地模板（服务未连接）" };
@@ -197,6 +197,7 @@
     try {
       state.script = await buildScript(state.brief);
       renderScript();
+      $("#renderRatio").value = state.brief.ratio;
       updatePreviewRatio();
       saveLocal();
       if (state.timeline.length) { renderCaptions(); resetProgram(false); }
@@ -216,11 +217,16 @@
   function updatePreviewRatio() {
     const ratio = state.brief.ratio;
     els.previewStage.className = "preview-stage " + (ratio === "16:9" ? "ratio-horizontal" : ratio === "1:1" ? "ratio-square" : "ratio-vertical");
-    els.programStage.className = "program-stage " + (ratio === "16:9" ? "ratio-horizontal" : ratio === "1:1" ? "ratio-square" : "ratio-vertical");
+    const output = $("#renderRatio").value;
+    els.programStage.className = "program-stage " + (output === "16:9" ? "ratio-horizontal" : output === "1:1" ? "ratio-square" : "ratio-vertical");
+    els.programStage.style.aspectRatio = output.replace(":", "/");
   }
+
+  $("#renderRatio").addEventListener("change", updatePreviewRatio);
 
   function handleFiles(files, recordedDuration = 0) {
     const videos = [...files].filter(file => file.type.startsWith("video/") || /\.(mp4|mov|webm|m4v)$/i.test(file.name));
+    if (videos.some(file => file.size > 200 * 1024 * 1024)) return toast("单个视频上限为 200 MiB，请拆分后导入");
     if (!videos.length) return toast("没有识别到可播放的视频文件");
     videos.forEach(file => {
       const asset = { id: uid(), name: file.name, size: file.size, file, url: URL.createObjectURL(file), duration: 0, type: file.type || "video", status: "pending", analysis: null, semanticStatus: "pending", semantic: null, thumbnail: "" };
@@ -464,10 +470,10 @@
 
   function addAssetToTimeline(assetId) {
     const asset = state.assets.find(item => item.id === assetId);
-    if (!asset) return;
+    if (!asset?.duration) return toast("请等待素材时长读取完成");
     remember();
     const best = asset.analysis?.segments?.[0];
-    const maxDuration = Math.max(1, Math.min(asset.duration || 5, 6));
+    const maxDuration = Math.min(asset.duration, 6);
     state.timeline.push({ id: uid(), assetId, name: asset.name, start: best?.start ?? 0, end: best?.end ?? maxDuration, locked: false, reason: best ? "本地视觉分析推荐片段" : "人工添加" });
     renderTimeline(); resetProgram(false);
     toast("镜头已添加到时间线");
@@ -564,9 +570,9 @@
       if (models.includes("Basic")) $("#speechModel").value = "Basic";
       refreshSpeechAssets();
       els.apiState.textContent = state.aiStatus.aiConfigured ? (state.aiStatus.mockMode ? "AI 联调模式" : "已配置云端模型") : "本地模式";
-      els.apiDetail.textContent = state.aiStatus.aiConfigured ? `${state.aiStatus.visionModel} · ${state.aiStatus.transcribeModel}` : "设置 OPENAI_API_KEY 后启用菜品、人物、动作和语音识别";
+      els.apiDetail.textContent = state.aiStatus.aiConfigured ? `${state.aiStatus.visionModel} · ${state.aiStatus.transcribeModel}` : "设置 AI_API_KEY 后启用菜品、人物、动作和语音识别";
       els.semanticAllBtn.disabled = !state.aiStatus.aiConfigured;
-      els.semanticAllBtn.title = state.aiStatus.aiConfigured ? "上传到本地后端进行语义分析" : "后端未配置 OPENAI_API_KEY";
+      els.semanticAllBtn.title = state.aiStatus.aiConfigured ? "上传到本地后端进行语义分析" : "后端未配置 AI_API_KEY";
     } catch {
       state.aiStatus = null; els.apiState.textContent = "当前为纯静态模式"; els.apiDetail.textContent = "请使用 start.ps1 启动后端后启用语义识别"; els.semanticAllBtn.disabled = true;
     }
@@ -652,6 +658,29 @@
     toast(`已按内容质量生成 ${state.timeline.length} 个片段，可连续预览成片`);
   }
 
+  $("#storyOrder").onclick = () => {
+    if (!state.timeline.length || !state.script?.shots?.length) return toast("先生成剧本，并将素材加入时间线");
+    const rank = new Map();
+    const roles = [["开场钩子", /开场|门头|开篇/], ["人物温度", /人物|厨师|主理人|采访/],
+      ["成品", /成品|装盘|摆盘|定格/], ["收尾", /结尾|收尾|落版/], ["过程", /备菜|过程|炒|下锅|食材/]];
+    state.script.shots.forEach((shot,i) => {
+      const name = shot.name || "";
+      const role = roles.find(([,pattern]) => pattern.test(name))?.[0];
+      if (role && !rank.has(role)) rank.set(role, i);
+    });
+    if (!rank.has("开场钩子")) rank.set("开场钩子", -1);
+    if (!rank.has("收尾")) rank.set("收尾", state.script.shots.length);
+    const ranked = state.timeline.filter(c => !c.locked).map(clip => {
+      const asset = state.assets.find(a => a.id === clip.assetId);
+      const matches = (asset?.semantic?.story_roles || []).filter(role => rank.has(role));
+      return {clip, score: Math.min(...matches.map(role => rank.get(role)))};
+    });
+    if (!ranked.some(r => Number.isFinite(r.score))) return toast("先对素材运行 AI 理解，取得与分镜对应的叙事角色");
+    ranked.sort((a,b) => a.score === b.score ? 0 : a.score - b.score);
+    remember(); let index = 0;
+    state.timeline = state.timeline.map(c => c.locked ? c : ranked[index++].clip);
+    renderTimeline(); resetProgram(true); toast("已按分镜角色排序，锁定片段保留原位");
+  };
   $("#autoCutBtn").addEventListener("click", autoCut);
   $("#clearTimelineBtn").addEventListener("click", () => {
     if (!state.timeline.length) return;
@@ -663,6 +692,32 @@
 
   function notifyTimeline() {
     document.dispatchEvent(new CustomEvent("yh:timeline-change"));
+  }
+
+  function attachTrim(handle, node, clip, asset) {
+    handle.onclick = event => event.stopPropagation();
+    handle.onpointerdown = event => {
+      if (event.button !== 0 || clip.locked) return;
+      event.preventDefault(); event.stopPropagation();
+      const left = handle.dataset.edge === "start";
+      const from = event.clientX, start = clip.start, end = clip.end;
+      const scale = node.clientWidth / clipDuration(clip);
+      let value = left ? start : end;
+      node.draggable = false;
+      handle.setPointerCapture(event.pointerId);
+      handle.onpointermove = move => {
+        const delta = (move.clientX - from) / scale;
+        value = left ? clamp(start + delta, 0, end - .1) : clamp(end + delta, start + .1, asset.duration);
+        node.querySelector("small").textContent = (left ? value : start).toFixed(1) + "s – " + (left ? end : value).toFixed(1) + "s";
+      };
+      handle.onpointercancel = () => renderTimeline();
+      handle.onpointerup = () => {
+        remember(); clip[left ? "start" : "end"] = value;
+        state.selectedClipId = clip.id;
+        seekProgram(globalStartOf(state.timeline.indexOf(clip)), false);
+        renderTimeline();
+      };
+    };
   }
 
   function renderTimeline() {
@@ -681,6 +736,15 @@
         ${asset?.thumbnail ? `<img src="${asset.thumbnail}" alt="" />` : ""}<div><b>${esc(clip.name)}</b><small>${clip.start.toFixed(1)}s – ${clip.end.toFixed(1)}s · ${esc(clip.reason || "人工片段")}</small></div></div>`;
     }).join("");
     $$(".timeline-clip", els.videoTrack).forEach(node => {
+      const clip = state.timeline.find(item => item.id === node.dataset.id);
+      const asset = state.assets.find(item => item.id === clip.assetId);
+      if (asset?.duration && !clip.locked) {
+        for (const [edge, title] of [["start", "拖动调整入点"], ["end", "拖动调整出点"]]) {
+          const handle = document.createElement("span");
+          handle.className = "trim-handle"; handle.dataset.edge = edge; handle.title = title;
+          node.append(handle); attachTrim(handle, node, clip, asset);
+        }
+      }
       node.addEventListener("click", () => { state.selectedClipId = node.dataset.id; const index = state.timeline.findIndex(c => c.id === node.dataset.id); seekProgram(globalStartOf(index), false); renderTimeline(); });
       node.addEventListener("dragstart", () => { state.draggedClipId = node.dataset.id; });
       node.addEventListener("dragover", event => event.preventDefault());
@@ -705,7 +769,94 @@
     els.clipInspector.innerHTML = `<b>${esc(clip.name)}</b>
       <label>入点 <input id="trimStart" type="number" min="0" max="${asset?.duration || 999}" step="0.1" value="${clip.start.toFixed(1)}" /></label>
       <label>出点 <input id="trimEnd" type="number" min="0.1" max="${asset?.duration || 999}" step="0.1" value="${clip.end.toFixed(1)}" /></label>
+      <label>取景 <select id="frameMode"><option value="fit">完整画面</option><option value="fill">裁剪铺满</option><option value="push">平滑推近至 1.5×</option></select></label>
+      <label>焦点 <select id="focusPoint"><option value="left">左侧</option><option value="center">中央</option><option value="right">右侧</option></select></label>
+      <label>片段衔接 <select id="fadeMode"><option value="cut">硬切</option><option value="fade">淡入淡出</option></select></label>
+      <label>原声音量 <input id="clipVolume" type="range" min="0" max="100" step="1" /><output id="volumeLabel"></output></label>
       <span>${esc(clip.reason || "人工选段")}</span><button id="previewClip">在成片中预览</button><button id="lockClip">${clip.locked ? "解除锁定" : "锁定片段"}</button><button id="deleteClip" class="danger">删除</button>`;
+    for (const [id, field, fallback] of [
+      ["frameMode", "frame", "fit"], ["focusPoint", "focus", "center"],
+      ["fadeMode", "transition", "cut"], ["clipVolume", "volume", 100]
+    ]) {
+      const input = $("#" + id);
+      input.value = clip[field] ?? fallback;
+      input.onchange = () => {
+        remember();
+        clip[field] = field === "volume" ? Number(input.value) : input.value;
+        const index = state.timeline.indexOf(clip);
+        if (index === state.program.clipIndex && els.programVideo.getAttribute("src")) updateProgramUI();
+        else seekProgram(globalStartOf(index), false);
+        renderTimeline();
+      };
+    }
+    $("#volumeLabel").textContent = (clip.volume ?? 100) + "%";
+    $("#clipVolume").oninput = event => { $("#volumeLabel").textContent = event.target.value + "%"; };
+    const focusButton = document.createElement("button");
+    focusButton.textContent = "按画面运动推荐焦点";
+    focusButton.disabled = clip.locked;
+    els.clipInspector.append(focusButton);
+    focusButton.onclick = async () => {
+      focusButton.disabled = true;
+      const probe = document.createElement("video");
+      probe.muted = true; probe.preload = "auto";
+      try {
+        await new Promise((resolve, reject) => {
+          probe.onloadeddata = resolve; probe.onerror = reject; probe.src = asset.url;
+        });
+        const canvas = document.createElement("canvas");
+        canvas.width = 72; canvas.height = 40;
+        const ctx = canvas.getContext("2d", {willReadFrequently: true});
+        const motion = [0, 0, 0];
+        let previous;
+        for (const fraction of [.1, .35, .6, .85]) {
+          const time = Math.min(clip.start + clipDuration(clip) * fraction, probe.duration - .01);
+          if (Math.abs(time - probe.currentTime) > .005) await seekVideo(probe, time);
+          ctx.drawImage(probe, 0, 0, 72, 40);
+          const pixels = ctx.getImageData(0, 0, 72, 40).data;
+          if (previous) {
+            for (let i = 0; i < pixels.length; i += 4) {
+              const zone = Math.floor((i / 4 % 72) / 24);
+              motion[zone] += Math.abs(pixels[i] - previous[i]) + Math.abs(pixels[i+1] - previous[i+1]) + Math.abs(pixels[i+2] - previous[i+2]);
+            }
+          }
+          previous = pixels;
+        }
+        if (!state.timeline.includes(clip) || clip.locked) return;
+        const peak = Math.max(...motion);
+        const zone = peak > 0 && motion[1] < peak * .93 ? motion.indexOf(peak) : 1;
+        remember(); clip.frame = "push"; clip.focus = ["left","center","right"][zone];
+        seekProgram(globalStartOf(state.timeline.indexOf(clip)), false);
+        renderTimeline(); toast("已按运动区域设置推近，可调整焦点或撤销");
+      } catch { toast("无法读取画面，可手动选择焦点"); focusButton.disabled = false; }
+      finally { probe.removeAttribute("src"); probe.load(); }
+    };
+    const wave = document.createElement("button");
+    wave.textContent = "查看原声波形";
+    els.clipInspector.append(wave);
+    function drawPeaks(peaks) {
+      if (!peaks.length) { wave.textContent = "此素材没有原声"; return; }
+      const canvas = document.createElement("canvas");
+      canvas.width = 240; canvas.height = 36; canvas.setAttribute("aria-label", "素材原声波形及当前选区");
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#ead7bd";
+      ctx.fillRect(240 * clip.start / asset.duration, 0, 240 * clipDuration(clip) / asset.duration, 36);
+      ctx.fillStyle = "#934334";
+      peaks.forEach((peak, i) => {
+        const h = Math.max(1, 36 * peak);
+        ctx.fillRect(240 * i / peaks.length, (36 - h) / 2, Math.ceil(240 / peaks.length), h);
+      });
+      wave.replaceWith(canvas);
+    }
+    if (asset?.peaks) drawPeaks(asset.peaks);
+    else wave.onclick = async () => {
+      wave.disabled = true; wave.textContent = "读取原声…";
+      try {
+        const res = await fetch("/api/waveform", {method: "POST", body: asset.file});
+        const result = await res.json();
+        if (!res.ok) throw new Error(result.error || "波形读取失败");
+        asset.peaks = result.peaks; renderInspector();
+      } catch (error) { wave.disabled = false; wave.textContent = "重试波形"; toast(error.message); }
+    };
     $("#trimStart").addEventListener("change", event => { remember(); clip.start = clamp(Number(event.target.value), 0, clip.end - .1); renderTimeline(); resetProgram(false); });
     $("#trimEnd").addEventListener("change", event => { remember(); clip.end = clamp(Number(event.target.value), clip.start + .1, asset?.duration || 999); renderTimeline(); resetProgram(false); });
     $("#previewClip").addEventListener("click", () => { const index = state.timeline.findIndex(item => item.id === clip.id); seekProgram(globalStartOf(index), true); });
@@ -799,6 +950,23 @@
 
   function updateProgramUI() {
     const total = totalDuration(), current = clamp(state.program.currentTime, 0, total || 0);
+    const clip = state.timeline[state.program.clipIndex];
+    if (clip) {
+      const t = clamp(els.programVideo.currentTime - clip.start, 0, clipDuration(clip));
+      const progress = clamp(t / Math.min(1, clipDuration(clip)), 0, 1);
+      const zoom = clip.frame === "push" ? 1 + 0.5 * progress * progress * (3 - 2 * progress) : 1;
+      const focus = ({left: "0%", right: "100%"})[clip.focus] || "50%";
+      const video = els.programVideo;
+      video.style.objectFit = ["fill", "push"].includes(clip.frame) ? "cover" : "contain";
+      video.style.objectPosition = video.style.objectFit === "cover" ? focus + " 50%" : "center";
+      video.style.transformOrigin = focus + " 50%";
+      video.style.transform = "scale(" + zoom + ")";
+      const fade = Math.min(.3, clipDuration(clip) / 2);
+      video.style.opacity = clip.transition === "fade" ? clamp(Math.min(t, clipDuration(clip) - t) / fade, 0, 1) : 1;
+      video.volume = (clip.volume ?? 100) / 100;
+    }
+    const clock = clip ? globalStartOf(state.program.clipIndex) + clamp(els.programVideo.currentTime - clip.start, 0, clipDuration(clip)) : 0;
+    syncMusic(clock, state.program.playing && !els.programVideo.paused);
     els.programTime.textContent = `${formatTime(current)}.${Math.floor(current % 1 * 10)}`;
     els.programDuration.textContent = `${formatTime(total)}.${Math.floor(total % 1 * 10)}`;
     els.programScrubber.max = Math.max(total, .01); els.programScrubber.value = current;
@@ -808,7 +976,16 @@
     const head = $("#playhead"); if (head && state.timeline.length) head.style.left = `${12 + current * state.timelineZoom + state.program.clipIndex * 3}px`;
   }
 
-  els.programVideo.addEventListener("play", () => { state.program.playing = true; updateProgramUI(); });
+  function animatePreview() {
+    if (els.programVideo.paused || els.programVideo.ended) return;
+    updateProgramUI();
+    state.program.raf = requestAnimationFrame(animatePreview);
+  }
+  els.programVideo.addEventListener("play", () => {
+    state.program.playing = true;
+    cancelAnimationFrame(state.program.raf);
+    animatePreview();
+  });
   els.programVideo.addEventListener("pause", () => { if (!state.program.switching) { state.program.playing = false; updateProgramUI(); } });
   els.programVideo.addEventListener("timeupdate", () => {
     const clip = state.timeline[state.program.clipIndex]; if (!clip || state.program.switching) return;
@@ -897,9 +1074,107 @@
     suggestion.id = uid(); suggestion.status = "open"; state.suggestions.unshift(suggestion); input.value = ""; renderSuggestions();
   });
 
+  const musicPlayer = new Audio();
+  let music = null;
+  function setMusic(track) {
+    musicPlayer.pause();
+    if (music) URL.revokeObjectURL(musicPlayer.src);
+    music = track;
+    if (music) musicPlayer.src = URL.createObjectURL(music.file);
+    else musicPlayer.removeAttribute("src");
+    musicPlayer.load();
+    $("#musicName").textContent = music?.file.name || "未导入";
+    $("#removeMusic").disabled = !music;
+  }
+  $("#musicFile").onchange = event => {
+    const file = event.target.files[0];
+    event.target.value = "";
+    if (!file) return;
+    if (file.size > 200 * 1024 * 1024) return toast("配乐上限为 200 MiB");
+    setMusic({file, id: "music-" + uid()});
+  };
+  $("#removeMusic").onclick = () => setMusic(null);
+  function syncMusic(clock, playing) {
+    if (!music || !Number.isFinite(musicPlayer.duration)) return;
+    const end = Math.min(totalDuration(), musicPlayer.duration);
+    if (!end || clock >= end) { musicPlayer.pause(); return; }
+    const fade = Math.min(.6, end / 2);
+    const envelope = $("#musicFade").checked ? clamp(Math.min(clock, end - clock) / fade, 0, 1) : 1;
+    musicPlayer.volume = Number($("#musicGain").value) / 100 * envelope;
+    musicPlayer.muted = els.programVideo.muted;
+    if (Math.abs(musicPlayer.currentTime - clock) > .12) musicPlayer.currentTime = clock;
+    if (playing && musicPlayer.paused) musicPlayer.play().catch(() => {});
+    if (!playing && !musicPlayer.paused) musicPlayer.pause();
+  }
+
+  async function localCut(mode, snapshot) {
+    const db = await new Promise((resolve, reject) => {
+      const open = indexedDB.open("yanhu-local-cut", 1);
+      open.onupgradeneeded = () => open.result.createObjectStore("cuts");
+      open.onsuccess = () => resolve(open.result);
+      open.onerror = () => reject(open.error);
+    });
+    try {
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction("cuts", mode);
+        const store = tx.objectStore("cuts");
+        const request = mode === "readonly" ? store.get("latest") : store.put(snapshot, "latest");
+        tx.oncomplete = () => resolve(request.result);
+        tx.onabort = () => reject(tx.error);
+      });
+    } finally { db.close(); }
+  }
+
+  $("#saveCut").onclick = async () => {
+    try {
+      const assets = state.assets.map(({url, ...asset}) => asset);
+      await localCut("readwrite", {
+        brief: getBrief(), script: state.script, assets, timeline: state.timeline,
+        suggestions: state.suggestions, captionsEnabled: state.captionsEnabled,
+        selectedClipId: state.selectedClipId, time: state.program.currentTime,
+        music, gain: $("#musicGain").value, musicFade: $("#musicFade").checked,
+        ratio: $("#renderRatio").value, watermark: $("#renderWatermark").value,
+        subtitles: $("#renderSubtitles").checked, clean: $("#speechClean").checked
+      });
+      toast("已保存本机剪辑与原始素材，下次可在同一浏览器恢复");
+    } catch { toast("保存失败，请检查浏览器可用空间或存储权限"); }
+  };
+  $("#openCut").onclick = async () => {
+    try {
+      const saved = await localCut("readonly");
+      if (!saved) return toast("此浏览器尚未保存剪辑");
+      if (state.assets.length && !confirm("用上次保存的剪辑替换当前剪辑？")) return;
+      stopProgram();
+      state.assets.forEach(asset => URL.revokeObjectURL(asset.url));
+      const assets = saved.assets.map(asset => ({...asset, url: URL.createObjectURL(asset.file),
+        status: asset.status === "analyzing" ? "pending" : asset.status,
+        semanticStatus: asset.semanticStatus === "analyzing" ? "pending" : asset.semanticStatus}));
+      Object.assign(state, {assets, brief: saved.brief, script: saved.script, timeline: saved.timeline,
+        suggestions: saved.suggestions, selectedClipId: saved.selectedClipId, history: [],
+        captionsEnabled: saved.captionsEnabled});
+      Object.entries(state.brief).forEach(([k,v]) => { if (els.briefForm.elements[k]) els.briefForm.elements[k].value = v; });
+      setMusic(saved.music || null);
+      $("#musicGain").value = saved.gain ?? 25;
+      $("#musicFade").checked = saved.musicFade ?? true;
+      $("#renderRatio").value = saved.ratio;
+      $("#renderWatermark").value = saved.watermark;
+      $("#renderSubtitles").checked = saved.subtitles;
+      $("#speechClean").checked = saved.clean;
+      els.previewVideo.pause(); els.previewVideo.removeAttribute("src"); els.previewVideo.load();
+      els.previewPlaceholder.classList.remove("hidden");
+      els.scriptEmpty.classList.toggle("hidden", !!state.script);
+      els.scriptOutput.classList.toggle("hidden", !state.script);
+      if (state.script) renderScript();
+      document.dispatchEvent(new Event("yh:reset-upload-cache"));
+      updatePreviewRatio(); renderAssets(); renderSuggestions(); updateAnalysisBoard(); resetProgram(false);
+      renderTimeline(); if (state.timeline.length) seekProgram(saved.time || 0, false);
+      saveLocal(); toast("本机剪辑已恢复");
+    } catch { toast("无法恢复，请检查浏览器存储"); }
+  };
+
   $("#exportBtn").addEventListener("click", () => {
     const exportData = {
-      version: "0.2.0", exportedAt: new Date().toISOString(), engine: "local-vision-editor",
+      version: "0.5.0", exportedAt: new Date().toISOString(), engine: "local-vision-editor",
       brief: state.brief, script: state.script,
       assets: state.assets.map(({ id, name, size, duration, type, status, analysis, semanticStatus, semantic, offlineTranscript }) => ({ id, name, size, duration, type, status, analysis, semanticStatus, semantic, offlineTranscript })),
       editDecisionList: state.timeline.map((clip, order) => ({ order, ...clip, duration: clipDuration(clip) })),
@@ -911,6 +1186,7 @@
 
   $("#newProjectBtn").addEventListener("click", () => {
     if (!confirm("确定新建项目？当前素材与时间线会被清空。")) return;
+    setMusic(null);
     state.assets.forEach(asset => URL.revokeObjectURL(asset.url));
     stopProgram(); Object.assign(state, { brief: { ...initialBrief }, script: null, assets: [], timeline: [], suggestions: [], selectedClipId: null, history: [], analysisRunning: false, captionsEnabled: false, program: { playing: false, currentTime: 0, clipIndex: 0, raf: 0, switching: false } });
     Object.entries(initialBrief).forEach(([key, value]) => { els.briefForm.elements[key].value = value; });
@@ -933,10 +1209,11 @@
   // 对外的数据桥：品牌层、菜单模块、渲染面板通过它读取当前项目状态
   window.YH = window.YH || {};
   window.YH.editor = {
+    getMusic() { return music && {...music, gain: Number($("#musicGain").value), fade: $("#musicFade").checked}; },
     getTimeline() {
       return state.timeline.map(clip => ({
         id: clip.id, assetId: clip.assetId, name: clip.name,
-        start: clip.start, end: clip.end, locked: clip.locked
+        start: clip.start, end: clip.end, locked: clip.locked, frame: clip.frame, focus: clip.focus, transition: clip.transition, volume: clip.volume
       }));
     },
     getAssets() {
