@@ -1,0 +1,13 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+vendor/
+
+# 运行时产物
+.work/
+.tools/
+
+# 密钥与本地配置
+.env
+.env.local
