@@ -13,7 +13,7 @@ from __future__ import annotations
 import hashlib
 from typing import Any
 
-from . import llm
+from . import config, llm
 from .script_gen import scan_compliance
 
 # 中餐厅常见结构基线（盐帮菜/私房菜口径），用于诊断缺口
@@ -311,6 +311,8 @@ SYSTEM = (
 
 
 def build(brand: dict, store: dict, dishes: list[dict]) -> dict:
+    if config.API_ONLY and not llm.available():
+        raise llm.LLMError("API 版需要配置 AI_API_KEY 后重启工作台")
     skeleton = build_local(brand, store, dishes)
     if not llm.available() or not dishes:
         return skeleton
@@ -327,6 +329,8 @@ def build(brand: dict, store: dict, dishes: list[dict]) -> dict:
             temperature=0.8,
         )
     except llm.LLMError as exc:
+        if config.API_ONLY:
+            raise
         skeleton["engine"] = f"local（模型不可用：{exc}）"
         return skeleton
 

@@ -9,6 +9,9 @@
 from __future__ import annotations
 
 import json
+import math
+import uuid
+from pathlib import Path
 import re
 import urllib.error
 import urllib.request
@@ -100,8 +103,8 @@ def _generate(system: str, user: str | list[dict], model: str, temperature: floa
     data = _post(payload)
     try:
         if route == "/responses":
-            text = [part for item in data["output"] if item.get("type") == "message"
-                    for part in item["content"] if part.get("type") == "output_text"]
+            text = data.get("output_text") or [part for item in data["output"] if item.get("type") == "message"
+                                                for part in item["content"] if part.get("type") == "output_text"]
         elif route == "/messages":
             text = [part for part in data["content"] if part.get("type") == "text"]
         else:
@@ -144,9 +147,10 @@ def parse_json_text(text: str) -> dict:
 
 def transcribe(path, model: str | None = None, timeout: int = 240) -> dict:
     """语音转写。标准库实现 multipart/form-data，避免依赖 requests。"""
-    if not available():
-        raise LLMError("未配置模型密钥")
-    boundary = "----yanhu" + str(int(abs(hash(str(path)))))
+    if not config.TRANSCRIBE_URL or not config.TRANSCRIBE_KEY:
+        raise LLMError("请配置转写地址 AI_TRANSCRIBE_URL 和对应密钥 AI_TRANSCRIBE_KEY")
+    path = Path(path)
+    boundary = "----yanhu" + uuid.uuid4().hex
     body = bytearray()
     for name, value in (
         ("model", model or config.TRANSCRIBE_MODEL),
@@ -158,15 +162,17 @@ def transcribe(path, model: str | None = None, timeout: int = 240) -> dict:
         f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="audio.mp3"\r\n'
         "Content-Type: audio/mpeg\r\n\r\n"
     ).encode()
-    body += open(path, "rb").read()
+    if path.stat().st_size > 24 * 1024 * 1024:
+        raise LLMError("提取的音频超过 24 MiB，请拆分素材后转写")
+    body += path.read_bytes()
     body += f"\r\n--{boundary}--\r\n".encode()
 
     request = urllib.request.Request(
-        f"{config.API_BASE}/audio/transcriptions",
+        config.TRANSCRIBE_URL,
         data=bytes(body),
         headers={
             "Content-Type": f"multipart/form-data; boundary={boundary}",
-            "Authorization": f"Bearer {config.API_KEY}",
+            "Authorization": f"Bearer {config.TRANSCRIBE_KEY}",
         },
         method="POST",
     )
@@ -182,15 +188,17 @@ def transcribe(path, model: str | None = None, timeout: int = 240) -> dict:
 
     if not isinstance(raw, dict) or not isinstance(raw.get("segments"), list):
         raise LLMError("服务未提供带时间戳的字幕")
-    return {
-        "text": raw.get("text", ""),
-        "language": raw.get("language", "unknown"),
-        "segments": [
-            {
-                "start": round(float(item.get("start", 0)), 2),
-                "end": round(float(item.get("end", 0)), 2),
-                "text": (item.get("text") or "").strip(),
-            }
-            for item in raw.get("segments", [])
-        ],
-    }
+    segments = []
+    for item in raw["segments"]:
+        if not isinstance(item, dict) or not isinstance(item.get("text"), str):
+            continue
+        try:
+            start, end = float(item["start"]), float(item["end"])
+        except (KeyError, ValueError, TypeError):
+            continue
+        text = item["text"].strip()
+        if math.isfinite(start) and math.isfinite(end) and end > max(start, 0) and text:
+            segments.append({"start": round(max(start, 0), 3), "end": round(end, 3), "text": text})
+    if raw["segments"] and not segments:
+        raise LLMError("转写服务返回了无效的分段时间码")
+    return {"text": raw.get("text", ""), "language": raw.get("language", "unknown"), "segments": segments}

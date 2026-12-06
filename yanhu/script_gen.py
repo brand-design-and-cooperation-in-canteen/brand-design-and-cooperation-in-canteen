@@ -12,7 +12,7 @@ from __future__ import annotations
 import hashlib
 from typing import Any
 
-from . import llm
+from . import config, llm
 
 # 广告法常见极限词，用于自动合规检查（模板里刻意不用，但用户输入与模型输出可能带进来）
 LIMIT_WORDS = [
@@ -328,6 +328,8 @@ SYSTEM = (
 
 def build(brief: dict, brand: dict, store: dict) -> dict:
     """本地骨架 + （可用时）大模型改写。"""
+    if config.API_ONLY and not llm.available():
+        raise llm.LLMError("API 版需要配置 AI_API_KEY 后重启工作台")
     skeleton = build_local(brief, brand, store)
     if not llm.available():
         return skeleton
@@ -348,6 +350,8 @@ def build(brief: dict, brand: dict, store: dict) -> dict:
             temperature=0.8,
         )
     except llm.LLMError as exc:
+        if config.API_ONLY:
+            raise
         skeleton["engine"] = f"local（模型不可用：{exc}）"
         return skeleton
 

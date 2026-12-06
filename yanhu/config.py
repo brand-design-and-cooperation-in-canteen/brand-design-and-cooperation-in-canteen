@@ -12,6 +12,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
+API_ONLY = (ROOT / "API-EDITION.txt").is_file()
 WEB = ROOT / "web"
 DATA = ROOT / "data"
 WORK = ROOT / ".work"
@@ -52,7 +53,7 @@ def load_settings(path):
         key = key.strip()
         if sep and key in set(AI_ALIASES) | {"OPENAI_API_KEY", "OPENAI_BASE_URL", "YANHU_TEXT_MODEL",
                            "YANHU_TRANSCRIBE_MODEL", "YANHU_VISION_MODEL", "YANHU_AI_MOCK",
-                           "YANHU_FFMPEG", "YANHU_FFPROBE", "YANHU_FONT", "YANHU_PORT"}:
+                           "AI_TRANSCRIBE_URL", "AI_TRANSCRIBE_KEY", "YANHU_FFMPEG", "YANHU_FFPROBE", "YANHU_FONT", "YANHU_PORT"}:
             value = value.strip()
             if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
                 value = value[1:-1]
@@ -84,8 +85,20 @@ API_KEY = setting("AI_API_KEY", "").strip()
 API_BASE = normalize_base(setting("AI_BASE_URL", ""))
 endpoint_path = urlsplit(setting("AI_BASE_URL", "").strip()).path.rstrip("/")
 API_ROUTE = next((suffix for suffix in ("/responses", "/messages")
-                  if endpoint_path.endswith(suffix)), "/chat/completions")
-MOCK = os.getenv("YANHU_AI_MOCK", "").lower() in {"1", "true", "yes"}
+                  if endpoint_path.rstrip("/").endswith(suffix)), "/chat/completions")
+MOCK = not API_ONLY and os.getenv("YANHU_AI_MOCK", "").lower() in {"1", "true", "yes"}
+
+# A dedicated transcription service can use a different account from chat.
+TRANSCRIBE_URL = os.getenv("AI_TRANSCRIBE_URL", "").strip().rstrip("/")
+if TRANSCRIBE_URL:
+    if not TRANSCRIBE_URL.endswith("/audio/transcriptions"):
+        TRANSCRIBE_URL = normalize_base(TRANSCRIBE_URL) + "/audio/transcriptions"
+elif API_ROUTE == "/chat/completions":
+    TRANSCRIBE_URL = API_BASE + "/audio/transcriptions"
+TRANSCRIBE_KEY = os.getenv("AI_TRANSCRIBE_KEY", "").strip()
+if not TRANSCRIBE_KEY and urlsplit(TRANSCRIBE_URL)[:2] == urlsplit(API_BASE)[:2]:
+    TRANSCRIBE_KEY = API_KEY
+
 
 DEFAULT_PORT = int(os.getenv("YANHU_PORT", "4173"))
 
@@ -149,4 +162,6 @@ def llm_state() -> dict:
         return {"engine": "mock", "configured": True, "reason": "YANHU_AI_MOCK=1，语义结果为模拟数据"}
     if API_KEY:
         return {"engine": "remote", "configured": True, "reason": f"已连接 {API_BASE}"}
+    if API_ONLY:
+        return {"engine": "remote", "configured": False, "reason": "等待配置 AI_API_KEY"}
     return {"engine": "local", "configured": False, "reason": "未配置 AI_API_KEY，使用本地内容引擎"}

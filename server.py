@@ -19,16 +19,18 @@ import mimetypes
 import sys
 import threading
 import tempfile
-import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import quote, unquote, urlparse
+from urllib.parse import unquote, urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from yanhu import analyze as analyze_mod  # noqa: E402
-from yanhu import config, llm, media, menu_gen, offline_speech, render, script_gen  # noqa: E402
+from yanhu import config, llm, media, menu_gen, render, script_gen  # noqa: E402
+
+if not config.API_ONLY:
+    from yanhu import offline_speech
 
 STATIC_SUFFIXES = {".html", ".css", ".js", ".mjs", ".json", ".svg", ".png", ".jpg", ".ico", ".webmanifest"}
 
@@ -38,7 +40,7 @@ def json_bytes(payload: dict) -> bytes:
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "YanhuWorkbench/0.7.0"
+    server_version = "YanhuWorkbench/0.8.0"
     protocol_version = "HTTP/1.1"
 
     # ---------- 基础工具 ----------
@@ -174,7 +176,16 @@ class Handler(BaseHTTPRequestHandler):
                 with self.uploaded_file() as source:
                     result = media.finish_recording(source, mime, self.headers)
                     return self.send_file(result, "video/mp4" if result.suffix == ".mp4" else "video/webm")
-            if path == "/api/offline-transcript":
+            if path == "/api/transcript":
+                if not config.TRANSCRIBE_KEY or not config.TRANSCRIBE_URL:
+                    return self.send_error_json(400, "请先配置字幕 API 地址和密钥")
+                with self.uploaded_file() as source:
+                    audio = media.extract_audio(source, source.parent)
+                    if not audio:
+                        raise media.MediaError("未能提取音轨，请检查素材和 FFmpeg")
+                    result = llm.transcribe(audio)
+                    return self.send_json(200, {"ok": True, "model": "字幕 API", **result})
+            if path == "/api/offline-transcript" and not config.API_ONLY:
                 model = self.headers.get("X-Whisper-Model", "Basic")
                 with self.uploaded_file() as source:
                     return self.send_json(200, offline_speech.transcribe(source, model))
@@ -226,13 +237,15 @@ class Handler(BaseHTTPRequestHandler):
         return {
             "ok": True,
             "aiConfigured": state["configured"],
-            "offlineModels": offline_speech.available_models(),
+            "offlineModels": [] if config.API_ONLY else offline_speech.available_models(),
+            "apiOnly": config.API_ONLY,
+            "cloudSpeech": bool(config.TRANSCRIBE_KEY and config.TRANSCRIBE_URL),
             "engine": state["engine"],
             "mockMode": config.MOCK,
             "ffmpeg": bool(config.FFMPEG),
             "font": bool(config.find_font()),
             "render": bool(config.FFMPEG),
-            "version": "0.7.0",
+            "version": "0.8.0",
         }
 
     def post_analyze(self) -> None:
@@ -375,7 +388,7 @@ def main() -> None:
     httpd.daemon_threads = True
 
     print("=" * 58)
-    print("  盐火 · AI 宣传视频剪辑工作台  v0.7.0")
+    print("  盐火 · AI 宣传视频剪辑工作台  v0.8.0")
     print("=" * 58)
     print(f"  地址      {url}")
     print(f"  内容引擎  {state['engine']}（{state['reason']}）")

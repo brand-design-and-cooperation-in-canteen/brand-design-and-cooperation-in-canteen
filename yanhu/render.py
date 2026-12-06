@@ -322,7 +322,6 @@ def _run_job(job_id: str, payload: dict) -> None:
         process = subprocess.Popen(
             command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=str(job_dir),
         )
-        last_error = b""
         assert process.stdout is not None
         for raw in process.stdout:
             line = raw.decode("utf-8", "replace").strip()
@@ -337,11 +336,10 @@ def _run_job(job_id: str, payload: dict) -> None:
                 job["progress"] = 99
         stderr = (process.stderr.read() or b"") if process.stderr else b""
         code = process.wait()
-        last_error = stderr
         output = job_dir / "output.mp4"
         if code != 0 or not output.exists() or output.stat().st_size < 2048:
             raise media.MediaError(
-                "渲染失败：" + (last_error.decode("utf-8", "replace").strip()[-500:] or f"ffmpeg 退出码 {code}")
+                "渲染失败：" + (stderr.decode("utf-8", "replace").strip()[-500:] or f"ffmpeg 退出码 {code}")
             )
         job.update(
             status="done", progress=100, message="渲染完成",

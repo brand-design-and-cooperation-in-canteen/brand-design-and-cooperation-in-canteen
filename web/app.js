@@ -198,6 +198,7 @@
         engineLabel: data.engine === "remote" ? "大模型" : data.engine === "mock" ? "联调模式" : "本地内容引擎"
       };
     } catch (error) {
+      if (state.aiStatus?.apiOnly || location.protocol !== "file:" && !state.aiStatus) throw error;
       return { ...local, engineLabel: "本地模板（服务未连接）" };
     }
   }
@@ -216,6 +217,8 @@
       if (state.timeline.length) { renderCaptions(); resetProgram(false); }
       notifyTimeline();
       toast(`剧本与 ${state.script.shots.length} 个分镜已生成（${state.script.engineLabel || "本地"}）`);
+    } catch (error) {
+      toast(error.message);
     } finally {
       if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = submitBtn.dataset.label || "✦ 生成剧本与分镜"; }
     }
@@ -305,7 +308,7 @@
     $("#speechRun").disabled = speechBusy || !asset || !$("#speechModel").value;
     $("#speechStatus").textContent = speechBusy ? "正在本机识别…" : !asset ? "请先导入视频" :
       asset.speechError || (transcript ? transcript.model + " · " + transcript.segments.length + " 段原声" :
-      $("#speechModel").value ? "选择模型，识别这段素材的原声" : "本机尚未配置离线转写组件");
+      $("#speechModel").value ? "选择转写方式，识别这段素材的原声" : "请在 .env 中配置字幕 API，重启后识别");
     for (const segment of transcript?.segments || []) {
       const row = document.createElement("div");
       row.className = "speech-row";
@@ -456,8 +459,9 @@
     asset.speechError = "";
     showSpeechLines();
     try {
-      const response = await fetch("/api/offline-transcript", { method: "POST",
-        headers: { "X-Whisper-Model": $("#speechModel").value }, body: asset.file });
+      const remote = $("#speechModel").value === "api";
+      const response = await fetch(remote ? "/api/transcript" : "/api/offline-transcript", { method: "POST",
+        headers: remote ? {} : { "X-Whisper-Model": $("#speechModel").value }, body: asset.file });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "转写失败");
       asset.offlineTranscript = result;
@@ -587,9 +591,10 @@
       state.aiStatus = await response.json();
       const models = state.aiStatus.offlineModels || [];
       $("#speechModel").replaceChildren(...models.map(name => new Option(name, name)));
+      if (state.aiStatus.cloudSpeech) $("#speechModel").add(new Option("字幕 API（发送音轨）", "api"));
       if (models.includes("Basic")) $("#speechModel").value = "Basic";
       refreshSpeechAssets();
-      els.apiState.textContent = state.aiStatus.aiConfigured ? (state.aiStatus.mockMode ? "AI 联调模式" : "已配置云端模型") : "本地模式";
+      els.apiState.textContent = state.aiStatus.aiConfigured ? (state.aiStatus.mockMode ? "AI 联调模式" : "已配置云端模型") : state.aiStatus.apiOnly ? "API 版 · 待配置" : "本地模式";
       els.apiDetail.textContent = state.aiStatus.aiConfigured ? "已配置素材语义识别" : "设置 AI_API_KEY 后启用菜品、人物、动作和语音识别";
       els.semanticAllBtn.disabled = !state.aiStatus.aiConfigured;
       els.semanticAllBtn.title = state.aiStatus.aiConfigured ? "上传到本地后端进行语义分析" : "后端未配置 AI_API_KEY";
@@ -636,7 +641,10 @@
   async function autoCut() {
     if (!state.assets.length) { document.querySelector("#material").scrollIntoView(); return toast("请先导入至少一个视频片段"); }
     if (!state.script) {
-      state.brief = getBrief(); state.script = generateScript(state.brief); renderScript(); saveLocal(); updateAnalysisBoard();
+      state.brief = getBrief();
+      try { state.script = await buildScript(state.brief); }
+      catch (error) { return toast(error.message); }
+      renderScript(); saveLocal(); updateAnalysisBoard();
     }
     if (state.assets.some(asset => asset.status !== "ready")) { toast("先进行本地内容分析，再生成合理选段"); await analyzeAll(); }
     remember(); stopProgram();
@@ -1317,7 +1325,7 @@
 
   $("#exportBtn").addEventListener("click", () => {
     const exportData = {
-      version: "0.7.0", exportedAt: new Date().toISOString(), engine: "yanhu-editor",
+      version: "0.8.0", exportedAt: new Date().toISOString(), engine: "yanhu-editor",
       brief: state.brief, script: state.script,
       assets: state.assets.map(({ id, name, size, duration, type, status, analysis, semanticStatus, semantic, offlineTranscript }) => ({ id, name, size, duration, type, status, analysis, semanticStatus, semantic, offlineTranscript })),
       editDecisionList: state.timeline.map((clip, order) => ({ order, ...clip, duration: clipDuration(clip) })),

@@ -88,14 +88,14 @@ def analyze_file(video: Path, filename: str, context: str = "") -> dict:
                 })
             semantic = llm.vision_chat(content)
             audio = None
-            if config.API_ROUTE == "/chat/completions":
+            if config.TRANSCRIBE_URL and config.TRANSCRIBE_KEY:
                 audio = media.extract_audio(video, directory)
             else:
-                audio_note = "当前网关使用独立对话接口。可在「按原声选段」生成本地字幕。"
+                audio_note = "当前未配置语音转写接口。"
             try:
                 transcript = llm.transcribe(audio) if audio else {"text": "", "segments": [], "language": "unknown"}
             except llm.LLMError as exc:
-                audio_note = f"云端转写未完成（{exc}），可在「按原声选段」识别离线字幕"
+                audio_note = f"云端转写未完成（{exc}），可在「按原声选段」重试"
                 transcript = {"text": "", "segments": [], "language": "unknown"}
             engine = "remote"
 
