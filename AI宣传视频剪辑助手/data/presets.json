@@ -1,0 +1,198 @@
+{
+  "version": "0.4.0",
+  "styles": [
+    "烟火纪实",
+    "菜品冲击",
+    "人物故事",
+    "精致东方"
+  ],
+  "platforms": [
+    "抖音",
+    "小红书",
+    "视频号"
+  ],
+  "brand": {
+    "name": "示例餐馆",
+    "fullName": "示例餐馆",
+    "principal": "示例主理人",
+    "category": "私房菜 · 盐帮菜",
+    "slogan": "今天开锅了",
+    "tone": "烟火纪实",
+    "personality": [
+      "热情",
+      "真诚",
+      "手艺人的坚持"
+    ],
+    "keywords": [
+      "鲜辣",
+      "层次",
+      "来处",
+      "烟火气",
+      "当代表达"
+    ],
+    "banned": [
+      "最",
+      "第一",
+      "顶级",
+      "纯天然",
+      "绝对"
+    ],
+    "signature": [
+      "仔姜鲜锅兔",
+      "水煮牛肉",
+      "香辣蟹"
+    ],
+    "sellingPoint": "展示备菜、下锅和装盘三个环节。"
+  },
+  "stores": [
+    {
+      "id": "store-heyuan",
+      "name": "庭院示例店",
+      "city": "示例城市",
+      "district": "演示街区",
+      "highlight": "老院子改造，天井与明厨同框，适合拍环境与人物",
+      "crowd": "家庭聚餐、外地游客",
+      "signature": [
+        "仔姜鲜锅兔",
+        "水煮牛肉"
+      ],
+      "scene": [
+        "青砖天井",
+        "敞开式明厨",
+        "老木桌"
+      ]
+    },
+    {
+      "id": "store-jinjiang",
+      "name": "街角示例店",
+      "city": "示例城市",
+      "district": "演示街区",
+      "highlight": "临街落地窗与开放式吧台，适合快节奏菜品冲击镜头",
+      "crowd": "商务简餐、年轻情侣",
+      "signature": [
+        "香辣蟹",
+        "干锅肥肠"
+      ],
+      "scene": [
+        "临街落地窗",
+        "长吧台",
+        "暖光吊灯"
+      ]
+    },
+    {
+      "id": "store-gaoxin",
+      "name": "午市示例店",
+      "city": "示例城市",
+      "district": "演示街区",
+      "highlight": "写字楼商圈，午市出餐快，适合拍后厨效率与套餐",
+      "crowd": "周边白领、工作午餐",
+      "signature": [
+        "水煮牛肉",
+        "宜宾燃面"
+      ],
+      "scene": [
+        "开放式厨房",
+        "午市高峰",
+        "套餐摆台"
+      ]
+    }
+  ],
+  "dishes": [
+    {
+      "name": "仔姜鲜锅兔",
+      "category": "热菜",
+      "ingredients": "鲜兔肉、仔姜、二荆条",
+      "technique": "鲜锅现炒",
+      "flavor": "鲜辣",
+      "price": 20,
+      "cost": 6,
+      "crowd": "家庭聚餐",
+      "highlight": "拍摄鲜锅现炒与装盘过程",
+      "story": ""
+    },
+    {
+      "name": "水煮牛肉",
+      "category": "热菜",
+      "ingredients": "黄牛里脊、青笋、干辣椒",
+      "technique": "水煮滚油",
+      "flavor": "麻辣",
+      "price": 25,
+      "cost": 7,
+      "crowd": "朋友聚会",
+      "highlight": "拍摄水煮滚油与装盘过程",
+      "story": ""
+    },
+    {
+      "name": "干锅肥肠",
+      "category": "热菜",
+      "ingredients": "猪肥肠、藕片、青椒",
+      "technique": "干锅慢煨",
+      "flavor": "香辣",
+      "price": 30,
+      "cost": 8,
+      "crowd": "下酒客群",
+      "highlight": "拍摄干锅慢煨与装盘过程",
+      "story": ""
+    },
+    {
+      "name": "凉拌耳丝",
+      "category": "凉菜",
+      "ingredients": "猪耳、黄瓜、小米辣",
+      "technique": "现拌上桌",
+      "flavor": "酸辣",
+      "price": 35,
+      "cost": 9,
+      "crowd": "开胃前菜",
+      "highlight": "拍摄现拌上桌与装盘过程",
+      "story": ""
+    },
+    {
+      "name": "椒麻鸡",
+      "category": "凉菜",
+      "ingredients": "散养土鸡、青花椒、青笋",
+      "technique": "凉拌现调",
+      "flavor": "椒麻",
+      "price": 40,
+      "cost": 10,
+      "crowd": "家庭客群",
+      "highlight": "拍摄凉拌现调与装盘过程",
+      "story": ""
+    },
+    {
+      "name": "酸辣汤",
+      "category": "汤品",
+      "ingredients": "豆腐、木耳、鸡蛋",
+      "technique": "勾芡冲汤",
+      "flavor": "酸辣",
+      "price": 45,
+      "cost": 11,
+      "crowd": "全客群",
+      "highlight": "拍摄勾芡冲汤与装盘过程",
+      "story": ""
+    },
+    {
+      "name": "宜宾燃面",
+      "category": "主食",
+      "ingredients": "碱水面、芽菜、花生碎",
+      "technique": "现煮现拌",
+      "flavor": "香辣",
+      "price": 50,
+      "cost": 12,
+      "crowd": "午市白领",
+      "highlight": "拍摄现煮现拌与装盘过程",
+      "story": ""
+    },
+    {
+      "name": "红糖糍粑",
+      "category": "甜品",
+      "ingredients": "糯米糍粑、红糖、黄豆粉",
+      "technique": "现炸淋糖",
+      "flavor": "清甜",
+      "price": 55,
+      "cost": 13,
+      "crowd": "甜品客群",
+      "highlight": "拍摄现炸淋糖与装盘过程",
+      "story": ""
+    }
+  ]
+}

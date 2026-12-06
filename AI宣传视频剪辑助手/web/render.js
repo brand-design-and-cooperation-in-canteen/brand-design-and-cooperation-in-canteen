@@ -1,0 +1,193 @@
+/* 盐火工作台 · 成片渲染（对应赛题「技术可行性」评分项）
+ *
+ * 浏览器只能预览，不能导出 MP4。这里把时间线用到的原始素材按需上传到本地服务，
+ * 由 ffmpeg 完成裁切、画幅统一、拼接、字幕烧录与音轨对齐，产出可交付的成片文件。
+ * 素材全程只在本机往返，不上云。
+ */
+(function () {
+  const state = {
+    session: (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random()).replace(/-/g, "").slice(0, 16),
+    uploaded: new Map(),
+    job: null,
+    timer: 0,
+    busy: false
+  };
+
+  const els = {
+    ratio: document.querySelector("#renderRatio"),
+    watermark: document.querySelector("#renderWatermark"),
+    subtitles: document.querySelector("#renderSubtitles"),
+    button: document.querySelector("#renderBtn"),
+    progress: document.querySelector("#renderProgress"),
+    progressText: document.querySelector("#renderProgressText"),
+    log: document.querySelector("#renderLog"),
+    result: document.querySelector("#renderResult"),
+    state: document.querySelector("#renderState"),
+    meta: document.querySelector("#renderMeta")
+  };
+
+  if (!els.button) return;
+
+  function toast(message) {
+    const node = document.querySelector("#toast");
+    if (!node) return;
+    node.textContent = message;
+    node.classList.add("show");
+    clearTimeout(toast._timer);
+    toast._timer = setTimeout(() => node.classList.remove("show"), 2400);
+  }
+
+  function log(message) {
+    const row = document.createElement("div");
+    row.textContent = `${new Date().toLocaleTimeString("zh-CN", { hour12: false })}  ${message}`;
+    els.log.prepend(row);
+    while (els.log.children.length > 8) els.log.lastElementChild.remove();
+  }
+
+  function editor() {
+    return window.YH?.editor || null;
+  }
+
+  function updateMeta() {
+    const bridge = editor();
+    if (!bridge) return;
+    const clips = bridge.getTimeline();
+    const total = clips.reduce((sum, clip) => sum + Math.max(0, clip.end - clip.start), 0);
+    els.meta.textContent = clips.length
+      ? `${clips.length} 个片段 · 成片约 ${total.toFixed(1)} 秒`
+      : "时间线为空：请先在剪辑台生成粗剪";
+    els.button.disabled = !clips.length || state.busy;
+  }
+
+  document.addEventListener("yh:timeline-change", updateMeta);
+  document.addEventListener("yh:brand-ready", () => {
+    const brand = window.YH?.brand?.brand;
+    if (brand && els.watermark && !els.watermark.value) els.watermark.value = brand.slogan || brand.name || "";
+    updateMeta();
+  });
+
+  async function upload(assetId, file, name) {
+    if (state.uploaded.has(assetId)) return state.uploaded.get(assetId);
+    log(`上传素材：${name}`);
+    const response = await fetch("/api/upload", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/octet-stream",
+        "X-Session": state.session,
+        "X-Asset": assetId,
+        "X-Filename": encodeURIComponent(name)
+      },
+      body: file
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || `上传失败（${name}）`);
+    state.uploaded.set(assetId, data);
+    return data;
+  }
+
+  async function startRender() {
+    const bridge = editor();
+    if (!bridge) return toast("剪辑台尚未就绪");
+    const clips = bridge.getTimeline();
+    if (!clips.length) return toast("请先生成时间线");
+
+    state.busy = true;
+    els.button.disabled = true;
+    els.button.textContent = "渲染中…";
+    els.progress.style.width = "0%";
+    els.progressText.textContent = "准备素材…";
+    els.result.innerHTML = "";
+    els.log.innerHTML = "";
+
+    try {
+      const assets = bridge.getAssets();
+      const byId = new Map(assets.map(asset => [asset.id, asset]));
+      const needed = [...new Set(clips.map(clip => clip.assetId))];
+      for (const assetId of needed) {
+        const asset = byId.get(assetId);
+        if (!asset?.file) throw new Error("素材已失效，请重新导入视频后再渲染");
+        await upload(assetId, asset.file, asset.name);
+      }
+
+      const payload = {
+        session: state.session,
+        ratio: els.ratio.value,
+        watermark: els.watermark.value.trim(),
+        cleanSpeech: document.querySelector("#speechClean").checked,
+        clips: clips.map(clip => ({ asset: clip.assetId, start: clip.start, end: clip.end })),
+        subtitles: els.subtitles.checked ? bridge.getSubtitles() : [],
+        title: bridge.getProjectTitle()
+      };
+
+      log(`提交渲染：${payload.clips.length} 段 · ${payload.ratio} · ${payload.subtitles.length} 条字幕`);
+      const response = await fetch("/api/render", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      const job = await response.json();
+      if (!response.ok) throw new Error(job.error || "渲染任务创建失败");
+      state.job = job;
+      log("渲染任务已创建：" + job.id);
+      poll();
+    } catch (error) {
+      els.progressText.textContent = "渲染失败";
+      log("失败：" + error.message);
+      toast(error.message);
+      finish();
+    }
+  }
+
+  function poll() {
+    clearTimeout(state.timer);
+    state.timer = setTimeout(async () => {
+      try {
+        const response = await fetch(`/api/render/${state.job.id}`);
+        const job = await response.json();
+        if (!response.ok) throw new Error(job.error || "任务查询失败");
+        state.job = job;
+        els.progress.style.width = `${job.progress}%`;
+        els.progressText.textContent = job.status === "error"
+          ? "渲染失败"
+          : job.status === "done" ? "渲染完成" : `渲染中 ${job.progress}%`;
+        if (job.status === "done") {
+          log(`完成：${(job.bytes / 1024 / 1024).toFixed(1)}MB · ${job.duration} 秒`);
+          els.result.innerHTML = `
+            <div class="render-done">
+              <div><b>成片已生成</b><small>${job.duration} 秒 · ${(job.bytes / 1024 / 1024).toFixed(1)}MB</small></div>
+              <a class="button primary" href="${job.downloadUrl}" download>下载 MP4</a>
+              <a class="button ghost" href="${job.downloadUrl}" target="_blank" rel="noopener">在线预览</a>
+            </div>`;
+          finish();
+          toast("成片已生成，可下载");
+          return;
+        }
+        if (job.status === "error") {
+          log("失败：" + job.message);
+          els.progressText.textContent = "渲染失败：" + job.message;
+          toast("渲染失败：" + job.message);
+          finish();
+          return;
+        }
+        poll();
+      } catch (error) {
+        log("轮询失败：" + error.message);
+        els.progressText.textContent = "任务查询失败，可重试";
+        finish();
+      }
+    }, 700);
+  }
+
+  function finish() {
+    state.busy = false;
+    els.button.textContent = "▶ 渲染成片 MP4";
+    updateMeta();
+  }
+
+  els.button.addEventListener("click", startRender);
+  document.addEventListener("yh:timeline-change", () => {
+    const brand = window.YH?.brand?.brand;
+    if (brand && els.watermark && !els.watermark.value) els.watermark.value = brand.slogan || brand.name || "";
+  });
+  updateMeta();
+})();

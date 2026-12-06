@@ -1,0 +1,118 @@
+"""媒体处理：ffprobe 探测、抽帧、抽音轨。全部通过命令行调用 ffmpeg。"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+
+from . import config
+
+
+class MediaError(RuntimeError):
+    pass
+
+
+def ensure_tools() -> None:
+    if not config.FFMPEG:
+        raise MediaError("未找到 ffmpeg，请安装后重试（或设置 YANHU_FFMPEG 指向可执行文件）")
+
+
+def run(args: list[str], timeout: int = 300, *, cwd: Path | None = None) -> subprocess.CompletedProcess[bytes]:
+    ensure_tools()
+    try:
+        return subprocess.run(args, capture_output=True, check=True, timeout=timeout, cwd=cwd)
+    except FileNotFoundError as exc:
+        raise MediaError(f"缺少命令行工具：{args[0]}") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise MediaError(f"媒体处理超时：{args[0]}") from exc
+    except subprocess.CalledProcessError as exc:
+        detail = (exc.stderr or b"").decode("utf-8", "replace").strip()[-800:]
+        raise MediaError(f"媒体处理失败：{detail}") from exc
+
+
+def probe(path: Path) -> dict:
+    """返回时长、分辨率、帧率、是否含音轨。"""
+    if not config.FFPROBE:
+        raise MediaError("未找到 ffprobe")
+    try:
+        result = subprocess.run(
+            [
+                config.FFPROBE, "-v", "error", "-print_format", "json",
+                "-show_format", "-show_streams", str(path),
+            ],
+            capture_output=True, check=True, timeout=120,
+        )
+    except FileNotFoundError as exc:
+        raise MediaError("未找到 ffprobe") from exc
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+        raise MediaError("无法读取视频信息，文件可能损坏或格式不受支持") from exc
+
+    data = json.loads(result.stdout.decode("utf-8", "replace") or "{}")
+    streams = data.get("streams", [])
+    video = next((item for item in streams if item.get("codec_type") == "video"), {})
+    audio = next((item for item in streams if item.get("codec_type") == "audio"), None)
+
+    fps = 25.0
+    for key in ("avg_frame_rate", "r_frame_rate"):
+        raw = video.get(key, "")
+        if "/" in raw:
+            num, _, den = raw.partition("/")
+            try:
+                if float(den):
+                    fps = float(num) / float(den)
+                    break
+            except ValueError:
+                continue
+
+    try:
+        duration = float(data.get("format", {}).get("duration") or video.get("duration") or 0)
+    except (TypeError, ValueError):
+        duration = 0.0
+
+    return {
+        "duration": round(max(0.0, duration), 3),
+        "width": int(video.get("width") or 0),
+        "height": int(video.get("height") or 0),
+        "fps": round(fps, 2),
+        "hasAudio": audio is not None,
+        "videoCodec": video.get("codec_name", ""),
+        "audioCodec": (audio or {}).get("codec_name", ""),
+    }
+
+
+def duration_of(path: Path) -> float:
+    info = probe(path)
+    if not info["duration"]:
+        raise MediaError("无法读取视频时长")
+    return info["duration"]
+
+
+def extract_frames(video: Path, directory: Path, duration: float, count: int = 0) -> list[tuple[float, Path]]:
+    count = count or min(8, max(4, round(duration / 4) or 4))
+    times = [duration * (index + 0.5) / count for index in range(count)]
+    frames: list[tuple[float, Path]] = []
+    for index, moment in enumerate(times):
+        target = directory / f"frame-{index:02d}.jpg"
+        try:
+            run([
+                config.FFMPEG, "-y", "-loglevel", "error", "-ss", f"{moment:.3f}", "-i", str(video),
+                "-frames:v", "1", "-vf", "scale=640:-2", "-q:v", "3", str(target),
+            ], timeout=120)
+        except MediaError:
+            continue
+        if target.exists() and target.stat().st_size:
+            frames.append((moment, target))
+    return frames
+
+
+def extract_audio(video: Path, directory: Path) -> Path | None:
+    target = directory / "audio.mp3"
+    try:
+        run([
+            config.FFMPEG, "-y", "-loglevel", "error", "-i", str(video), "-vn",
+            "-ac", "1", "-ar", "16000", "-b:a", "48k", str(target),
+        ], timeout=300)
+    except MediaError:
+        return None
+    return target if target.exists() and target.stat().st_size > 200 else None

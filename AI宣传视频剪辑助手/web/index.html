@@ -1,0 +1,444 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="示例餐馆餐饮品牌 AI 宣传视频剪辑助手内容理解版" />
+    <title>盐火 · AI 宣传视频剪辑助手</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='8' fill='%23b83b2d'/%3E%3Ctext x='32' y='44' text-anchor='middle' font-size='38' fill='white'%3E盐%3C/text%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div class="shell">
+      <aside class="sidebar">
+        <a class="brand" href="#brief" aria-label="回到项目策划">
+          <span class="brand-mark">盐</span>
+          <span>
+            <b>盐火</b>
+            <small>AI VIDEO WORKBENCH</small>
+          </span>
+        </a>
+
+        <nav class="steps" aria-label="制作步骤">
+          <button class="step is-active" data-target="brief"><i>01</i><span>策划与剧本<small>建立宣传叙事</small></span></button>
+          <button class="step" data-target="material"><i>02</i><span>导入素材<small>识别可用镜头</small></span></button>
+          <button class="step" data-target="edit"><i>03</i><span>协同剪辑<small>人与 AI 共创</small></span></button>
+          <button class="step" data-target="brand"><i>04</i><span>品牌与门店<small>统一调性 · 差异化</small></span></button>
+          <button class="step" data-target="menu"><i>05</i><span>菜单与文案<small>结构化生成</small></span></button>
+          <button class="step" data-target="render"><i>06</i><span>成片交付<small>导出 MP4</small></span></button>
+        </nav>
+
+        <div class="engine-note">
+          <span class="pulse"></span>
+          <div><b>本地内容引擎</b><small>素材不出本机</small></div>
+        </div>
+      </aside>
+
+      <main>
+        <header class="topbar">
+          <div>
+            <span class="eyebrow">WJ-2026-07 · 全流程版 v0.4</span>
+            <h1>餐饮品牌内容生产工作台</h1>
+          </div>
+          <div class="top-actions">
+            <span id="saveState" class="save-state">已自动保存</span>
+            <button id="newProjectBtn" class="button ghost">新建项目</button>
+            <button id="exportBtn" class="button dark">导出项目 JSON</button>
+          </div>
+        </header>
+
+        <section id="brief" class="workspace-section">
+          <div class="section-heading">
+            <div><span class="section-no">01</span><h2>先讲清楚，要拍什么故事</h2></div>
+            <p>用餐饮场景模板生成可执行的旁白、镜头清单和拍摄建议。</p>
+          </div>
+
+          <div class="brief-grid">
+            <form id="briefForm" class="paper panel">
+              <div class="paper-title"><span>创作简报</span><em>CREATIVE BRIEF</em></div>
+              <div class="field full">
+                <label for="subject">宣传主题</label>
+                <input id="subject" name="subject" required value="招牌盐帮菜与主理人的一天" placeholder="如：仔姜鲜锅兔、门店故事、厨师人物" />
+              </div>
+              <div class="field-row">
+                <div class="field">
+                  <label for="platform">发布平台</label>
+                  <select id="platform" name="platform">
+                    <option value="抖音">抖音</option>
+                    <option value="小红书">小红书</option>
+                    <option value="视频号">视频号</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="duration">目标时长</label>
+                  <select id="duration" name="duration">
+                    <option value="15">15 秒</option>
+                    <option value="30" selected>30 秒</option>
+                    <option value="60">60 秒</option>
+                  </select>
+                </div>
+              </div>
+              <div class="field-row">
+                <div class="field">
+                  <label for="style">叙事风格</label>
+                  <select id="style" name="style">
+                    <option value="烟火纪实">烟火纪实</option>
+                    <option value="菜品冲击">菜品冲击</option>
+                    <option value="人物故事">人物故事</option>
+                    <option value="精致东方">精致东方</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="ratio">画面比例</label>
+                  <select id="ratio" name="ratio">
+                    <option value="9:16">9:16 竖屏</option>
+                    <option value="16:9">16:9 横屏</option>
+                    <option value="1:1">1:1 方形</option>
+                  </select>
+                </div>
+              </div>
+              <div class="field full">
+                <label for="sellingPoint">核心卖点</label>
+                <textarea id="sellingPoint" name="sellingPoint" rows="3" placeholder="菜品、技法、人物和门店最值得被记住的特点">展示备菜、下锅和装盘三个环节。</textarea>
+              </div>
+              <div class="field full">
+                <label for="personality">品牌人格</label>
+                <input id="personality" name="personality" value="热情、真诚、有手艺人的坚持" placeholder="例如：爽朗、细腻、接地气" />
+              </div>
+              <button class="button primary generate" type="submit"><span>✦</span> 生成剧本与分镜</button>
+            </form>
+
+            <div class="script panel">
+              <div class="panel-toolbar">
+                <div><span class="status-dot"></span><b>剧本推荐</b><small id="scriptMeta">等待生成</small></div>
+                <button id="copyScriptBtn" class="icon-button" title="复制剧本" aria-label="复制剧本">复制</button>
+              </div>
+              <div id="scriptEmpty" class="empty-state">
+                <div class="empty-seal">稿</div>
+                <h3>一条好视频，从一个具体的人开始</h3>
+                <p>填写左侧简报，生成包含钩子、旁白、分镜和拍摄建议的餐饮短视频脚本。</p>
+              </div>
+              <div id="scriptOutput" class="script-output hidden"></div>
+            </div>
+          </div>
+        </section>
+
+        <section id="material" class="workspace-section subdued">
+          <div class="section-heading">
+            <div><span class="section-no">02</span><h2>把真实素材带进来</h2></div>
+            <p>预览、录屏和离线字幕在本机处理。启用云端 AI 理解时，会向配置的服务发送抽帧和音频。</p>
+          </div>
+
+          <div class="material-layout">
+            <div class="preview-panel panel">
+              <div id="previewStage" class="preview-stage ratio-vertical">
+                <video id="previewVideo" controls playsinline></video>
+                <div id="previewPlaceholder" class="preview-placeholder">
+                  <span>▶</span><b>尚未选择镜头</b><small>导入视频后在素材库中点击预览</small>
+                </div>
+                <div class="preview-caption"><span>示例餐馆</span><b id="previewCaption">让每一道菜，都有自己的故事</b></div>
+              </div>
+            </div>
+
+            <div class="library panel">
+              <div class="panel-toolbar">
+                <div><b>智能素材库</b><small id="assetCount">0 个视频</small></div>
+                <button id="analyzeAllBtn" class="button ghost compact-button">◎ 分析全部</button>
+                <button id="semanticAllBtn" class="button dark compact-button">✦ AI 理解</button>
+                <label class="button primary upload-button" for="fileInput">＋ 导入视频</label>
+                <button id="captureScreen" class="button ghost" type="button">录制屏幕</button>
+                <input id="fileInput" type="file" accept="video/*" multiple hidden />
+              </div>
+              <label id="dropZone" class="drop-zone" for="fileInput">
+                <span>⇧</span>
+                <b>拖入视频片段</b>
+                <small>支持浏览器可播放的 MP4、WebM、MOV</small>
+              </label>
+              <div id="assetGrid" class="asset-grid"></div>
+              <section class="speech-panel" aria-labelledby="speechHeading">
+                <h3 id="speechHeading">按原声选段</h3>
+                <div class="speech-controls">
+                  <select id="speechAsset" aria-label="原声素材"></select>
+                  <select id="speechModel" aria-label="离线字幕模型"></select>
+                  <button id="speechRun" class="button ghost" disabled>识别中文字幕</button>
+                  <button id="speechSrt" class="button ghost" disabled>导出素材字幕 SRT</button>
+                </div>
+                <p id="speechStatus" role="status"></p>
+                <div id="speechLines"></div>
+                <button id="reviewSpeech" class="button ghost" disabled>检查口播剪点</button>
+                <div id="cutReview" aria-live="polite"></div>
+              </section>
+            </div>
+          </div>
+        </section>
+
+        <section id="edit" class="workspace-section">
+          <div class="section-heading compact">
+            <div><span class="section-no">03</span><h2>让 AI 粗剪，人来做决定</h2></div>
+            <div class="heading-actions">
+              <button id="autoCutBtn" class="button primary">✦ 根据内容智能成片</button>
+              <button id="clearTimelineBtn" class="button ghost">清空时间线</button>
+            </div>
+          </div>
+
+          <div class="program-layout">
+            <div class="program-monitor panel">
+              <div class="monitor-head">
+                <div><span class="live-dot"></span><b>成片监看器</b><small id="programStatus">等待生成时间线</small></div>
+                <button id="fullscreenBtn" class="icon-button">全屏预览</button>
+              </div>
+              <div id="programStage" class="program-stage ratio-vertical">
+                <video id="programVideo" playsinline preload="auto"></video>
+                <div id="programEmpty" class="program-empty"><span>▶</span><b>这里将连续播放最终成片</b><small>先分析素材，再让 AI 生成第一版剪辑</small></div>
+                <div id="programSubtitle" class="program-subtitle hidden"></div>
+                <div class="safe-area"></div>
+              </div>
+              <div class="transport">
+                <button id="prevClipBtn" aria-label="上一个片段">Ⅰ◀</button>
+                <button id="programPlayBtn" class="play-main" aria-label="播放成片">▶</button>
+                <button id="nextClipBtn" aria-label="下一个片段">▶Ⅰ</button>
+                <span id="programTime">00:00.0</span>
+                <input id="programScrubber" type="range" min="0" max="1" value="0" step="0.01" aria-label="成片播放进度" />
+                <span id="programDuration">00:00.0</span>
+                <button id="muteBtn" aria-label="静音">音</button>
+              </div>
+            </div>
+
+            <aside class="analysis-board panel">
+              <div class="analysis-title"><div><b>素材理解</b><small>浏览器本地视觉分析</small></div><span id="analysisBadge" class="analysis-badge">未分析</span></div>
+              <div class="analysis-explainer">
+                <span>LOCAL VISION</span>
+                <p>抽帧测量清晰度、亮度、色彩与运动强度；语义识别接口已预留。</p>
+              </div>
+              <div class="metric-grid">
+                <div><strong id="analyzedCount">0</strong><small>已分析素材</small></div>
+                <div><strong id="usableDuration">0s</strong><small>推荐可用</small></div>
+                <div><strong id="averageScore">—</strong><small>平均质量分</small></div>
+                <div><strong id="coverageScore">0%</strong><small>分镜覆盖度</small></div>
+              </div>
+              <div class="analysis-log" id="analysisLog">
+                <div><i></i><span>等待素材导入</span></div>
+              </div>
+              <div id="apiNote" class="api-note"><b id="apiState">正在检测语义 AI</b><span id="apiDetail">菜品/人物/动作识别 · 语音转写 · 情绪与剧本匹配</span></div>
+            </aside>
+          </div>
+
+          <div class="editor-grid">
+            <div class="timeline-panel panel">
+              <div class="timeline-head">
+                <div><b>剪辑时间线</b><small id="timelineMeta">总时长 00:00</small></div>
+                <div class="timeline-tools">
+                  <button id="undoBtn" title="撤销 Ctrl+Z">↶ 撤销</button>
+                  <button id="splitBtn" title="在播放头处分割">⌁ 分割</button>
+                  <button id="duplicateBtn" title="复制选中片段">▣ 复制</button>
+                  <button id="deleteSelectedBtn" title="删除选中片段">删除</button>
+                </div>
+              </div>
+              <div class="timeline-scale"><div id="ruler" class="ruler"><span>00:00</span><span>00:05</span><span>00:10</span><span>00:15</span><span>00:20</span><span>00:30</span></div></div>
+              <div class="track-row">
+                <div class="track-label"><b>V1</b><small>主画面</small></div>
+                <div id="videoTrack" class="track clips-track">
+                  <div class="track-empty">分析素材后点击“根据内容智能成片”，或从素材库添加</div>
+                  <div id="playhead" class="playhead hidden"></div>
+                </div>
+              </div>
+              <div class="track-row">
+                <div class="track-label"><b>T1</b><small>字幕</small></div>
+                <div id="captionTrack" class="track caption-track"><span>尚未生成字幕轨</span></div>
+              </div>
+              <div id="clipInspector" class="clip-inspector hidden"></div>
+              <div class="timeline-hint"><span>拖拽片段可排序 · 点击片段定位播放头 · 空格播放/暂停 · Ctrl+Z 撤销</span><label>时间线缩放 <input id="timelineZoom" type="range" min="16" max="60" value="28" /></label></div>
+            </div>
+
+            <aside class="copilot panel">
+              <div class="copilot-title">
+                <span class="ai-mark">✦</span>
+                <div><b>剪辑搭档</b><small>建议可预览、可拒绝、可撤销</small></div>
+              </div>
+              <div id="suggestionList" class="suggestion-list">
+                <div class="assistant-intro"><b>我会在这里解释每次建议。</b><p>先导入素材并生成粗剪，我会根据剧本和时间线给出可执行的修改建议。</p></div>
+              </div>
+              <form id="commandForm" class="command-box">
+                <input id="commandInput" placeholder="例如：前 3 秒更有冲击力" autocomplete="off" />
+                <button type="submit" aria-label="发送指令">↑</button>
+              </form>
+              <p class="command-hints">试试：节奏更快 · 保留第一个镜头 · 增加烟火气</p>
+            </aside>
+          </div>
+        </section>
+        <section id="brand" class="workspace-section subdued">
+          <div class="section-heading">
+            <div><span class="section-no">04</span><h2>一套品牌资产，管住所有门店</h2></div>
+            <p>品牌调性与主理人性格只维护一份；门店差异用变量表达，内容复用而不走样。</p>
+          </div>
+
+          <div class="brand-layout">
+            <div class="paper panel">
+              <div class="paper-title"><span>品牌资产</span><em>BRAND KIT</em><span id="brandSaveState" class="save-state">品牌资产已保存</span></div>
+              <div class="field-row">
+                <div class="field">
+                  <label for="brandName">品牌名</label>
+                  <input id="brandName" placeholder="如：示例餐馆" />
+                </div>
+                <div class="field">
+                  <label for="brandPrincipal">主理人</label>
+                  <input id="brandPrincipal" placeholder="如：示例主理人" />
+                </div>
+              </div>
+              <div class="field-row">
+                <div class="field">
+                  <label for="brandSlogan">品牌口号</label>
+                  <input id="brandSlogan" placeholder="如：今天开锅了" />
+                </div>
+                <div class="field">
+                  <label for="brandTone">默认叙事风格</label>
+                  <select id="brandTone">
+                    <option value="烟火纪实">烟火纪实</option>
+                    <option value="菜品冲击">菜品冲击</option>
+                    <option value="人物故事">人物故事</option>
+                    <option value="精致东方">精致东方</option>
+                  </select>
+                </div>
+              </div>
+              <div class="field full">
+                <label for="brandPersonality">主理人性格与品牌人格</label>
+                <input id="brandPersonality" placeholder="用顿号分隔，如：热情、真诚、手艺人的坚持" />
+              </div>
+              <div class="field full">
+                <label for="brandSelling">核心卖点</label>
+                <textarea id="brandSelling" rows="2" placeholder="一句话说清为什么值得来"></textarea>
+              </div>
+              <div class="field full">
+                <label for="brandKeywords">调性关键词（会参与选段与文案）</label>
+                <input id="brandKeywords" placeholder="用顿号分隔，如：鲜辣、层次、来处、烟火气" />
+              </div>
+            </div>
+
+            <div class="panel store-panel">
+              <div class="panel-toolbar">
+                <div><b>门店矩阵</b><small>多点管理</small></div>
+                <button id="addStoreBtn" class="button ghost compact-button">＋ 新增门店</button>
+              </div>
+              <div id="storeTabs" class="store-tabs"></div>
+              <div class="field-row">
+                <div class="field">
+                  <label for="storeName">门店名称</label>
+                  <input id="storeName" placeholder="如：示例餐馆（庭院示例店）" />
+                </div>
+                <div class="field">
+                  <label for="storeCity">城市 / 商圈</label>
+                  <input id="storeCity" placeholder="如：成都 青羊区" />
+                </div>
+              </div>
+              <div class="field full">
+                <label for="storeHighlight">门店差异化卖点</label>
+                <textarea id="storeHighlight" rows="2" placeholder="环境、出餐节奏、场景上的不同"></textarea>
+              </div>
+              <div class="field-row">
+                <div class="field">
+                  <label for="storeCrowd">主要客群</label>
+                  <input id="storeCrowd" placeholder="如：家庭聚餐、外地游客" />
+                </div>
+                <div class="field">
+                  <label for="storeSignature">本店招牌（顿号分隔）</label>
+                  <input id="storeSignature" placeholder="如：仔姜鲜锅兔、水煮牛肉" />
+                </div>
+              </div>
+              <p class="panel-note">当前门店会被剧本、菜单、字幕与成片角标共同引用：调性统一，表达随门店变化。</p>
+            </div>
+          </div>
+        </section>
+
+        <section id="menu" class="workspace-section">
+          <div class="section-heading">
+            <div><span class="section-no">05</span><h2>菜单不是一张图，是一套可复算的结构</h2></div>
+            <p>菜品按分类、成本、味型建结构；AI 一次给出菜单文案、视觉呈现、定价建议与整份诊断。</p>
+          </div>
+
+          <div class="panel menu-editor">
+            <div class="panel-toolbar">
+              <div><b>菜品结构</b><small id="menuState">0 道菜</small></div>
+              <button id="menuDemoBtn" class="button ghost compact-button">载入示例菜单</button>
+              <button id="menuAddBtn" class="button ghost compact-button">＋ 添加菜品</button>
+              <button id="menuClearBtn" class="button ghost compact-button">清空</button>
+            </div>
+            <div class="menu-table-wrap">
+              <table class="menu-table">
+                <thead>
+                  <tr>
+                    <th>菜品名称</th><th>分类</th><th>主料</th><th>技法</th><th>味型</th>
+                    <th>售价</th><th>成本</th><th>客群</th><th>一句话卖点</th><th></th>
+                  </tr>
+                </thead>
+                <tbody id="menuBody"></tbody>
+              </table>
+              <div id="menuEmpty" class="empty-inline">还没有菜品，点「载入示例菜单」可载入 8 道盐帮菜示例数据。</div>
+            </div>
+            <div class="menu-actions">
+              <button id="menuGenerateBtn" class="button primary">✦ 生成菜单内容</button>
+              <button id="menuBundleBtn" class="button dark">⇄ 生成多店内容包</button>
+              <button id="menuExportBtn" class="button ghost">导出内容包 JSON</button>
+              <span id="menuSummary" class="menu-summary">等待生成</span>
+            </div>
+          </div>
+
+          <div class="menu-result-layout">
+            <aside id="menuStructure" class="menu-structure"></aside>
+            <div id="menuOutput" class="menu-output"></div>
+          </div>
+        </section>
+
+        <section id="render" class="workspace-section subdued">
+          <div class="section-heading">
+            <div><span class="section-no">06</span><h2>交付：把成片真正导出来</h2></div>
+            <p>浏览器里预览的是时间线，最终交付需要成片文件；这一步由本地 ffmpeg 完成。</p>
+          </div>
+
+          <div class="render-layout">
+            <div class="panel render-panel">
+              <div class="panel-toolbar">
+                <div><b>成片渲染</b><small id="renderMeta">时间线为空：请先在剪辑台生成粗剪</small></div>
+              </div>
+              <div class="render-fields">
+                <label>画幅
+                  <select id="renderRatio">
+                    <option value="9:16">9:16 竖屏</option>
+                    <option value="16:9">16:9 横屏</option>
+                    <option value="1:1">1:1 方形</option>
+                    <option value="4:5">4:5 小红书</option>
+                  </select>
+                </label>
+                <label>角标文案
+                  <input id="renderWatermark" placeholder="默认取品牌口号" />
+                </label>
+                <label class="checkbox"><input id="renderSubtitles" type="checkbox" checked /> 烧录字幕</label>
+                <label class="checkbox"><input id="speechClean" type="checkbox" /> 原声轻降噪与音量均衡</label>
+              </div>
+              <div class="render-actions">
+                <button id="renderBtn" class="button primary" disabled>▶ 渲染成片 MP4</button>
+                <div class="render-progress"><i id="renderProgress"></i></div>
+                <span id="renderProgressText">等待渲染</span>
+              </div>
+              <div id="renderResult"></div>
+              <p class="panel-note">渲染全程在本机完成，素材不上传云端；单条成片上限 180 秒。</p>
+            </div>
+
+            <aside class="panel render-log-panel">
+              <div class="panel-toolbar">
+                <div><b>渲染日志</b><small id="renderState">ffmpeg</small></div>
+              </div>
+              <div id="renderLog" class="render-log"><div>等待任务</div></div>
+            </aside>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    <script src="./brand.js"></script>
+    <script src="./app.js"></script>
+    <script src="./capture.js"></script>
+    <script src="./menu.js"></script>
+    <script src="./render.js"></script>
+  </body>
+</html>

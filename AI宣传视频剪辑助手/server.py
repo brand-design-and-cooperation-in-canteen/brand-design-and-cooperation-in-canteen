@@ -1,225 +1,405 @@
-"""盐火 AI 视频工作台本地服务。
+"""盐火 AI 宣传视频工作台 · 本地服务（纯标准库实现）。
 
-同源提供 H5 和语义分析 API。密钥只从环境变量读取，永不返回浏览器。
+设计目标：
+- 零第三方依赖：只需 Python 3.10+ 与 ffmpeg，评委拿到压缩包即可运行；
+- 只暴露 web/ 下的静态资源：源码、密钥、素材目录不通过 HTTP 可达；
+- 所有 AI 能力都有本地回退，断网也能完整演示。
+
+启动：python server.py [--port 4173] [--open]
 """
 
 from __future__ import annotations
 
-import base64
+import argparse
 import json
-import os
-import re
-import shutil
-import subprocess
+import mimetypes
+import sys
+import threading
 import tempfile
-from urllib.parse import unquote
+import time
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from urllib.parse import quote, unquote, urlparse
 
-from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse
-from fastapi.staticfiles import StaticFiles
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from yanhu import analyze as analyze_mod  # noqa: E402
+from yanhu import config, llm, media, menu_gen, offline_speech, render, script_gen  # noqa: E402
 
-ROOT = Path(__file__).resolve().parent
-MAX_UPLOAD_BYTES = 500 * 1024 * 1024
-VISION_MODEL = os.getenv("YANHU_VISION_MODEL", "gpt-4.1-mini")
-TRANSCRIBE_MODEL = os.getenv("YANHU_TRANSCRIBE_MODEL", "whisper-1")
-MOCK_MODE = os.getenv("YANHU_AI_MOCK", "").lower() in {"1", "true", "yes"}
-
-app = FastAPI(title="盐火 AI 视频工作台", version="0.3.0")
+STATIC_SUFFIXES = {".html", ".css", ".js", ".mjs", ".json", ".svg", ".png", ".jpg", ".ico", ".webmanifest"}
 
 
-def run_process(args: list[str], timeout: int = 180) -> subprocess.CompletedProcess[bytes]:
+def json_bytes(payload: dict) -> bytes:
+    return json.dumps(payload, ensure_ascii=False).encode("utf-8")
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "YanhuWorkbench/0.4"
+    protocol_version = "HTTP/1.1"
+
+    # ---------- 基础工具 ----------
+
+    def log_message(self, fmt: str, *args) -> None:  # 静默请求日志，保持控制台干净
+        if "--verbose" in sys.argv:
+            super().log_message(fmt, *args)
+
+    def _send(self, status: int, body: bytes, content_type: str, extra: dict | None = None) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Frame-Options", "DENY")
+        for key, value in (extra or {}).items():
+            self.send_header(key, value)
+        self.end_headers()
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def send_file(self, path: Path, content_type: str, extra: dict | None = None) -> None:
+        """分块发送媒体文件，避免成片整体读入内存。"""
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(path.stat().st_size))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Frame-Options", "DENY")
+        for key, value in (extra or {}).items():
+            self.send_header(key, value)
+        self.end_headers()
+        try:
+            with path.open("rb") as source:
+                while chunk := source.read(1024 * 1024):
+                    self.wfile.write(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def send_json(self, status: int, payload: dict) -> None:
+        self._send(status, json_bytes(payload), "application/json; charset=utf-8")
+
+    def send_error_json(self, status: int, message: str) -> None:
+        self.send_json(status, {"ok": False, "error": message})
+
+    def read_body(self) -> bytes:
+        length = int(self.headers.get("Content-Length") or 0)
+        if length <= 0:
+            return b""
+        if length > config.MAX_UPLOAD_BYTES:
+            raise media.MediaError(f"请求体超过 {config.MAX_UPLOAD_BYTES // (1024 * 1024)}MB 上限")
+        chunks = []
+        remaining = length
+        while remaining > 0:
+            chunk = self.rfile.read(min(remaining, 1024 * 256))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        return b"".join(chunks)
+
+    def read_body_to(self, target: Path, limit: int | None = None) -> int:
+        """把请求体分块写入磁盘，避免视频整体驻留内存。"""
+        length = int(self.headers.get("Content-Length") or 0)
+        maximum = limit or config.MAX_UPLOAD_BYTES
+        if length <= 0:
+            raise media.MediaError("上传内容为空")
+        if length > maximum:
+            self.close_connection = True
+            raise media.MediaError(f"请求体超过 {maximum // (1024 * 1024)}MB 上限")
+        written = 0
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open("wb") as output:
+            while written < length:
+                chunk = self.rfile.read(min(length - written, 1024 * 1024))
+                if not chunk:
+                    break
+                output.write(chunk)
+                written += len(chunk)
+        if written != length:
+            target.unlink(missing_ok=True)
+            raise media.MediaError("上传中断，请重新选择素材")
+        return written
+
+    def read_json(self) -> dict:
+        length = int(self.headers.get("Content-Length") or 0)
+        if length > config.MAX_JSON_BYTES:
+            self.close_connection = True
+            raise media.MediaError("JSON 请求体超过 2MB 上限")
+        raw = self.read_body()
+        if not raw:
+            return {}
+        try:
+            data = json.loads(raw.decode("utf-8", "replace"))
+        except json.JSONDecodeError as exc:
+            raise media.MediaError("请求体不是合法 JSON") from exc
+        if not isinstance(data, dict):
+            raise media.MediaError("请求体必须是 JSON 对象")
+        return data
+
+    # ---------- 路由 ----------
+
+    def do_GET(self) -> None:  # noqa: N802
+        path = urlparse(self.path).path
+        try:
+            if path == "/api/status":
+                return self.send_json(200, self.status_payload())
+            if path == "/api/presets":
+                return self.send_json(200, presets_payload())
+            if path.startswith("/api/render/"):
+                return self.get_render(path)
+            if path in ("/", "/index.html"):
+                return self.serve_static("index.html")
+            return self.serve_static(unquote(path.lstrip("/")))
+        except media.MediaError as exc:
+            return self.send_error_json(400, str(exc))
+        except Exception as exc:  # noqa: BLE001
+            return self.send_error_json(500, f"服务异常：{exc}")
+
+    def do_POST(self) -> None:  # noqa: N802
+        path = urlparse(self.path).path
+        try:
+            self.require_same_origin()
+            if path == "/api/finalize-recording":
+                mime = self.headers.get("Content-Type", "").split(";")[0]
+                if mime not in {"video/webm", "video/mp4"}:
+                    raise media.MediaError("录屏格式需为 WebM 或 MP4")
+                with tempfile.TemporaryDirectory(prefix="yanhu-capture-") as tmp:
+                    source = Path(tmp) / "input"
+                    self.read_body_to(source)
+                    target = Path(tmp) / ("take.mp4" if mime == "video/mp4" else "take.webm")
+                    media.run([config.FFMPEG, "-v", "error", "-i", str(source), "-map", "0:v:0",
+                               "-map", "0:a:0?", "-c", "copy", str(target)])
+                    return self.send_file(target, mime)
+            if path == "/api/offline-transcript":
+                model = self.headers.get("X-Whisper-Model", "Basic")
+                with tempfile.TemporaryDirectory(prefix="yanhu-upload-") as tmp:
+                    source = Path(tmp) / "source"
+                    self.read_body_to(source)
+                    return self.send_json(200, offline_speech.transcribe_file(source, model))
+            if path == "/api/analyze":
+                return self.post_analyze()
+            if path == "/api/script":
+                return self.post_script()
+            if path == "/api/menu":
+                return self.post_menu()
+            if path == "/api/upload":
+                return self.post_upload()
+            if path == "/api/render":
+                return self.post_render()
+            return self.send_error_json(404, "接口不存在")
+        except media.MediaError as exc:
+            return self.send_error_json(400, str(exc))
+        except llm.LLMError as exc:
+            return self.send_error_json(502, str(exc))
+        except Exception as exc:  # noqa: BLE001
+            return self.send_error_json(500, f"服务异常：{exc}")
+
+    def do_OPTIONS(self) -> None:  # noqa: N802
+        try:
+            self.require_same_origin()
+        except media.MediaError as exc:
+            return self.send_error_json(403, str(exc))
+        self._send(204, b"", "text/plain", {"Allow": "GET, POST, OPTIONS"})
+
+    def require_same_origin(self) -> None:
+        """拒绝来自其他网页的浏览器请求，命令行和同源页面不受影响。"""
+        origin = self.headers.get("Origin", "").strip()
+        if not origin:
+            return
+        origin_host = urlparse(origin).netloc.lower()
+        request_host = self.headers.get("Host", "").lower()
+        if not origin_host or origin_host != request_host:
+            raise media.MediaError("拒绝跨站请求，请从工作台页面执行操作")
+
+    # ---------- 静态资源 ----------
+
+    def serve_static(self, name: str) -> None:
+        if not name or "/" in name or "\\" in name or ".." in name:
+            return self.send_error_json(404, "资源不存在")
+        target = (config.WEB / name).resolve()
+        if not str(target).startswith(str(config.WEB.resolve())) or not target.is_file():
+            return self.send_error_json(404, "资源不存在")
+        if target.suffix.lower() not in STATIC_SUFFIXES:
+            return self.send_error_json(404, "资源不存在")
+        content_type = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+        if target.suffix == ".js":
+            content_type = "text/javascript; charset=utf-8"
+        elif content_type.startswith("text/") or content_type.endswith("json"):
+            content_type += "; charset=utf-8"
+        self._send(200, target.read_bytes(), content_type)
+
+    # ---------- API ----------
+
+    def status_payload(self) -> dict:
+        state = config.llm_state()
+        return {
+            "ok": True,
+            "aiConfigured": state["configured"],
+            "offlineModels": offline_speech.available_models(),
+            "engine": state["engine"],
+            "mockMode": config.MOCK,
+            "ffmpeg": bool(config.FFMPEG),
+            "font": bool(config.find_font()),
+            "render": bool(config.FFMPEG),
+            "version": "0.4.0",
+        }
+
+    def post_analyze(self) -> None:
+        filename = unquote(self.headers.get("X-Filename", "upload.mp4"))
+        context = unquote(self.headers.get("X-Project-Context", ""))[:1000]
+        with tempfile.TemporaryDirectory(prefix="yanhu-upload-") as tmp:
+            source = Path(tmp) / "source"
+            self.read_body_to(source)
+            result = analyze_mod.analyze_file(source, filename, context)
+            return self.send_json(200, result)
+
+    def post_script(self) -> None:
+        payload = self.read_json()
+        brief = payload.get("brief") or {}
+        brand = payload.get("brand") or {}
+        store = payload.get("store") or {}
+        if not isinstance(brief, dict) or not isinstance(brand, dict) or not isinstance(store, dict):
+            raise media.MediaError("brief / brand / store 必须是对象")
+        result = script_gen.build(brief, brand, store)
+        result["ok"] = True
+        return self.send_json(200, result)
+
+    def post_menu(self) -> None:
+        payload = self.read_json()
+        brand = payload.get("brand") or {}
+        store = payload.get("store") or {}
+        dishes = payload.get("dishes") or []
+        if not isinstance(dishes, list) or not dishes:
+            raise media.MediaError("请先填写至少一道菜品")
+        dishes = [dish for dish in dishes if isinstance(dish, dict) and (dish.get("name") or "").strip()]
+        if not dishes:
+            raise media.MediaError("菜品名称不能为空")
+        result = menu_gen.build(brand if isinstance(brand, dict) else {}, store if isinstance(store, dict) else {}, dishes)
+        result["ok"] = True
+        return self.send_json(200, result)
+
+    def post_upload(self) -> None:
+        session = unquote(self.headers.get("X-Session", "")).strip()
+        asset = unquote(self.headers.get("X-Asset", "")).strip()
+        filename = unquote(self.headers.get("X-Filename", "clip.mp4"))
+        if not session or not asset:
+            raise media.MediaError("缺少会话或素材标识")
+        length = int(self.headers.get("Content-Length") or 0)
+        if length > config.MAX_UPLOAD_BYTES:
+            self.close_connection = True
+        result = render.save_upload_stream(session, asset, filename, self.rfile, length)
+        result["ok"] = True
+        return self.send_json(200, result)
+
+    def post_render(self) -> None:
+        payload = self.read_json()
+        if not config.FFMPEG:
+            raise media.MediaError("未找到 ffmpeg，无法渲染 MP4")
+        clips = payload.get("clips") or []
+        if not isinstance(clips, list) or not clips:
+            raise media.MediaError("时间线为空，请先在剪辑台生成片段再渲染")
+        if not payload.get("session"):
+            raise media.MediaError("缺少会话标识，请重新导入素材")
+        job = render.start(payload)
+        return self.send_json(200, {"ok": True, **job})
+
+    def get_render(self, path: str) -> None:
+        parts = [item for item in path.split("/") if item]
+        # /api/render/<id> 或 /api/render/<id>/file
+        if len(parts) < 3:
+            return self.send_error_json(404, "任务不存在")
+        job_id = parts[2]
+        if len(parts) >= 4 and parts[3] == "file":
+            output = render.output_path(job_id)
+            if not output:
+                return self.send_error_json(404, "成片尚未生成")
+            # HTTP 头只能携带 ASCII，中文文件名必须走 RFC 5987 的 filename*
+            encoded = quote(f"盐火成片-{job_id}.mp4")
+            return self.send_file(output, "video/mp4", {
+                "Content-Disposition": f"attachment; filename=\"yanhu-{job_id}.mp4\"; filename*=UTF-8''{encoded}",
+            })
+        job = render.get(job_id)
+        if not job:
+            return self.send_error_json(404, "任务不存在")
+        return self.send_json(200, {"ok": True, **job})
+
+
+def presets_payload() -> dict:
+    preset_path = config.DATA / "presets.json"
+    if preset_path.exists():
+        try:
+            return json.loads(preset_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            pass
+    return {"ok": True, "presets": [], "brand": {}, "stores": []}
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="盐火 AI 宣传视频工作台")
+    parser.add_argument("--port", type=int, default=config.DEFAULT_PORT)
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--allow-network", action="store_true",
+                        help="明确允许监听非本机地址（无用户登录，仅限可信局域网）")
+    parser.add_argument("--open", action="store_true", help="启动后自动打开浏览器")
+    parser.add_argument("--verbose", action="store_true")
+    args = parser.parse_args()
+
+    if args.host not in {"127.0.0.1", "localhost", "::1"} and not args.allow_network:
+        parser.error("非本机监听必须同时使用 --allow-network；请仅在可信局域网中使用")
+
     try:
-        return subprocess.run(args, capture_output=True, check=True, timeout=timeout)
-    except FileNotFoundError as exc:
-        raise HTTPException(503, f"缺少命令行工具：{args[0]}") from exc
-    except subprocess.CalledProcessError as exc:
-        detail = exc.stderr.decode("utf-8", "replace")[-1200:]
-        raise HTTPException(422, f"媒体处理失败：{detail}") from exc
+        sys.stdout.reconfigure(errors="replace")
+    except Exception:  # noqa: BLE001
+        pass
 
+    removed = render.cleanup_all()
+    state = config.llm_state()
+    url = f"http://{args.host}:{args.port}"
 
-def probe_duration(video: Path) -> float:
-    result = run_process([
-        "ffprobe", "-v", "error", "-show_entries", "format=duration",
-        "-of", "default=noprint_wrappers=1:nokey=1", str(video),
-    ])
+    httpd = None
     try:
-        return max(0.0, float(result.stdout.decode().strip()))
-    except ValueError as exc:
-        raise HTTPException(422, "无法读取视频时长") from exc
+        httpd = ThreadingHTTPServer((args.host, args.port), Handler)
+    except OSError as exc:
+        print(f"\n端口 {args.port} 无法使用：{exc}")
+        print(f"可能已有一个工作台在运行，直接访问 {url} 即可；或用 --port 换一个端口。")
+        raise SystemExit(1) from exc
+    httpd.daemon_threads = True
+    httpd.allow_network = bool(args.allow_network)
 
+    print("=" * 58)
+    print("  盐火 · AI 宣传视频剪辑工作台  v0.4")
+    print("=" * 58)
+    print(f"  地址      {url}")
+    print(f"  内容引擎  {state['engine']}（{state['reason']}）")
+    print(f"  ffmpeg    {config.FFMPEG or '未找到（MP4 渲染与语义分析不可用）'}")
+    print(f"  字幕字体  {config.find_font() or '未找到中文字体'}")
+    if removed:
+        print(f"  已清理    {removed} 个过期渲染任务")
+    print("  Ctrl+C 退出")
+    print("=" * 58, flush=True)
 
-def extract_frames(video: Path, directory: Path, duration: float) -> list[tuple[float, Path]]:
-    count = min(8, max(4, round(duration / 4)))
-    times = [duration * (index + 0.5) / count for index in range(count)]
-    frames: list[tuple[float, Path]] = []
-    for index, time in enumerate(times):
-        target = directory / f"frame-{index:02d}.jpg"
-        run_process([
-            "ffmpeg", "-y", "-ss", f"{time:.3f}", "-i", str(video),
-            "-frames:v", "1", "-vf", "scale=640:-2", "-q:v", "3", str(target),
-            "-loglevel", "error",
-        ])
-        if target.exists() and target.stat().st_size:
-            frames.append((time, target))
-    return frames
+    if args.open:
+        threading.Timer(0.8, lambda: webbrowser.open(url)).start()
 
+    cleanup_stop = threading.Event()
+    cleanup_thread = threading.Thread(
+        target=render.cleanup_loop, args=(cleanup_stop,), daemon=True, name="yanhu-cleanup"
+    )
+    cleanup_thread.start()
 
-def extract_audio(video: Path, directory: Path) -> Path | None:
-    target = directory / "audio.mp3"
     try:
-        run_process([
-            "ffmpeg", "-y", "-i", str(video), "-vn", "-ac", "1", "-ar", "16000",
-            "-b:a", "48k", str(target), "-loglevel", "error",
-        ])
-    except HTTPException:
-        return None
-    return target if target.exists() and target.stat().st_size > 200 else None
-
-
-def parse_json_text(text: str) -> dict[str, Any]:
-    cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", text.strip(), flags=re.I | re.S)
-    try:
-        return json.loads(cleaned)
-    except json.JSONDecodeError:
-        match = re.search(r"\{.*\}", cleaned, flags=re.S)
-        if not match:
-            raise HTTPException(502, "视觉模型没有返回可解析的 JSON")
-        return json.loads(match.group(0))
-
-
-def transcribe_audio(client: Any, audio: Path | None) -> dict[str, Any]:
-    if audio is None:
-        return {"text": "", "segments": [], "language": "unknown"}
-    with audio.open("rb") as stream:
-        result = client.audio.transcriptions.create(
-            model=TRANSCRIBE_MODEL,
-            file=stream,
-            response_format="verbose_json",
-            timestamp_granularities=["segment"],
-        )
-    raw = result.model_dump() if hasattr(result, "model_dump") else dict(result)
-    return {
-        "text": raw.get("text", ""),
-        "language": raw.get("language", "unknown"),
-        "segments": [
-            {"start": item.get("start", 0), "end": item.get("end", 0), "text": item.get("text", "").strip()}
-            for item in raw.get("segments", [])
-        ],
-    }
-
-
-def analyze_frames(client: Any, frames: list[tuple[float, Path]], context: str) -> dict[str, Any]:
-    content: list[dict[str, Any]] = [{
-        "type": "input_text",
-        "text": (
-            "你是餐饮短视频素材分析师。识别下列按时间采样的视频帧。"
-            "只输出 JSON，不要 Markdown。结构必须是："
-            '{"summary":"内容概述","category":"菜品|烹饪|人物|门店|顾客|其他",'
-            '"tags":["标签"],"people":false,"food":false,"cooking":false,'
-            '"moments":[{"time":1.2,"label":"颠锅动作","importance":0.9}],'
-            '"warnings":["风险"],"story_roles":["开场钩子|过程|人物温度|成品|收尾"]}。'
-            "moments 最多 6 项，time 必须来自提供的采样时间。"
-            f"项目背景：{context or '餐饮品牌宣传视频'}"
-        ),
-    }]
-    for time, frame in frames:
-        encoded = base64.b64encode(frame.read_bytes()).decode("ascii")
-        content.append({"type": "input_text", "text": f"采样时间 {time:.2f} 秒"})
-        content.append({"type": "input_image", "image_url": f"data:image/jpeg;base64,{encoded}", "detail": "low"})
-    response = client.responses.create(model=VISION_MODEL, input=[{"role": "user", "content": content}])
-    return parse_json_text(response.output_text)
-
-
-def mock_analysis(filename: str, duration: float) -> dict[str, Any]:
-    return {
-        "summary": f"{filename} 的餐饮宣传素材，包含菜品和制作过程镜头",
-        "category": "烹饪",
-        "tags": ["菜品", "后厨", "烹饪动作", "烟火气"],
-        "people": True,
-        "food": True,
-        "cooking": True,
-        "moments": [
-            {"time": round(duration * 0.25, 2), "label": "食材或准备过程", "importance": 0.72},
-            {"time": round(duration * 0.55, 2), "label": "烹饪动作高点", "importance": 0.93},
-            {"time": round(duration * 0.82, 2), "label": "成品展示", "importance": 0.84},
-        ],
-        "warnings": [],
-        "story_roles": ["过程", "人物温度", "成品"],
-    }
-
-
-@app.get("/api/status")
-def status() -> dict[str, Any]:
-    configured = bool(os.getenv("OPENAI_API_KEY"))
-    return {
-        "ok": True,
-        "aiConfigured": configured or MOCK_MODE,
-        "mockMode": MOCK_MODE,
-        "visionModel": VISION_MODEL,
-        "transcribeModel": TRANSCRIBE_MODEL,
-        "ffmpeg": bool(shutil.which("ffmpeg")),
-    }
-
-
-@app.post("/api/analyze")
-async def analyze(request: Request) -> dict[str, Any]:
-    filename = unquote(request.headers.get("x-filename", "upload.mp4"))
-    safe_suffix = Path(filename).suffix.lower() if Path(filename).suffix else ".mp4"
-    context = unquote(request.headers.get("x-project-context", ""))[:1000]
-    data = await request.body()
-    if not data:
-        raise HTTPException(400, "上传内容为空")
-    if len(data) > MAX_UPLOAD_BYTES:
-        raise HTTPException(413, "单个素材不能超过 500MB")
-    if not MOCK_MODE and not os.getenv("OPENAI_API_KEY"):
-        raise HTTPException(503, "尚未配置 OPENAI_API_KEY")
-
-    with tempfile.TemporaryDirectory(prefix="yanhu-ai-") as tmp:
-        directory = Path(tmp)
-        video = directory / f"source{safe_suffix}"
-        video.write_bytes(data)
-        duration = probe_duration(video)
-        frames = extract_frames(video, directory, duration)
-        if not frames:
-            raise HTTPException(422, "没有抽取到可识别的视频帧")
-
-        if MOCK_MODE:
-            semantic = mock_analysis(filename, duration)
-            transcript = {
-                "text": "一道菜的好味道，从每天认真选择食材开始。",
-                "language": "zh",
-                "segments": [{"start": 0, "end": min(duration, 4), "text": "一道菜的好味道，从每天认真选择食材开始。"}],
-            }
-        else:
-            from openai import OpenAI
-
-            client = OpenAI()
-            semantic = analyze_frames(client, frames, context)
-            transcript = transcribe_audio(client, extract_audio(video, directory))
-
-    return {
-        "ok": True,
-        "filename": filename,
-        "duration": duration,
-        "semantic": semantic,
-        "transcript": transcript,
-        "engine": "mock" if MOCK_MODE else "openai",
-        "models": {"vision": VISION_MODEL, "transcription": TRANSCRIBE_MODEL},
-    }
-
-
-@app.get("/")
-def index() -> FileResponse:
-    return FileResponse(ROOT / "index.html")
-
-
-app.mount("/", StaticFiles(directory=ROOT, html=True), name="static")
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        print("\n正在退出…")
+    finally:
+        cleanup_stop.set()
+        httpd.shutdown()
+        httpd.server_close()
 
 
 if __name__ == "__main__":
-    import uvicorn
-
-    uvicorn.run(app, host="127.0.0.1", port=int(os.getenv("YANHU_PORT", "4173")))
+    main()

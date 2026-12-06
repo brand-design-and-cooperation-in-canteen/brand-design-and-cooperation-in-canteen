@@ -1,11 +1,42 @@
+﻿# 盐火 AI 宣传视频工作台 · 一键启动
+# 依赖：Python 3.10+（标准库即可）；ffmpeg 用于语义分析与 MP4 渲染（可选但推荐）。
 $ErrorActionPreference = 'Stop'
 $projectDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location -LiteralPath $projectDir
 
-Write-Host '盐火 AI 视频工作台' -ForegroundColor DarkRed
-if (-not $env:OPENAI_API_KEY -and $env:YANHU_AI_MOCK -ne '1') {
-    Write-Host '提示：未配置 OPENAI_API_KEY，将只使用浏览器本地视觉分析。' -ForegroundColor Yellow
-    Write-Host '如需真实语义识别，请先在当前终端设置：$env:OPENAI_API_KEY="你的密钥"' -ForegroundColor DarkGray
+Write-Host ''
+Write-Host '  盐火 · AI 宣传视频剪辑工作台  v0.4' -ForegroundColor DarkRed
+Write-Host '  ------------------------------------------------------------' -ForegroundColor DarkGray
+
+# 1) 找 Python
+$python = $null
+$pythonArgs = @()
+foreach ($candidate in @('python', 'py')) {
+    $command = Get-Command $candidate -ErrorAction SilentlyContinue
+    if ($command) {
+        $python = $command.Source
+        if ($candidate -eq 'py') { $pythonArgs = @('-3') }
+        break
+    }
 }
-Write-Host '浏览器地址：http://127.0.0.1:4173' -ForegroundColor Green
-python .\server.py
+if (-not $python) {
+    Write-Host '  未找到 Python。请安装 Python 3.10+ 并在安装时勾选 Add Python to PATH。' -ForegroundColor Red
+    exit 1
+}
+
+# 3) 找 ffmpeg
+$ffmpeg = (Get-Command ffmpeg -ErrorAction SilentlyContinue).Source
+if (-not $ffmpeg -and (Test-Path -LiteralPath '.\.tools\ffmpeg\bin\ffmpeg.exe')) {
+    $ffmpeg = (Resolve-Path -LiteralPath '.\.tools\ffmpeg\bin\ffmpeg.exe').Path
+}
+if ($ffmpeg) {
+    Write-Host "  ffmpeg：$ffmpeg" -ForegroundColor Green
+} else {
+    Write-Host '  ffmpeg：未找到 —— MP4 渲染与语义分析不可用，其余功能正常' -ForegroundColor Yellow
+}
+
+Write-Host '  浏览器地址：http://127.0.0.1:4173' -ForegroundColor Cyan
+Write-Host '  ------------------------------------------------------------' -ForegroundColor DarkGray
+Write-Host ''
+
+& $python @pythonArgs server.py --open

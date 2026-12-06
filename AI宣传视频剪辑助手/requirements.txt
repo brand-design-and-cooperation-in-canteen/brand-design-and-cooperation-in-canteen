@@ -1,3 +1,5 @@
-fastapi>=0.115
-uvicorn>=0.30
-openai>=2.0
+# 本项目刻意不依赖任何第三方 Python 包：
+#   - HTTP 服务：标准库 http.server
+#   - 大模型调用：标准库 urllib（不走 openai SDK）
+# 因此 requirements.txt 为空。运行时只需要：
+#   Python 3.10+  与  ffmpeg（语义分析 / MP4 渲染用，可选）
