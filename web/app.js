@@ -971,6 +971,117 @@
     return lines[index];
   }
 
+  const markCanvas = $("#markCanvas");
+  const markContext = markCanvas.getContext("2d");
+  const markNames = {outline: "强调框", spot: "聚光灯", mask: "实心遮挡"};
+  let drawing = null;
+  let paintKey = "";
+  let listKey = "", listedClip, listedMarks;
+  const emptyMarks = [];
+
+  function stopDrawing() {
+    drawing = null;
+    markCanvas.classList.remove("drawing");
+    $("#markDraw").textContent = "框选区域";
+    $("#markStatus").textContent = "";
+    paintKey = "";
+  }
+
+  function updateMarks(clip, sourceTime) {
+    if (drawing && (clip !== drawing.clip || clip.locked || state.program.playing || els.programVideo.src !== drawing.url)) stopDrawing();
+    const marks = clip?.marks || emptyMarks;
+    const visible = marks.filter(m => sourceTime >= m.start && sourceTime < m.end);
+    const listId = [clip?.locked, clip?.start, clip?.end].join(":");
+    if (listId !== listKey || clip !== listedClip || marks !== listedMarks) {
+      listedClip = clip; listedMarks = marks;
+      listKey = listId;
+      $("#markList").replaceChildren();
+      $("#markDraw").disabled = !clip || clip.locked;
+      for (const mark of marks.filter(m => m.start < clip.end && m.end > clip.start)) {
+        const button = document.createElement("button");
+        const begin = Math.max(0, mark.start - clip.start).toFixed(1);
+        const end = Math.min(clip.end - clip.start, mark.end - clip.start).toFixed(1);
+        button.textContent = markNames[mark.kind] + " " + begin + "–" + end + " 秒 · 移除";
+        button.disabled = !!clip.locked;
+        button.onclick = () => {
+          remember(); clip.marks = clip.marks.filter(item => item !== mark); renderTimeline();
+        };
+        $("#markList").append(button);
+      }
+    }
+    const width = markCanvas.clientWidth, height = markCanvas.clientHeight;
+    if (!width || !height) return;
+    const draft = drawing?.rect;
+    const key = JSON.stringify([width, height, visible, draft]);
+    if (key === paintKey) return;
+    paintKey = key;
+    markCanvas.width = width; markCanvas.height = height;
+    for (const mark of visible.concat(draft ? [draft] : [])) {
+      const x = mark.x * width, y = mark.y * height, w = mark.w * width, h = mark.h * height;
+      if (mark.kind === "spot") {
+        markContext.fillStyle = "rgba(0,0,0,.60)";
+        markContext.fillRect(0, 0, width, y); markContext.fillRect(0, y+h, width, height-y-h);
+        markContext.fillRect(0, y, x, h); markContext.fillRect(x+w, y, width-x-w, h);
+      } else if (mark.kind === "mask") {
+        markContext.fillStyle = "black"; markContext.fillRect(x, y, w, h);
+      } else {
+        const line = Math.min(Math.min(width, height) * .008, w/2, h/2);
+        markContext.strokeStyle = "#ffce46"; markContext.lineWidth = line;
+        markContext.strokeRect(x+line/2, y+line/2, w-line, h-line);
+      }
+    }
+  }
+
+  $("#markDraw").onclick = () => {
+    if (drawing) { stopDrawing(); updateProgramUI(); return; }
+    const clip = state.timeline[state.program.clipIndex];
+    if (!clip || clip.locked) return;
+    if (!els.programVideo.getAttribute("src")) {
+      loadProgramClip(state.program.clipIndex, 0, false).then(() => $("#markDraw").click());
+      return;
+    }
+    stopProgram();
+    drawing = {clip, url: els.programVideo.src, kind: $("#markKind").value, range: $("#markTime").value,
+      time: clamp(els.programVideo.currentTime, clip.start, clip.end)};
+    markCanvas.classList.add("drawing");
+    $("#markDraw").textContent = "取消框选";
+    $("#markStatus").textContent = "在监看画面中拖动鼠标框选";
+  };
+
+  function markPoint(event) {
+    const box = markCanvas.getBoundingClientRect();
+    return {x: clamp((event.clientX-box.left)/box.width, 0, 1),
+            y: clamp((event.clientY-box.top)/box.height, 0, 1)};
+  }
+  markCanvas.onpointerdown = event => {
+    if (!drawing || event.button !== 0 || !event.isPrimary) return;
+    drawing.origin = markPoint(event);
+    markCanvas.setPointerCapture(event.pointerId);
+  };
+  function moveMark(event) {
+    if (!drawing?.origin || !event.isPrimary) return;
+    const p = markPoint(event), q = drawing.origin;
+    drawing.rect = {kind: drawing.kind, x: Math.min(p.x,q.x), y: Math.min(p.y,q.y),
+      w: Math.abs(p.x-q.x), h: Math.abs(p.y-q.y)};
+    updateProgramUI();
+  }
+  markCanvas.onpointermove = moveMark;
+  markCanvas.onpointercancel = () => { stopDrawing(); updateProgramUI(); };
+  markCanvas.onpointerup = event => {
+    if (!drawing?.origin || !event.isPrimary) return;
+    moveMark(event);
+    if (!drawing) return;
+    const {clip, rect, time, range} = drawing;
+    const start = range === "clip" ? clip.start : time;
+    const end = range === "clip" ? clip.end : Math.min(clip.end, time + Number(range));
+    stopDrawing();
+    if (rect?.w >= .01 && rect.h >= .01 && end > start) {
+      remember(); clip.marks = [...(clip.marks || []), {...rect, start, end}];
+      renderTimeline();
+    } else { updateProgramUI(); toast("请框选更大的区域，或将播放头移到片段内"); }
+  };
+  new ResizeObserver(() => updateProgramUI()).observe(markCanvas);
+
   function updateProgramUI() {
     const total = totalDuration(), current = clamp(state.program.currentTime, 0, total || 0);
     const clip = state.timeline[state.program.clipIndex];
@@ -992,6 +1103,7 @@
       video.style.opacity = clip.transition === "fade" ? clamp(Math.min(t, clipDuration(clip) - t) / fade, 0, 1) : 1;
       video.volume = (clip.volume ?? 100) / 100;
     }
+    updateMarks(clip, els.programVideo.currentTime);
     const clock = clip ? globalStartOf(state.program.clipIndex) + clamp(els.programVideo.currentTime - clip.start, 0, clipDuration(clip)) : 0;
     syncMusic(clock, state.program.playing && !els.programVideo.paused);
     els.programTime.textContent = `${formatTime(current)}.${Math.floor(current % 1 * 10)}`;
@@ -1205,7 +1317,7 @@
 
   $("#exportBtn").addEventListener("click", () => {
     const exportData = {
-      version: "0.6.1", exportedAt: new Date().toISOString(), engine: "yanhu-editor",
+      version: "0.7.0", exportedAt: new Date().toISOString(), engine: "yanhu-editor",
       brief: state.brief, script: state.script,
       assets: state.assets.map(({ id, name, size, duration, type, status, analysis, semanticStatus, semantic, offlineTranscript }) => ({ id, name, size, duration, type, status, analysis, semanticStatus, semantic, offlineTranscript })),
       editDecisionList: state.timeline.map((clip, order) => ({ order, ...clip, duration: clipDuration(clip) })),
@@ -1249,7 +1361,7 @@
     getTimeline() {
       return state.timeline.map(clip => ({
         id: clip.id, assetId: clip.assetId, name: clip.name,
-        start: clip.start, end: clip.end, locked: clip.locked, frame: clip.frame, zoomFactor: clip.zoomFactor, vertical: clip.vertical, focus: clip.focus, transition: clip.transition, volume: clip.volume
+        start: clip.start, end: clip.end, locked: clip.locked, marks: clip.marks, frame: clip.frame, zoomFactor: clip.zoomFactor, vertical: clip.vertical, focus: clip.focus, transition: clip.transition, volume: clip.volume
       }));
     },
     getAssets() {

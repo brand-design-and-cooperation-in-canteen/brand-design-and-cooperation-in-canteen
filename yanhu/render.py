@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 import tempfile
 import shutil
@@ -121,6 +122,41 @@ def _drawtext_escape(value: str) -> str:
     return value.replace("\\", r"\\").replace(":", r"\:").replace("'", r"\'").replace("%", r"\%")
 
 
+def annotation_filters(marks, width, height, start, duration):
+    result = []
+    for mark in marks:
+        values = [float(mark[key]) for key in ("x", "y", "w", "h", "start", "end")]
+        if not all(math.isfinite(v) for v in values):
+            raise media.MediaError("画面标注参数无效")
+        x, y, w, h, first, last = values
+        begin = max(0, first - start)
+        end = min(duration, last - start)
+        if begin >= end:
+            continue
+        x0 = max(0, math.floor(x * width))
+        y0 = max(0, math.floor(y * height))
+        x1 = min(width, math.ceil((x+w) * width))
+        y1 = min(height, math.ceil((y+h) * height))
+        if x1 <= x0 or y1 <= y0:
+            raise media.MediaError("画面标注区域无效")
+        kind = mark["kind"]
+        if kind == "spot":
+            boxes = [(0,0,width,y0), (0,y1,width,height-y1),
+                     (0,y0,x0,y1-y0), (x1,y0,width-x1,y1-y0)]
+            color, thickness = "black@0.60", "fill"
+        elif kind in ("mask", "outline"):
+            boxes = [(x0,y0,x1-x0,y1-y0)]
+            color = "black" if kind == "mask" else "0xffce46"
+            thickness = "fill" if kind == "mask" else max(1, round(min(width,height)*.008))
+        else:
+            raise media.MediaError("画面标注类型无效")
+        for left, top, w, h in boxes:
+            if w > 0 and h > 0:
+                result.append(f",drawbox=x={left}:y={top}:w={w}:h={h}:color={color}:"
+                              f"t={thickness}:enable='gte(t,{begin:.6f})*lt(t,{end:.6f})'")
+    return "".join(result)
+
+
 def build_command(payload: dict, job_dir: Path) -> tuple[list[str], float]:
     clips = payload.get("clips") or []
     if not clips:
@@ -173,6 +209,7 @@ def build_command(payload: dict, job_dir: Path) -> tuple[list[str], float]:
         if clip.get("transition") == "fade":
             fade = min(0.3, duration / 2)
             effects += f",fade=in:st=0:d={fade:.4f},fade=out:st={duration-fade:.4f}:d={fade:.4f}"
+        effects += annotation_filters(clip.get("marks") or [], width, height, start, duration)
         volume = min(100, max(0, float(clip.get("volume", 100)))) / 100
         filters.append(
             f"[{index}:v]trim=start={start:.3f}:end={start + duration:.3f},"

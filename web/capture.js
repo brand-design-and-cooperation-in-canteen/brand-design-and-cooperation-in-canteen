@@ -9,6 +9,12 @@
     button.title = "请在支持屏幕共享的桌面浏览器中通过 localhost 或 HTTPS 打开";
     return;
   }
+  const cameraChoice = document.querySelector("#captureCamera");
+  function updateCameraControls() {
+    document.querySelectorAll(".camera-detail").forEach(el => {el.hidden = cameraChoice.value === "off";});
+  }
+  cameraChoice.addEventListener("change", updateCameraControls);
+  updateCameraControls();
   let recorder = null, faceRecorder = null;
   const pause = document.querySelector("#pauseCapture");
   let pausedAt = 0, pausedTime = 0;
@@ -35,7 +41,9 @@
     }
     button.disabled = true;
     let stream, mic, camera, context, mix;
-    const corner = document.querySelector("#captureCamera").value;
+    const corner = cameraChoice.value;
+    const shape = document.querySelector("#cameraShape").value;
+    const cameraSize = document.querySelector("#cameraSize").value;
     const matte = document.querySelector("#captureMatte").value;
     const release = () => {
       for (const input of [stream, mic, camera, mix?.stream]) input?.getTracks().forEach(track => track.stop());
@@ -121,7 +129,7 @@
             const face = new Blob(faceParts);
             if (camera && !face.size) throw new Error("摄像头未生成画面");
             const headers = {"Content-Type": blob.type, "X-Capture-Matte": matte,
-              "X-Capture-Corner": corner, "X-Screen-Bytes": String(blob.size)};
+              "X-Capture-Shape": shape, "X-Capture-Size": cameraSize, "X-Capture-Corner": corner, "X-Screen-Bytes": String(blob.size)};
             const response = await fetch("/api/finalize-recording", {
               method:"POST", headers, body:face.size ? new Blob([blob, face]) : blob
             });

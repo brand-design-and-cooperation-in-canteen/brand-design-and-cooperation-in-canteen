@@ -407,3 +407,12 @@ h1 { margin: 7px 0 0; font-family: STKaiti, KaiTi, serif; font-size: clamp(23px,
 .trim-handle[data-edge=start] { left: 0; }
 .trim-handle[data-edge=end] { right: 0; }
 .trim-handle:hover { background: #e5af65; }
+
+#markCanvas { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 2; pointer-events: none; }
+#markCanvas.drawing { cursor: crosshair; pointer-events: auto; touch-action: none; z-index: 5; }
+.mark-panel { padding: 8px 16px; }
+.mark-panel summary { cursor: pointer; font-weight: 600; }
+.mark-tools, #markList { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+#markList button { color: inherit; font: inherit; }
+
+.recording-options .camera-detail[hidden] { display: none; }

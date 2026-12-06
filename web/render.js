@@ -119,7 +119,7 @@
         ratio: els.ratio.value,
         watermark: els.watermark.value.trim(),
         cleanSpeech: document.querySelector("#speechClean").checked,
-        clips: clips.map(clip => ({ asset: clip.assetId, start: clip.start, end: clip.end, frame: clip.frame, zoomFactor: clip.zoomFactor, vertical: clip.vertical, focus: clip.focus, transition: clip.transition, volume: clip.volume })),
+        clips: clips.map(clip => ({ asset: clip.assetId, start: clip.start, end: clip.end, marks: clip.marks, frame: clip.frame, zoomFactor: clip.zoomFactor, vertical: clip.vertical, focus: clip.focus, transition: clip.transition, volume: clip.volume })),
         subtitles: els.subtitles.checked ? bridge.getSubtitles() : [],
         title: bridge.getProjectTitle()
       };

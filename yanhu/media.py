@@ -186,11 +186,16 @@ def finish_recording(source: Path, mime: str, headers) -> Path:
     label = "screen"
     if camera.exists():
         args.extend(["-i", str(camera)])
-        side = max(2, round(min(width, height) * .25 / 2) * 2)
+        fraction = {"small": .16, "medium": .25, "large": .34}.get(headers.get("X-Capture-Size"), .25)
+        side = max(2, round(min(width, height) * fraction / 2) * 2)
+        alpha = ""
+        if headers.get("X-Capture-Shape") == "circle":
+            alpha = (",format=yuva444p,geq=lum='lum(X,Y)':cb='cb(X,Y)':cr='cr(X,Y)':"
+                     "a='if(lte(hypot(X-(W-1)/2,Y-(H-1)/2),W/2),255,0)'")
         margin = border + max(2, round(min(width, height) * .025))
         x = str(margin) if corner == "left" else f"W-w-{margin}"
         filters += [
-            f"[1:v]setpts=PTS-STARTPTS,crop='min(iw,ih)':'min(iw,ih)',scale={side}:{side},setsar=1[face]",
+            f"[1:v]setpts=PTS-STARTPTS,crop='min(iw,ih)':'min(iw,ih)',scale={side}:{side},setsar=1{alpha}[face]",
             f"[screen][face]overlay=x={x}:y=H-h-{margin}:eof_action=pass[layout]",
         ]
         label = "layout"
