@@ -5,7 +5,7 @@ $projectDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location -LiteralPath $projectDir
 
 Write-Host ''
-Write-Host '  盐火 · AI 宣传视频剪辑工作台  v0.6' -ForegroundColor DarkRed
+Write-Host '  盐火 · AI 宣传视频剪辑工作台  v0.6.1' -ForegroundColor DarkRed
 Write-Host '  ------------------------------------------------------------' -ForegroundColor DarkGray
 
 # 1) 找 Python

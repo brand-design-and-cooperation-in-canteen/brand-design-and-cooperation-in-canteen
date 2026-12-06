@@ -1,6 +1,6 @@
 # 使用与来源
 
-盐火是参赛团队的本地视频剪辑工具。源码权利归相应权利人，本次发布未另行选定开源许可证。授权事宜请联系项目贡献者。
+盐火是参赛团队的本地视频剪辑工具。源码权利归相应权利人，项目使用许可见 [LICENSE.md](LICENSE.md)。授权事宜请联系项目贡献者。
 
 - Python 从 [Python 官网](https://www.python.org/downloads/) 安装，遵循 PSF 许可及发行包声明。
 - FFmpeg 和 ffprobe 从 [FFmpeg](https://ffmpeg.org/download.html) 获取。根据构建配置适用 LGPL 或 GPL 等条款，见[许可说明](https://ffmpeg.org/legal.html)。

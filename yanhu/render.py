@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import re
+import tempfile
 import shutil
 import subprocess
 import threading
@@ -80,6 +81,21 @@ def save_upload(session: str, asset_id: str, filename: str, data: Path | bytes) 
         "hasAudio": info["hasAudio"],
         "fps": info["fps"],
     }
+
+
+def save_upload_stream(session, asset_id, filename, stream, length):
+    if not 0 < length <= config.MAX_UPLOAD_BYTES:
+        raise media.MediaError("素材为空或超过大小限制")
+    with tempfile.TemporaryDirectory(dir=config.WORK) as tmp:
+        path = Path(tmp) / "upload"
+        with path.open("wb") as out:
+            while length:
+                chunk = stream.read(min(256 * 1024, length))
+                if not chunk:
+                    raise media.MediaError("上传中断，请重新选择素材")
+                out.write(chunk)
+                length -= len(chunk)
+        return save_upload(session, asset_id, filename, path)
 
 
 def _font_for_job(job_dir: Path) -> str:
@@ -305,6 +321,7 @@ def start(payload: dict) -> dict:
     job_dir.mkdir(parents=True, exist_ok=True)
     job = {
         "id": job_id,
+        "session": _safe(payload.get("session") or "", 40),
         "status": "queued",
         "progress": 0,
         "message": "排队中",
@@ -346,7 +363,7 @@ def output_path(job_id: str) -> Path | None:
     return path if path.exists() else None
 
 
-def cleanup(max_age_hours: float = 12.0) -> int:
+def cleanup(max_age_hours: float = config.CACHE_MAX_AGE_HOURS) -> int:
     """清理过期的渲染产物，避免本地磁盘无限增长。"""
     removed = 0
     deadline = time.time() - max_age_hours * 3600
@@ -359,8 +376,30 @@ def cleanup(max_age_hours: float = 12.0) -> int:
                 latest = max(directory.stat().st_mtime,
                              media_dir.stat().st_mtime if media_dir.exists() else 0)
                 if latest < deadline:
-                    shutil.rmtree(directory)
+                    with JOBS_LOCK:
+                        if any(job["status"] in ("queued", "running") and directory.name ==
+                               (key if cache == config.RENDERS else job.get("session"))
+                               for key, job in JOBS.items()):
+                            continue
+                        if directory.stat().st_mtime >= deadline:
+                            continue
+                        shutil.rmtree(directory)
+                        if cache == config.RENDERS:
+                            JOBS.pop(directory.name, None)
                     removed += 1
             except OSError:
                 continue
+    with JOBS_LOCK:
+        missing = [key for key, job in JOBS.items() if job["status"] in ("done", "error")
+                   and not Path(job["dir"]).exists()]
+        for key in missing:
+            JOBS.pop(key, None)
     return removed
+
+
+def cleanup_all(max_age_hours=None):
+    return cleanup(config.CACHE_MAX_AGE_HOURS if max_age_hours is None else max_age_hours)
+
+def cleanup_loop(stop_event):
+    while not stop_event.wait(config.CACHE_CLEANUP_INTERVAL_SECONDS):
+        cleanup()

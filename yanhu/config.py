@@ -23,6 +23,9 @@ for _directory in (WORK, SESSIONS, RENDERS):
     _directory.mkdir(parents=True, exist_ok=True)
 
 MAX_UPLOAD_BYTES = 200 * 1024 * 1024
+MAX_JSON_BYTES = 2 * 1024 * 1024
+CACHE_MAX_AGE_HOURS = 12.0
+CACHE_CLEANUP_INTERVAL_SECONDS = 3600
 
 
 AI_ALIASES = {

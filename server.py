@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import argparse
+import socket
 import json
 import shutil
 from contextlib import contextmanager
@@ -37,7 +38,7 @@ def json_bytes(payload: dict) -> bytes:
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "YanhuWorkbench/0.6"
+    server_version = "YanhuWorkbench/0.6.1"
     protocol_version = "HTTP/1.1"
 
     # ---------- 基础工具 ----------
@@ -46,11 +47,17 @@ class Handler(BaseHTTPRequestHandler):
         if "--verbose" in sys.argv:
             super().log_message(fmt, *args)
 
+    def end_headers(self):
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Frame-Options", "DENY")
+        super().end_headers()
+
     def _send(self, status: int, body: bytes, content_type: str, extra: dict | None = None) -> None:
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
         for key, value in (extra or {}).items():
             self.send_header(key, value)
         self.end_headers()
@@ -69,13 +76,18 @@ class Handler(BaseHTTPRequestHandler):
         if not super().parse_request():
             return False
         host = self.headers.get("Host", "")
-        allowed = {f"{name}:{self.server.server_port}" for name in ("127.0.0.1", "localhost")}
+        names = {"127.0.0.1", "localhost", "[::1]"}
+        if getattr(self.server, "allow_network", False):
+            address = self.connection.getsockname()[0]
+            names.add(f"[{address}]" if ":" in address else address)
+            names.add(self.server.server_name.lower())
+        allowed = {f"{name}:{self.server.server_port}" for name in names}
         if self.server.server_port == 80:
-            allowed.update(("127.0.0.1", "localhost"))
+            allowed.update(names)
         origin = self.headers.get("Origin")
         if host.lower() not in allowed or (origin and origin.lower() != "http://" + host.lower()):
             self.close_connection = True
-            self.send_error_json(403, "请从本机工作台访问")
+            self.send_error_json(403, "请使用工作台所在地址访问")
             return False
         return True
 
@@ -119,7 +131,7 @@ class Handler(BaseHTTPRequestHandler):
                 pass
 
     def read_json(self) -> dict:
-        length = self.body_length(4 * 1024 * 1024)
+        length = self.body_length(config.MAX_JSON_BYTES)
         raw = self.rfile.read(length)
         if len(raw) != length:
             raise media.MediaError("请求体不完整")
@@ -188,7 +200,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error_json(500, f"服务异常：{exc}")
 
     def do_OPTIONS(self) -> None:  # noqa: N802
-        self._send(204, b"", "text/plain")
+        self._send(204, b"", "text/plain", {"Allow": "GET, POST, OPTIONS"})
 
     # ---------- 静态资源 ----------
 
@@ -216,16 +228,11 @@ class Handler(BaseHTTPRequestHandler):
             "aiConfigured": state["configured"],
             "offlineModels": offline_speech.available_models(),
             "engine": state["engine"],
-            "engineReason": state["reason"],
             "mockMode": config.MOCK,
-            "visionModel": config.VISION_MODEL,
-            "transcribeModel": config.TRANSCRIBE_MODEL,
-            "textModel": config.TEXT_MODEL,
             "ffmpeg": bool(config.FFMPEG),
-            "ffmpegPath": config.FFMPEG,
             "font": bool(config.find_font()),
             "render": bool(config.FFMPEG),
-            "version": "0.6.0",
+            "version": "0.6.1",
         }
 
     def post_analyze(self) -> None:
@@ -266,8 +273,8 @@ class Handler(BaseHTTPRequestHandler):
         filename = unquote(self.headers.get("X-Filename", "clip.mp4"))
         if not session or not asset:
             raise media.MediaError("缺少会话或素材标识")
-        with self.uploaded_file() as source:
-            result = render.save_upload(session, asset, filename, source)
+        length = self.body_length(config.MAX_UPLOAD_BYTES)
+        result = render.save_upload_stream(session, asset, filename, self.rfile, length)
         result["ok"] = True
         return self.send_json(200, result)
 
@@ -334,10 +341,13 @@ def presets_payload() -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description="盐火 AI 宣传视频工作台")
     parser.add_argument("--port", type=int, default=config.DEFAULT_PORT)
-    parser.add_argument("--host", choices=["127.0.0.1", "localhost"], default="127.0.0.1")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--allow-network", action="store_true", help="允许在可信局域网演示")
     parser.add_argument("--open", action="store_true", help="启动后自动打开浏览器")
     parser.add_argument("--verbose", action="store_true")
     args = parser.parse_args()
+    if args.host not in {"127.0.0.1", "localhost", "::1"} and not args.allow_network:
+        parser.error("非本机监听须显式指定 --allow-network")
 
     try:
         sys.stdout.reconfigure(errors="replace")
@@ -346,11 +356,18 @@ def main() -> None:
 
     removed = render.cleanup()
     state = config.llm_state()
-    url = f"http://{args.host}:{args.port}"
+    display_host = f"[{args.host}]" if ":" in args.host else args.host
+    url = f"http://{display_host}:{args.port}"
 
     httpd = None
     try:
-        httpd = ThreadingHTTPServer((args.host, args.port), Handler)
+        server_class = ThreadingHTTPServer
+        if ":" in args.host:
+            class IPv6Server(ThreadingHTTPServer):
+                address_family = socket.AF_INET6
+            server_class = IPv6Server
+        httpd = server_class((args.host, args.port), Handler)
+        httpd.allow_network = args.allow_network
     except OSError as exc:
         print(f"\n端口 {args.port} 无法使用：{exc}")
         print(f"可能已有一个工作台在运行，直接访问 {url} 即可；或用 --port 换一个端口。")
@@ -358,7 +375,7 @@ def main() -> None:
     httpd.daemon_threads = True
 
     print("=" * 58)
-    print("  盐火 · AI 宣传视频剪辑工作台  v0.6")
+    print("  盐火 · AI 宣传视频剪辑工作台  v0.6.1")
     print("=" * 58)
     print(f"  地址      {url}")
     print(f"  内容引擎  {state['engine']}（{state['reason']}）")
@@ -372,11 +389,14 @@ def main() -> None:
     if args.open:
         threading.Timer(0.8, lambda: webbrowser.open(url)).start()
 
+    cleanup_stop = threading.Event()
+    threading.Thread(target=render.cleanup_loop, args=(cleanup_stop,), daemon=True).start()
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
         print("\n正在退出…")
     finally:
+        cleanup_stop.set()
         httpd.shutdown()
         httpd.server_close()
 

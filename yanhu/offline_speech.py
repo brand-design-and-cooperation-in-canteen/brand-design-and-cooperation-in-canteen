@@ -29,7 +29,12 @@ def available_models():
     return [name for name in MODELS if model_file(name).is_file()]
 
 
-def transcribe(source, name):
+def transcribe(data, name):
+    with media.uploaded_source(data) as source:
+        return transcribe_file(source, name)
+
+
+def transcribe_file(source, name):
     if name not in available_models():
         raise media.MediaError("所选离线模型或运行组件不可用")
     if not INFERENCE_SLOT.acquire(blocking=False):

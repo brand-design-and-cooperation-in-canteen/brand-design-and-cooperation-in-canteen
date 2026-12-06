@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+import tempfile
 import json
 import subprocess
 from pathlib import Path
@@ -197,3 +199,20 @@ def finish_recording(source: Path, mime: str, headers) -> Path:
          "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
          "-c:a", "aac", "-movflags", "+faststart", str(target)], timeout=1800)
     return target
+
+
+@contextmanager
+def uploaded_source(value):
+    """Accept legacy in-memory uploads and the current on-disk representation."""
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        if not 0 < len(value) <= config.MAX_UPLOAD_BYTES:
+            raise MediaError("素材为空或超过大小限制")
+        with tempfile.TemporaryDirectory(dir=config.WORK) as tmp:
+            path = Path(tmp) / "upload"
+            path.write_bytes(value)
+            yield path
+    else:
+        path = Path(value)
+        if not path.is_file() or not 0 < path.stat().st_size <= config.MAX_UPLOAD_BYTES:
+            raise MediaError("素材不存在、为空或超过大小限制")
+        yield path

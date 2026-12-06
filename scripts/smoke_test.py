@@ -55,6 +55,15 @@ def post(path: str, payload: dict | None = None, raw: bytes | None = None, heade
             return exc.code, {}
 
 
+def options(path: str, headers: dict | None = None):
+    request = urllib.request.Request(BASE + path, method="OPTIONS", headers=headers or {})
+    try:
+        with urllib.request.urlopen(request, timeout=20) as response:
+            return response.status, dict(response.headers)
+    except urllib.error.HTTPError as exc:
+        return exc.code, dict(exc.headers)
+
+
 def main() -> int:
     presets = json.loads((ROOT / "data" / "presets.json").read_text(encoding="utf-8"))
     brand = presets["brand"]
@@ -68,8 +77,11 @@ def main() -> int:
     info = json.loads(body.decode("utf-8")) if body else {}
     check("GET /api/status 返回 200", status == 200, str(status))
     check("status.ok 为真", info.get("ok") is True)
-    check("能识别 ffmpeg", bool(info.get("ffmpeg")), str(info.get("ffmpegPath")))
+    check("能识别 ffmpeg", bool(info.get("ffmpeg")))
     check("能识别中文字体", bool(info.get("font")))
+    check("状态接口不暴露程序安装路径", "ffmpegPath" not in info)
+    check("状态接口不暴露模型与服务地址", not any(key in info for key in
+          ("visionModel", "transcribeModel", "textModel", "engineReason")))
 
     print("\n[2] 静态资源与目录安全")
     check("首页可访问", get("/")[0] == 200)
@@ -78,6 +90,11 @@ def main() -> int:
         code, _ = get(probe)
         check(f"拒绝 {probe}", code == 404, f"实际 {code}")
     check("未知接口返回 404", get("/api/nope")[0] == 404)
+    cross_status, _ = post("/api/script", {}, headers={"Origin": "http://invalid.example"})
+    check("拒绝跨站 POST", cross_status in {400, 403}, f"实际 {cross_status}")
+    option_status, option_headers = options("/api/script", {"Origin": BASE})
+    check("同源预检可用", option_status == 204, f"实际 {option_status}")
+    check("不开放任意来源跨域", option_headers.get("Access-Control-Allow-Origin") != "*")
 
     print("\n[3] 剧本与分镜")
     status, script = post("/api/script", {

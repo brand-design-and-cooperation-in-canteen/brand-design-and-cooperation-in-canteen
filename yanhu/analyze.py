@@ -48,9 +48,13 @@ MOCK_TRANSCRIPT = {
 }
 
 
-def analyze(video: Path, filename: str, context: str = "") -> dict:
+def analyze(data, filename: str, context: str = "") -> dict:
+    with media.uploaded_source(data) as source:
+        return analyze_file(source, filename, context)
+
+
+def analyze_file(video: Path, filename: str, context: str = "") -> dict:
     media.ensure_tools()
-    state = config.llm_state()
     if not config.MOCK and not config.API_KEY:
         raise media.MediaError("尚未配置 AI_API_KEY（可设置 YANHU_AI_MOCK=1 使用联调模式）")
 
@@ -103,6 +107,4 @@ def analyze(video: Path, filename: str, context: str = "") -> dict:
         "transcript": transcript,
         "audioNote": audio_note,
         "engine": engine,
-        "state": state,
-        "models": {"vision": config.VISION_MODEL, "transcription": config.TRANSCRIBE_MODEL},
     }

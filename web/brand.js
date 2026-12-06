@@ -106,7 +106,7 @@ window.YH = window.YH || {};
       const name = document.createElement("b");
       const detail = document.createElement("small");
       name.textContent = store.name || "未命名门店";
-      detail.textContent = (store.city || "") + (store.district || "") + " · " + (store.signature || []).length + " 道招牌";
+      detail.textContent = (store.city || "") + (store.district || "") + " · " + (Array.isArray(store.signature) ? store.signature.length : 0) + " 道招牌";
       node.append(name, detail);
       els.storeTabs.append(node);
       node.addEventListener("click", () => {

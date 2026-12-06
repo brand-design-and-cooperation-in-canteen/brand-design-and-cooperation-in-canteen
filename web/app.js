@@ -590,7 +590,7 @@
       if (models.includes("Basic")) $("#speechModel").value = "Basic";
       refreshSpeechAssets();
       els.apiState.textContent = state.aiStatus.aiConfigured ? (state.aiStatus.mockMode ? "AI 联调模式" : "已配置云端模型") : "本地模式";
-      els.apiDetail.textContent = state.aiStatus.aiConfigured ? `${state.aiStatus.visionModel} · ${state.aiStatus.transcribeModel}` : "设置 AI_API_KEY 后启用菜品、人物、动作和语音识别";
+      els.apiDetail.textContent = state.aiStatus.aiConfigured ? "已配置素材语义识别" : "设置 AI_API_KEY 后启用菜品、人物、动作和语音识别";
       els.semanticAllBtn.disabled = !state.aiStatus.aiConfigured;
       els.semanticAllBtn.title = state.aiStatus.aiConfigured ? "上传到本地后端进行语义分析" : "后端未配置 AI_API_KEY";
     } catch {
@@ -611,7 +611,7 @@
     let payload;
     try { payload = await response.json(); } catch { payload = {}; }
     if (!response.ok) throw new Error(payload.error || payload.detail || `AI 服务错误 ${response.status}`);
-    asset.semantic = { ...payload.semantic, transcript: payload.transcript, engine: payload.engine, models: payload.models };
+    asset.semantic = { ...payload.semantic, transcript: payload.transcript, engine: payload.engine };
     asset.semanticStatus = "ready";
     if (payload.duration) asset.duration = payload.duration;
     renderAssets(); updateAnalysisBoard(`${asset.name}：识别为“${asset.semantic.category || "视频素材"}” ${payload.audioNote || ""}`); return asset.semantic;
@@ -1177,6 +1177,9 @@
       const assets = saved.assets.map(asset => ({...asset, url: URL.createObjectURL(asset.file),
         status: asset.status === "analyzing" ? "pending" : asset.status,
         semanticStatus: asset.semanticStatus === "analyzing" ? "pending" : asset.semanticStatus}));
+      for (const asset of assets) {
+        if (asset.semantic) delete asset.semantic.models;
+      }
       Object.assign(state, {assets, brief: saved.brief, script: saved.script, timeline: saved.timeline,
         suggestions: saved.suggestions, selectedClipId: saved.selectedClipId, history: [], redo: [],
         captionsEnabled: saved.captionsEnabled});
@@ -1202,7 +1205,7 @@
 
   $("#exportBtn").addEventListener("click", () => {
     const exportData = {
-      version: "0.6.0", exportedAt: new Date().toISOString(), engine: "local-vision-editor",
+      version: "0.6.1", exportedAt: new Date().toISOString(), engine: "yanhu-editor",
       brief: state.brief, script: state.script,
       assets: state.assets.map(({ id, name, size, duration, type, status, analysis, semanticStatus, semantic, offlineTranscript }) => ({ id, name, size, duration, type, status, analysis, semanticStatus, semantic, offlineTranscript })),
       editDecisionList: state.timeline.map((clip, order) => ({ order, ...clip, duration: clipDuration(clip) })),
