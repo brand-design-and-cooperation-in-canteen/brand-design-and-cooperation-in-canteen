@@ -136,19 +136,24 @@ def build_command(payload: dict, job_dir: Path) -> tuple[list[str], float]:
 
         inputs.extend(["-i", str(source)])
         focus = {"left": 0, "right": 1}.get(clip.get("focus"), 0.5)
+        vertical = {"top": 0, "bottom": 1}.get(clip.get("vertical"), .5)
         frame = clip.get("frame")
-        if frame in ("fill", "push"):
+        if frame in ("fill", "push", "pulse"):
             framing = (f"scale={width}:{height}:force_original_aspect_ratio=increase,"
-                       f"crop={width}:{height}:(iw-ow)*{focus}:(ih-oh)/2")
+                       f"crop={width}:{height}:(iw-ow)*{focus}:(ih-oh)*{vertical}")
         else:
             framing = (f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
                        f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black")
         effects = ""
-        if frame == "push":
+        if frame in ("push", "pulse"):
             progress = f"min(on/{max(1, round(min(duration, 1) * 30))},1)"
-            zoom = f"1+0.5*{progress}*{progress}*(3-2*{progress})"
+            if frame == "pulse":
+                ramp = max(1, min(18, duration * 15))
+                progress = f"clip(min(on,{duration * 30}-on)/{ramp},0,1)"
+            gain = max(1, min(2, float(clip.get("zoomFactor", 1.5)))) - 1
+            zoom = f"1+{gain}*{progress}*{progress}*(3-2*{progress})"
             effects += (f",zoompan=z='{zoom}':x='(iw-iw/zoom)*{focus}':"
-                        f"y='(ih-ih/zoom)/2':d=1:s={width}x{height}:fps=30")
+                        f"y='(ih-ih/zoom)*{vertical}':d=1:s={width}x{height}:fps=30")
         if clip.get("transition") == "fade":
             fade = min(0.3, duration / 2)
             effects += f",fade=in:st=0:d={fade:.4f},fade=out:st={duration-fade:.4f}:d={fade:.4f}"

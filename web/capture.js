@@ -9,17 +9,19 @@
     button.title = "请在支持屏幕共享的桌面浏览器中通过 localhost 或 HTTPS 打开";
     return;
   }
-  let recorder = null;
+  let recorder = null, faceRecorder = null;
   const pause = document.querySelector("#pauseCapture");
   let pausedAt = 0, pausedTime = 0;
   pause.onclick = () => {
     if (recorder?.state === "paused") {
       pausedTime += performance.now() - pausedAt;
       pausedAt = 0;
+      if (faceRecorder?.state === "paused") faceRecorder.resume();
       recorder.resume();
       pause.textContent = "暂停录制";
       status.textContent = "正在录制";
     } else if (recorder?.state === "recording") {
+      if (faceRecorder?.state === "recording") faceRecorder.pause();
       recorder.pause();
       pausedAt = performance.now();
       pause.textContent = "继续录制";
@@ -32,21 +34,29 @@
       return;
     }
     button.disabled = true;
-    let stream, mic, context, mix;
+    let stream, mic, camera, context, mix;
+    const corner = document.querySelector("#captureCamera").value;
+    const matte = document.querySelector("#captureMatte").value;
     const release = () => {
-      for (const input of [stream, mic, mix?.stream]) input?.getTracks().forEach(track => track.stop());
+      for (const input of [stream, mic, camera, mix?.stream]) input?.getTracks().forEach(track => track.stop());
       if (context && context.state !== "closed") context.close().catch(() => {});
       pause.hidden = true;
     };
     const reset = () => {
       release();
       recorder = null;
+      faceRecorder = null;
       button.disabled = false;
       button.textContent = "录制屏幕";
     };
     try {
       stream = await navigator.mediaDevices.getDisplayMedia({video: true, audio: true});
       let input = stream;
+      if (corner !== "off") {
+        camera = await navigator.mediaDevices.getUserMedia({
+          video: {width: {ideal: 640}, height: {ideal: 480}, frameRate: {ideal: 24}}, audio: false
+        });
+      }
       if (document.querySelector("#captureMic").checked) {
         mic = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: true}});
         context = new AudioContext();
@@ -73,17 +83,31 @@
       let size = 0;
       pausedAt = 0;
       pausedTime = 0;
-      recorder.ondataavailable = event => {
-        if (event.data.size) parts.push(event.data);
+      const faceParts = [];
+      let faceFinished, faceStarted = false;
+      function collect(target, event) {
+        if (event.data.size) target.push(event.data);
         size += event.data.size;
-        if (size >= 190 * 1024 * 1024 && recorder.state !== "inactive") recorder.stop();
-      };
+        if (size >= 185 * 1024 * 1024 && recorder.state !== "inactive") recorder.stop();
+      }
+      recorder.ondataavailable = event => collect(parts, event);
+      if (camera) {
+        faceRecorder = new MediaRecorder(camera, mimeType ? {mimeType} : undefined);
+        faceRecorder.ondataavailable = event => collect(faceParts, event);
+        faceFinished = new Promise(resolve => { faceRecorder.onstop = resolve; });
+        faceRecorder.onerror = () => {
+          if (recorder.state !== "inactive") recorder.stop();
+        };
+      }
       recorder.onerror = () => { failed = true; status.textContent = "录制中断，请重新选择共享窗口"; };
       const start = performance.now();
       recorder.onstop = async () => {
         const duration = ((pausedAt || performance.now()) - start - pausedTime) / 1000;
-        release();
         button.disabled = true;
+        pause.hidden = true;
+        if (faceRecorder && faceRecorder.state !== "inactive") faceRecorder.stop();
+        if (faceFinished && faceStarted) await faceFinished;
+        release();
         try {
           if (failed || !parts.length) {
             status.textContent = "没有录到画面，请重试";
@@ -94,13 +118,18 @@
           let note = "";
           status.textContent = "正在整理录屏时间轴…";
           try {
+            const face = new Blob(faceParts);
+            if (camera && !face.size) throw new Error("摄像头未生成画面");
+            const headers = {"Content-Type": blob.type, "X-Capture-Matte": matte,
+              "X-Capture-Corner": corner, "X-Screen-Bytes": String(blob.size)};
             const response = await fetch("/api/finalize-recording", {
-              method:"POST", headers:{"Content-Type":blob.type}, body:blob
+              method:"POST", headers, body:face.size ? new Blob([blob, face]) : blob
             });
             if (!response.ok) throw new Error();
             blob = await response.blob();
+            ext = blob.type.includes("mp4") ? "mp4" : "webm";
           } catch {
-            note = "，已保留原始录屏，拖动定位可能受限";
+            note = "（整理失败，已保留原始屏幕画面）";
           }
           const file = new File([blob], "录屏-" + new Date().toISOString().replace(/[:.]/g, "-") + "." + ext,
             {type:blob.type});
@@ -112,6 +141,10 @@
         if (recorder && recorder.state !== "inactive") recorder.stop();
       }, {once:true});
       recorder.start(1000);
+      if (faceRecorder) {
+        faceRecorder.start(1000);
+        faceStarted = true;
+      }
       pause.hidden = false;
       pause.textContent = "暂停录制";
       button.textContent = "结束并导入";
@@ -119,7 +152,7 @@
       status.textContent = mic ? "正在录屏并录制麦克风旁白" : stream.getAudioTracks().length ? "正在录屏并录制共享音频" : "正在录屏（无共享音频）";
     } catch (error) {
       reset();
-      status.textContent = error.name === "NotAllowedError" ? "已取消或未获共享权限，可以重新录制" : "无法录屏，请检查浏览器的屏幕共享设置";
+      status.textContent = error.name === "NotAllowedError" ? "已取消或未获共享权限，可以重新录制" : "无法录屏，请检查所选摄像头、麦克风和屏幕共享权限";
     }
   };
 })();

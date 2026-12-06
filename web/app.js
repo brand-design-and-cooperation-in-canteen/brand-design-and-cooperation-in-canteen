@@ -26,7 +26,7 @@
     timeline: [],
     suggestions: [],
     selectedClipId: null,
-    history: [],
+    history: [], redo: [],
     draggedClipId: null,
     timelineZoom: 28,
     analysisRunning: false,
@@ -66,11 +66,24 @@
     setTimeout(() => { els.saveState.textContent = "已自动保存"; }, 350);
   }
 
-  function remember() {
-    state.history.push(JSON.stringify({ timeline: state.timeline, suggestions: state.suggestions }));
-    if (state.history.length > 15) state.history.shift();
+  function editSnapshot() {
+    return JSON.stringify({timeline: state.timeline, suggestions: state.suggestions,
+      selectedClipId: state.selectedClipId, captionsEnabled: state.captionsEnabled});
   }
-
+  function remember() {
+    state.history.push(editSnapshot());
+    if (state.history.length > 15) state.history.shift();
+    state.redo.length = 0;
+  }
+  function restoreEdit(redo) {
+    const from = redo ? state.redo : state.history;
+    const to = redo ? state.history : state.redo;
+    if (!from.length) return;
+    to.push(editSnapshot());
+    Object.assign(state, JSON.parse(from.pop()));
+    renderTimeline(); renderSuggestions(); resetProgram(state.timeline.length > 0);
+    toast(redo ? "已重做" : "已撤销");
+  }
   function getBrief() {
     return Object.fromEntries(new FormData(els.briefForm).entries());
   }
@@ -413,7 +426,14 @@
   $("#speechSrt").onclick = () => {
     const asset = selectedSpeechAsset();
     const cues = asset?.offlineTranscript?.segments.filter(cue => cue.text.trim());
-    if (!cues?.length) return;
+    if (cues?.length) downloadSrt(cues, asset.name.replace(/\.[^.]+$/, ""));
+  };
+  $("#timelineSrt").onclick = () => {
+    const cues = window.YH.editor.getSubtitles();
+    if (cues.length) downloadSrt(cues, "盐火成片字幕");
+    else toast("请先将有字幕的素材加入时间线，或生成分镜剧本");
+  };
+  function downloadSrt(cues, name) {
     const stamp = seconds => {
       const ms = Math.round(seconds * 1000);
       const two = n => String(n).padStart(2, "0");
@@ -424,10 +444,10 @@
       stamp(cue.end), cue.text.trim()].join("\r\n")).join("\r\n\r\n");
     const link = document.createElement("a");
     link.href = URL.createObjectURL(new Blob(["\uFEFF", text, "\r\n"], {type:"application/x-subrip"}));
-    link.download = asset.name.replace(/\.[^.]+$/, "") + ".srt";
+    link.download = name + ".srt";
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-  };
+  }
   $("#speechRun").onclick = async () => {
     const asset = selectedSpeechAsset();
     if (!asset || speechBusy) return;
@@ -769,12 +789,15 @@
     els.clipInspector.innerHTML = `<b>${esc(clip.name)}</b>
       <label>入点 <input id="trimStart" type="number" min="0" max="${asset?.duration || 999}" step="0.1" value="${clip.start.toFixed(1)}" /></label>
       <label>出点 <input id="trimEnd" type="number" min="0.1" max="${asset?.duration || 999}" step="0.1" value="${clip.end.toFixed(1)}" /></label>
-      <label>取景 <select id="frameMode"><option value="fit">完整画面</option><option value="fill">裁剪铺满</option><option value="push">平滑推近至 1.5×</option></select></label>
+      <label>取景 <select id="frameMode"><option value="fit">完整画面</option><option value="fill">裁剪铺满</option><option value="push">平滑推近</option><option value="pulse">推近后拉回</option></select></label>
       <label>焦点 <select id="focusPoint"><option value="left">左侧</option><option value="center">中央</option><option value="right">右侧</option></select></label>
+      <label>推近倍率 <select id="zoomFactor"><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option></select></label>
+      <label>焦点高度 <select id="focusHeight"><option value="top">上方</option><option value="center">中部</option><option value="bottom">下方</option></select></label>
       <label>片段衔接 <select id="fadeMode"><option value="cut">硬切</option><option value="fade">淡入淡出</option></select></label>
       <label>原声音量 <input id="clipVolume" type="range" min="0" max="100" step="1" /><output id="volumeLabel"></output></label>
       <span>${esc(clip.reason || "人工选段")}</span><button id="previewClip">在成片中预览</button><button id="lockClip">${clip.locked ? "解除锁定" : "锁定片段"}</button><button id="deleteClip" class="danger">删除</button>`;
     for (const [id, field, fallback] of [
+      ["zoomFactor", "zoomFactor", 1.5], ["focusHeight", "vertical", "center"],
       ["frameMode", "frame", "fit"], ["focusPoint", "focus", "center"],
       ["fadeMode", "transition", "cut"], ["clipVolume", "volume", 100]
     ]) {
@@ -782,7 +805,7 @@
       input.value = clip[field] ?? fallback;
       input.onchange = () => {
         remember();
-        clip[field] = field === "volume" ? Number(input.value) : input.value;
+        clip[field] = ["volume", "zoomFactor"].includes(field) ? Number(input.value) : input.value;
         const index = state.timeline.indexOf(clip);
         if (index === state.program.clipIndex && els.programVideo.getAttribute("src")) updateProgramUI();
         else seekProgram(globalStartOf(index), false);
@@ -953,13 +976,17 @@
     const clip = state.timeline[state.program.clipIndex];
     if (clip) {
       const t = clamp(els.programVideo.currentTime - clip.start, 0, clipDuration(clip));
-      const progress = clamp(t / Math.min(1, clipDuration(clip)), 0, 1);
-      const zoom = clip.frame === "push" ? 1 + 0.5 * progress * progress * (3 - 2 * progress) : 1;
+      const length = clipDuration(clip);
+      const pulse = clip.frame === "pulse";
+      const progress = pulse ? clamp(Math.min(t, length - t) / Math.min(.6, length / 2), 0, 1)
+        : clamp(t / Math.min(1, length), 0, 1);
+      const zoom = (pulse || clip.frame === "push") ? 1 + ((clip.zoomFactor ?? 1.5) - 1) * progress * progress * (3 - 2 * progress) : 1;
       const focus = ({left: "0%", right: "100%"})[clip.focus] || "50%";
       const video = els.programVideo;
-      video.style.objectFit = ["fill", "push"].includes(clip.frame) ? "cover" : "contain";
-      video.style.objectPosition = video.style.objectFit === "cover" ? focus + " 50%" : "center";
-      video.style.transformOrigin = focus + " 50%";
+      video.style.objectFit = ["fill", "push", "pulse"].includes(clip.frame) ? "cover" : "contain";
+      const vertical = ({top: "0%", bottom: "100%"})[clip.vertical] || "50%";
+      video.style.objectPosition = video.style.objectFit === "cover" ? focus + " " + vertical : "center";
+      video.style.transformOrigin = focus + " " + vertical;
       video.style.transform = "scale(" + zoom + ")";
       const fade = Math.min(.3, clipDuration(clip) / 2);
       video.style.opacity = clip.transition === "fade" ? clamp(Math.min(t, clipDuration(clip) - t) / fade, 0, 1) : 1;
@@ -1025,7 +1052,8 @@
   }
 
   $("#deleteSelectedBtn").addEventListener("click", deleteSelected); $("#duplicateBtn").addEventListener("click", duplicateSelected); $("#splitBtn").addEventListener("click", splitAtPlayhead);
-  $("#undoBtn").addEventListener("click", () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true })));
+  $("#undoBtn").onclick = () => restoreEdit(false);
+  $("#redoBtn").onclick = () => restoreEdit(true);
   $("#timelineZoom").addEventListener("input", event => { state.timelineZoom = Number(event.target.value); renderTimeline(); });
 
   function renderSuggestions() {
@@ -1150,7 +1178,7 @@
         status: asset.status === "analyzing" ? "pending" : asset.status,
         semanticStatus: asset.semanticStatus === "analyzing" ? "pending" : asset.semanticStatus}));
       Object.assign(state, {assets, brief: saved.brief, script: saved.script, timeline: saved.timeline,
-        suggestions: saved.suggestions, selectedClipId: saved.selectedClipId, history: [],
+        suggestions: saved.suggestions, selectedClipId: saved.selectedClipId, history: [], redo: [],
         captionsEnabled: saved.captionsEnabled});
       Object.entries(state.brief).forEach(([k,v]) => { if (els.briefForm.elements[k]) els.briefForm.elements[k].value = v; });
       setMusic(saved.music || null);
@@ -1174,7 +1202,7 @@
 
   $("#exportBtn").addEventListener("click", () => {
     const exportData = {
-      version: "0.5.0", exportedAt: new Date().toISOString(), engine: "local-vision-editor",
+      version: "0.6.0", exportedAt: new Date().toISOString(), engine: "local-vision-editor",
       brief: state.brief, script: state.script,
       assets: state.assets.map(({ id, name, size, duration, type, status, analysis, semanticStatus, semantic, offlineTranscript }) => ({ id, name, size, duration, type, status, analysis, semanticStatus, semantic, offlineTranscript })),
       editDecisionList: state.timeline.map((clip, order) => ({ order, ...clip, duration: clipDuration(clip) })),
@@ -1188,7 +1216,7 @@
     if (!confirm("确定新建项目？当前素材与时间线会被清空。")) return;
     setMusic(null);
     state.assets.forEach(asset => URL.revokeObjectURL(asset.url));
-    stopProgram(); Object.assign(state, { brief: { ...initialBrief }, script: null, assets: [], timeline: [], suggestions: [], selectedClipId: null, history: [], analysisRunning: false, captionsEnabled: false, program: { playing: false, currentTime: 0, clipIndex: 0, raf: 0, switching: false } });
+    stopProgram(); Object.assign(state, { brief: { ...initialBrief }, script: null, assets: [], timeline: [], suggestions: [], selectedClipId: null, history: [], redo: [], analysisRunning: false, captionsEnabled: false, program: { playing: false, currentTime: 0, clipIndex: 0, raf: 0, switching: false } });
     Object.entries(initialBrief).forEach(([key, value]) => { els.briefForm.elements[key].value = value; });
     els.scriptEmpty.classList.remove("hidden"); els.scriptOutput.classList.add("hidden"); els.scriptMeta.textContent = "等待生成";
     renderAssets(); renderTimeline(); renderSuggestions(); updateAnalysisBoard(); resetProgram(false); localStorage.removeItem("yanhu-project"); toast("已创建空白项目");
@@ -1199,8 +1227,13 @@
   $$(".workspace-section").forEach(section => observer.observe(section));
 
   document.addEventListener("keydown", event => {
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z" && state.history.length) {
-      event.preventDefault(); const previous = JSON.parse(state.history.pop()); state.timeline = previous.timeline; state.suggestions = previous.suggestions; renderTimeline(); renderSuggestions(); resetProgram(state.timeline.length > 0); toast("已撤销上一步操作");
+    const target = event.target;
+    if (target?.isContentEditable || /INPUT|TEXTAREA|SELECT/.test(target?.tagName)) return;
+    const key = event.key.toLowerCase();
+    if ((event.ctrlKey || event.metaKey) && (key === "z" || key === "y")) {
+      event.preventDefault();
+      restoreEdit(key === "y" || event.shiftKey);
+      return;
     }
     if (event.code === "Space" && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) { event.preventDefault(); els.programPlayBtn.click(); }
     if ((event.key === "Delete" || event.key === "Backspace") && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName)) deleteSelected();
@@ -1213,7 +1246,7 @@
     getTimeline() {
       return state.timeline.map(clip => ({
         id: clip.id, assetId: clip.assetId, name: clip.name,
-        start: clip.start, end: clip.end, locked: clip.locked, frame: clip.frame, focus: clip.focus, transition: clip.transition, volume: clip.volume
+        start: clip.start, end: clip.end, locked: clip.locked, frame: clip.frame, zoomFactor: clip.zoomFactor, vertical: clip.vertical, focus: clip.focus, transition: clip.transition, volume: clip.volume
       }));
     },
     getAssets() {

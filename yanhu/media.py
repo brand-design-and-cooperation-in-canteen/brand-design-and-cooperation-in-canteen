@@ -147,3 +147,53 @@ def waveform(source: Path) -> list[float]:
             peaks.append(round(peak / 32768, 4))
             remaining -= count
     return peaks
+
+
+def finish_recording(source: Path, mime: str, headers) -> Path:
+    """Split synchronized screen/camera recordings and compose the selected layout."""
+    size = source.stat().st_size
+    try:
+        screen_size = int(headers.get("X-Screen-Bytes", size))
+    except ValueError:
+        raise MediaError("录屏长度无效")
+    matte = headers.get("X-Capture-Matte", "none")
+    corner = headers.get("X-Capture-Corner", "off")
+    colors = {"dark": "0x28292c", "warm": "0xeadbc8"}
+    if matte not in {"none", *colors} or corner not in {"off", "left", "right"}:
+        raise MediaError("录屏版式无效")
+    if not 0 < screen_size <= size or (corner == "off") != (screen_size == size):
+        raise MediaError("录屏或摄像头数据不完整")
+    camera = source.parent / "camera"
+    if corner != "off":
+        import shutil
+        with source.open("rb+") as stream:
+            stream.seek(screen_size)
+            with camera.open("wb") as output:
+                shutil.copyfileobj(stream, output, 256 * 1024)
+            stream.truncate(screen_size)
+    args = [config.FFMPEG, "-v", "error", "-i", str(source)]
+    if corner == "off" and matte == "none":
+        target = source.with_name("take.mp4" if mime == "video/mp4" else "take.webm")
+        run([*args, "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy", str(target)])
+        return target
+    info = probe(source)
+    width, height = info["width"], info["height"]
+    border = max(2, round(min(width, height) * .035 / 2) * 2) if matte in colors else 0
+    filters = [f"[0:v]setpts=PTS-STARTPTS,pad=ceil(iw/2)*2+{2*border}:"
+               f"ceil(ih/2)*2+{2*border}:{border}:{border}:{colors.get(matte, 'black')}[screen]"]
+    label = "screen"
+    if camera.exists():
+        args.extend(["-i", str(camera)])
+        side = max(2, round(min(width, height) * .25 / 2) * 2)
+        margin = border + max(2, round(min(width, height) * .025))
+        x = str(margin) if corner == "left" else f"W-w-{margin}"
+        filters += [
+            f"[1:v]setpts=PTS-STARTPTS,crop='min(iw,ih)':'min(iw,ih)',scale={side}:{side},setsar=1[face]",
+            f"[screen][face]overlay=x={x}:y=H-h-{margin}:eof_action=pass[layout]",
+        ]
+        label = "layout"
+    target = source.with_name("take.mp4")
+    run([*args, "-filter_complex", ";".join(filters), "-map", f"[{label}]", "-map", "0:a:0?",
+         "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+         "-c:a", "aac", "-movflags", "+faststart", str(target)], timeout=1800)
+    return target

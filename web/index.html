@@ -37,7 +37,7 @@
       <main>
         <header class="topbar">
           <div>
-            <span class="eyebrow">WJ-2026-07 · 全流程版 v0.5</span>
+            <span class="eyebrow">WJ-2026-07 · 全流程版 v0.6</span>
             <h1>餐饮品牌内容生产工作台</h1>
           </div>
           <div class="top-actions">
@@ -153,6 +153,8 @@
               </div>
               <div class="speech-controls recording-options">
                 <label><input type="checkbox" id="captureMic"> 录制麦克风旁白</label>
+                <label>摄像头画中画 <select id="captureCamera"><option value="off">关闭</option><option value="right">右下角</option><option value="left">左下角</option></select></label>
+                <label>录屏边框 <select id="captureMatte"><option value="none">无</option><option value="warm">暖米色</option><option value="dark">深灰色</option></select></label>
                 <label><input type="checkbox" id="captureDelay"> 录前倒数 3 秒</label>
                 <button type="button" id="pauseCapture" class="button ghost" hidden>暂停录制</button>
               </div>
@@ -216,7 +218,7 @@
               <div class="analysis-title"><div><b>素材理解</b><small>浏览器本地视觉分析</small></div><span id="analysisBadge" class="analysis-badge">未分析</span></div>
               <div class="analysis-explainer">
                 <span>LOCAL VISION</span>
-                <p>抽帧测量清晰度、亮度、色彩与运动强度；语义识别接口已预留。</p>
+                <p>抽帧测量清晰度、亮度、色彩与运动强度；启用 AI 后可识别画面内容。</p>
               </div>
               <div class="metric-grid">
                 <div><strong id="analyzedCount">0</strong><small>已分析素材</small></div>
@@ -237,6 +239,7 @@
                 <div><b>剪辑时间线</b><small id="timelineMeta">总时长 00:00</small></div>
                 <div class="timeline-tools">
                   <button id="undoBtn" title="撤销 Ctrl+Z">↶ 撤销</button>
+                  <button id="redoBtn" title="重做 Ctrl+Shift+Z">↷ 重做</button>
                   <button id="splitBtn" title="在播放头处分割">⌁ 分割</button>
                   <button id="duplicateBtn" title="复制选中片段">▣ 复制</button>
                   <button id="deleteSelectedBtn" title="删除选中片段">删除</button>
@@ -432,6 +435,7 @@
                 <label class="checkbox"><input id="speechClean" type="checkbox" /> 原声轻降噪与音量均衡</label>
               </div>
               <div class="render-actions">
+                <button type="button" id="timelineSrt" class="button ghost">导出成片字幕 SRT</button>
                 <button id="renderBtn" class="button primary" disabled>▶ 渲染成片 MP4</button>
                 <div class="render-progress"><i id="renderProgress"></i></div>
                 <span id="renderProgressText">等待渲染</span>

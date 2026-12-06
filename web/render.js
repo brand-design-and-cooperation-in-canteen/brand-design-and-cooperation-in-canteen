@@ -119,7 +119,7 @@
         ratio: els.ratio.value,
         watermark: els.watermark.value.trim(),
         cleanSpeech: document.querySelector("#speechClean").checked,
-        clips: clips.map(clip => ({ asset: clip.assetId, start: clip.start, end: clip.end, frame: clip.frame, focus: clip.focus, transition: clip.transition, volume: clip.volume })),
+        clips: clips.map(clip => ({ asset: clip.assetId, start: clip.start, end: clip.end, frame: clip.frame, zoomFactor: clip.zoomFactor, vertical: clip.vertical, focus: clip.focus, transition: clip.transition, volume: clip.volume })),
         subtitles: els.subtitles.checked ? bridge.getSubtitles() : [],
         title: bridge.getProjectTitle()
       };
@@ -161,7 +161,9 @@
             <div class="render-done">
               <div><b>成片已生成</b><small>${job.duration} 秒 · ${(job.bytes / 1024 / 1024).toFixed(1)}MB</small></div>
               <a class="button primary" href="${job.downloadUrl}" download>下载 MP4</a>
-              <a class="button ghost" href="${job.downloadUrl}" target="_blank" rel="noopener">在线预览</a>
+              <a class="button ghost" href="/api/render/${job.id}/preview" target="_blank" rel="noopener">预览成片</a>
+              <a class="button ghost" href="/api/render/${job.id}/gif" download>导出前 6 秒 GIF</a>
+              <a class="button ghost" href="/api/render/${job.id}/poster" download>下载封面 PNG</a>
             </div>`;
           finish();
           toast("成片已生成，可下载");

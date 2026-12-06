@@ -37,7 +37,7 @@ def json_bytes(payload: dict) -> bytes:
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "YanhuWorkbench/0.5"
+    server_version = "YanhuWorkbench/0.6"
     protocol_version = "HTTP/1.1"
 
     # ---------- 基础工具 ----------
@@ -56,7 +56,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         try:
             self.wfile.write(body)
-        except (BrokenPipeError, ConnectionResetError):
+        except ConnectionError:
             pass
 
     def send_json(self, status: int, payload: dict) -> None:
@@ -115,7 +115,7 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             try:
                 shutil.copyfileobj(source, self.wfile, 256 * 1024)
-            except (BrokenPipeError, ConnectionResetError):
+            except ConnectionError:
                 pass
 
     def read_json(self) -> dict:
@@ -160,11 +160,8 @@ class Handler(BaseHTTPRequestHandler):
                 if mime not in {"video/webm", "video/mp4"}:
                     raise media.MediaError("录屏格式需为 WebM 或 MP4")
                 with self.uploaded_file() as source:
-                    tmp = source.parent
-                    target = Path(tmp) / ("take.mp4" if mime == "video/mp4" else "take.webm")
-                    media.run([config.FFMPEG, "-v", "error", "-i", str(source), "-map", "0:v:0",
-                               "-map", "0:a:0?", "-c", "copy", str(target)])
-                    return self.send_file(target, mime)
+                    result = media.finish_recording(source, mime, self.headers)
+                    return self.send_file(result, "video/mp4" if result.suffix == ".mp4" else "video/webm")
             if path == "/api/offline-transcript":
                 model = self.headers.get("X-Whisper-Model", "Basic")
                 with self.uploaded_file() as source:
@@ -228,7 +225,7 @@ class Handler(BaseHTTPRequestHandler):
             "ffmpegPath": config.FFMPEG,
             "font": bool(config.find_font()),
             "render": bool(config.FFMPEG),
-            "version": "0.5.0",
+            "version": "0.6.0",
         }
 
     def post_analyze(self) -> None:
@@ -292,15 +289,32 @@ class Handler(BaseHTTPRequestHandler):
         if len(parts) < 3:
             return self.send_error_json(404, "任务不存在")
         job_id = parts[2]
-        if len(parts) >= 4 and parts[3] == "file":
+        if len(parts) > 3:
+            kind = parts[3]
             output = render.output_path(job_id)
-            if not output:
-                return self.send_error_json(404, "成片尚未生成")
-            # HTTP 头只能携带 ASCII，中文文件名必须走 RFC 5987 的 filename*
-            encoded = quote(f"盐火成片-{job_id}.mp4")
-            return self.send_file(output, "video/mp4", {
-                "Content-Disposition": f"attachment; filename=\"yanhu-{job_id}.mp4\"; filename*=UTF-8''{encoded}",
-            })
+            if not output or len(parts) != 4 or kind not in {"preview", "file", "poster", "gif"}:
+                return self.send_error_json(404, "找不到对应成片")
+            if kind == "preview":
+                return self.send_file(output, "video/mp4")
+            if kind == "file":
+                return self.send_file(output, "video/mp4", {
+                    "Content-Disposition": f'attachment; filename="yanhu-{job_id}.mp4"'
+                })
+            with tempfile.TemporaryDirectory(dir=config.WORK) as tmp:
+                if kind == "gif":
+                    target = Path(tmp) / "preview.gif"
+                    filters = ("fps=10,scale=480:480:force_original_aspect_ratio=decrease,"
+                               "split[a][b];[a]palettegen[p];[b][p]paletteuse")
+                    args = ["-t", "6", "-vf", filters, "-loop", "0"]
+                    mime = "image/gif"
+                else:
+                    target = Path(tmp) / "poster.png"
+                    args = ["-vf", "thumbnail=15", "-frames:v", "1"]
+                    mime = "image/png"
+                media.run([config.FFMPEG, "-v", "error", "-i", str(output), "-an", *args, str(target)])
+                return self.send_file(target, mime, {
+                    "Content-Disposition": f'attachment; filename="yanhu-{job_id}-{target.name}"'
+                })
         job = render.get(job_id)
         if not job:
             return self.send_error_json(404, "任务不存在")
@@ -344,7 +358,7 @@ def main() -> None:
     httpd.daemon_threads = True
 
     print("=" * 58)
-    print("  盐火 · AI 宣传视频剪辑工作台  v0.5")
+    print("  盐火 · AI 宣传视频剪辑工作台  v0.6")
     print("=" * 58)
     print(f"  地址      {url}")
     print(f"  内容引擎  {state['engine']}（{state['reason']}）")
