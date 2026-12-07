@@ -167,6 +167,12 @@
                   <button id="exportCuts" class="button ghost" disabled>导出该素材剪点 CSV</button>
                 </div>
                 <p id="speechStatus" role="status"></p>
+                <div id="cueTools" class="speech-controls hidden">
+                  <label>查找字幕 <input id="cueSearch" type="search" placeholder="输入菜名或台词" /></label>
+                  <button id="prevCues" class="button ghost" type="button">上一页</button>
+                  <button id="nextCues" class="button ghost" type="button">下一页</button>
+                  <small id="cueRange" role="status"></small>
+                </div>
                 <div id="speechLines"></div>
                 <div class="speech-controls">
                   <label>句间停顿 <select id="pauseThreshold">

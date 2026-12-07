@@ -254,6 +254,9 @@
   }
 
   let speechBusy = false;
+  const cuesPerPage = 25;
+  let cuePage = 0;
+  let displayedTranscript;
   let auditionEnd = null;
   function selectedSpeechAsset() {
     return state.assets.find(asset => asset.id === $("#speechAsset").value);
@@ -275,13 +278,34 @@
     $("#reviewSpeech").disabled = !asset?.duration || !transcript?.segments?.length || speechBusy;
     $("#cutReview").replaceChildren();
     $("#speechSrt").disabled = !transcript?.segments?.some(cue => cue.text.trim());
-    const lines = $("#speechLines");
-    lines.replaceChildren();
     $("#speechRun").disabled = speechBusy || !asset || !$("#speechModel").value;
     $("#speechStatus").textContent = speechBusy ? "正在本机识别…" : !asset ? "请先导入视频" :
       asset.speechError || (transcript ? transcript.model + " · " + transcript.segments.length + " 段原声" :
       $("#speechModel").value ? `${state.aiStatus?.offlineSpeech || "本地组件"} · 选择模型识别原声` : "本机尚未配置离线转写组件");
-    for (const segment of transcript?.segments || []) {
+    if (displayedTranscript !== transcript) {
+      displayedTranscript = transcript;
+      cuePage = 0;
+      $("#cueSearch").value = "";
+    }
+    renderCuePage();
+  }
+
+  function renderCuePage() {
+    const asset = selectedSpeechAsset();
+    const transcript = asset?.offlineTranscript;
+    const segments = transcript?.segments || [];
+    const query = $("#cueSearch").value.trim().toLowerCase();
+    const matches = query ? segments.filter(cue => cue.text.toLowerCase().includes(query)) : segments;
+    cuePage = clamp(cuePage, 0, Math.max(0, Math.ceil(matches.length / cuesPerPage) - 1));
+    const first = cuePage * cuesPerPage;
+    const end = Math.min(first + cuesPerPage, matches.length);
+    $("#cueTools").classList.toggle("hidden", !segments.length);
+    $("#prevCues").disabled = !cuePage;
+    $("#nextCues").disabled = end >= matches.length;
+    $("#cueRange").textContent = matches.length ? `${first + 1}–${end} / ${matches.length} 句` : "没有匹配的字幕";
+    const lines = $("#speechLines");
+    lines.replaceChildren();
+    for (const segment of matches.slice(first, end)) {
       const row = document.createElement("div");
       row.className = "speech-row";
       const time = document.createElement("small");
@@ -324,6 +348,9 @@
   }
 
   $("#speechAsset").onchange = showSpeechLines;
+  $("#cueSearch").oninput = () => { cuePage = 0; renderCuePage(); };
+  $("#prevCues").onclick = () => { cuePage--; renderCuePage(); };
+  $("#nextCues").onclick = () => { cuePage++; renderCuePage(); };
   $("#pauseThreshold").onchange = () => $("#cutReview").replaceChildren();
   $("#reviewSpeech").onclick = () => {
     const asset = selectedSpeechAsset();
@@ -836,7 +863,17 @@
   }
 
   $("#deleteSelectedBtn").addEventListener("click", deleteSelected); $("#duplicateBtn").addEventListener("click", duplicateSelected); $("#splitBtn").addEventListener("click", splitAtPlayhead);
-  $("#undoBtn").addEventListener("click", () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true })));
+  function undoTimeline() {
+    if (!state.history.length) return;
+    const previous = JSON.parse(state.history.pop());
+    state.timeline = previous.timeline;
+    state.suggestions = previous.suggestions;
+    renderTimeline();
+    renderSuggestions();
+    resetProgram(state.timeline.length > 0);
+    toast("已撤销上一步操作");
+  }
+  $("#undoBtn").addEventListener("click", undoTimeline);
   $("#timelineZoom").addEventListener("input", event => { state.timelineZoom = Number(event.target.value); renderTimeline(); });
 
   function renderSuggestions() {
@@ -911,11 +948,14 @@
   $$(".workspace-section").forEach(section => observer.observe(section));
 
   document.addEventListener("keydown", event => {
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z" && state.history.length) {
-      event.preventDefault(); const previous = JSON.parse(state.history.pop()); state.timeline = previous.timeline; state.suggestions = previous.suggestions; renderTimeline(); renderSuggestions(); resetProgram(state.timeline.length > 0); toast("已撤销上一步操作");
+    if (event.defaultPrevented || event.isComposing || event.target.isContentEditable ||
+        event.target.closest?.("input, textarea, select")) return;
+    if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === "z" && state.history.length) {
+      event.preventDefault();
+      undoTimeline();
     }
-    if (event.code === "Space" && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) { event.preventDefault(); els.programPlayBtn.click(); }
-    if ((event.key === "Delete" || event.key === "Backspace") && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName)) deleteSelected();
+    if (event.code === "Space" && !event.target.closest?.("button, a")) { event.preventDefault(); els.programPlayBtn.click(); }
+    if (event.key === "Delete" || event.key === "Backspace") deleteSelected();
   });
 
   // 对外的数据桥：品牌层、菜单模块、渲染面板通过它读取当前项目状态
