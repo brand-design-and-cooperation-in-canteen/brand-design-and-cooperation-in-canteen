@@ -1,0 +1,89 @@
+"""离线字幕服务：发现引擎/模型、串行推理并返回统一分段。"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import tempfile
+import threading
+from pathlib import Path
+
+from .. import config, media
+from . import adapters
+
+MODELS = {"Nano": "base", "Basic": "small", "Pro": "medium"}
+INFERENCE_SLOT = threading.BoundedSemaphore(1)
+
+
+def executable() -> str:
+    candidates = [Path(os.getenv("YANHU_WHISPER", "")),
+                  config.TOOLS / "whisper" / "Release" / "whisper-cli.exe",
+                  config.TOOLS / "whisper-cli.exe"]
+    for installed in (shutil.which("whisper-cli"), shutil.which("Fs_whisper")):
+        if installed:
+            candidates.append(Path(installed))
+    if config.FOCUSEE_FFMPEG:
+        candidates.append(config.FOCUSEE_FFMPEG / "Fs_whisper.exe")
+    return str(next((path for path in candidates if str(path) and path.is_file()), ""))
+
+
+def model_file(name: str) -> Path:
+    custom = os.getenv("YANHU_MODEL_DIR", "").strip()
+    directories = [Path(custom)] if custom else []
+    directories.append(config.TOOLS / "models")
+    if config.FOCUSEE_MODELS:
+        directories.append(config.FOCUSEE_MODELS)
+    filename = name + ".bin"
+    return next((directory / filename for directory in directories
+                 if (directory / filename).is_file()), directories[0] / filename)
+
+
+def source_label() -> str:
+    engine = Path(executable()) if executable() else None
+    if config.FOCUSEE_FFMPEG and engine and engine.parent == config.FOCUSEE_FFMPEG:
+        return "FocuSee 本地组件"
+    if engine and config.TOOLS in engine.parents:
+        return "项目本地组件"
+    return "系统组件" if engine else "未配置"
+
+
+def available_models() -> list[str]:
+    if not (executable() and config.FFMPEG and config.FFPROBE):
+        return []
+    return [name for name in MODELS if model_file(name).is_file()]
+
+
+def transcribe(data: bytes, name: str) -> dict:
+    with tempfile.TemporaryDirectory(prefix="yanhu-speech-upload-") as tmp:
+        source = Path(tmp) / "source"
+        source.write_bytes(data)
+        return transcribe_file(source, name)
+
+
+def transcribe_file(source, name: str) -> dict:
+    if name not in available_models():
+        raise media.MediaError("所选离线模型或运行组件不可用")
+    source = Path(source)
+    if not source.is_file() or source.stat().st_size <= 0:
+        raise media.MediaError("请先选择视频文件")
+    if not INFERENCE_SLOT.acquire(blocking=False):
+        raise media.MediaError("本机正在识别另一段原声，请稍后重试")
+    try:
+        with tempfile.TemporaryDirectory(prefix="yanhu-speech-") as tmp:
+            work = Path(tmp)
+            info = media.probe(source)
+            if not info["hasAudio"]:
+                raise media.MediaError("素材没有音轨")
+            wav = work / "speech.wav"
+            media.run([config.FFMPEG, "-v", "error", "-i", str(source), "-vn",
+                       "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(wav)])
+            output = work / "result"
+            engine = executable()
+            media.run(adapters.command(engine, model_file(name), wav, output,
+                                       min(os.cpu_count() or 4, 8)),
+                      timeout=1800, cwd=Path(engine).parent)
+            segments = adapters.load_segments(output.with_suffix(".json"), info["duration"])
+            return {"ok": True, "language": "zh", "model": name,
+                    "engine": source_label(), "segments": segments}
+    finally:
+        INFERENCE_SLOT.release()

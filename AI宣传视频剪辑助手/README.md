@@ -2,9 +2,11 @@
 
 面向餐饮品牌内容生产的本地 H5 工作台。它将品牌策划、剧本和分镜、视频素材分析、自动粗剪、人工协同编辑、菜单文案与真实 MP4 导出放在一条工作流中。
 
-当前版本：`0.4.0`
+当前版本：`0.4.1`
 
 项目默认使用虚构的“示例餐馆”和演示价格，不包含真实客户数据。没有云端模型密钥时，剧本、菜单、本地画质分析、人工剪辑和 MP4 导出仍可运行；配置兼容的多模态模型后，可增加菜品、人物、动作、精彩时刻和语音内容理解。
+
+架构说明见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)，安全边界见 [docs/SECURITY.md](docs/SECURITY.md)，版本变化见 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
 
 ## 一、主要功能
 
@@ -174,6 +176,38 @@ YANHU_AI_MOCK=1
 
 离线字幕使用 whisper.cpp 的 `whisper-cli` 和多语言 GGML 模型。
 
+### 直接复用现有 FocuSee 离线组件
+
+如果项目与 `FocuSee_Offline_MiaoMiao` 都放在桌面，工作台会自动寻找其中的：
+
+```text
+FocuSee_Offline_MiaoMiao/app/FFmpeg/Fs_whisper.exe
+FocuSee_Offline_MiaoMiao/app/FFmpeg/ffmpeg.exe
+FocuSee_Offline_MiaoMiao/app/FFmpeg/ffprobe.exe
+FocuSee_Offline_MiaoMiao/app/config-data/iMobie/FocuSee/SubtitleModel/Nano.bin
+FocuSee_Offline_MiaoMiao/app/config-data/iMobie/FocuSee/SubtitleModel/Basic.bin
+FocuSee_Offline_MiaoMiao/app/config-data/iMobie/FocuSee/SubtitleModel/Pro.bin
+```
+
+程序只读取这些文件，不会复制、改名或修改 2GB 左右的模型资源。界面会显示“FocuSee 本地组件”以及实际可用的 Nano、Basic、Pro 档位。
+
+如果目录不在项目附近，可在 `.env` 中指定：
+
+```dotenv
+YANHU_FOCUSEE_DIR=D:\path\to\FocuSee_Offline_MiaoMiao
+```
+
+也可以分别指定字幕引擎和模型目录：
+
+```dotenv
+YANHU_WHISPER=D:\path\to\Fs_whisper.exe
+YANHU_MODEL_DIR=D:\path\to\SubtitleModel
+```
+
+只有在你对该离线包、程序和模型拥有合法使用权限时才应启用这种复用方式。盐火项目不会把这些外部二进制文件或模型重新打包。
+
+### 使用标准 whisper.cpp
+
 1. 从 [whisper.cpp 发布页](https://github.com/ggml-org/whisper.cpp/releases) 获取适合当前系统的程序。
 2. 将 `whisper-cli` 加入 `PATH`，或在 Windows 下放到：
 
@@ -262,17 +296,26 @@ python server.py --host 你的局域网地址 --port 4173 --allow-network
 ├─ data/
 │  └─ presets.json           虚构品牌、门店和菜品演示数据
 ├─ yanhu/
-│  ├─ config.py              配置加载、路径和运行组件探测
+│  ├─ config.py              配置加载与业务常量
+│  ├─ runtime.py             FFmpeg、字体与外部资源探测
+│  ├─ http_base.py           安全 HTTP、流式读写和静态资源服务
+│  ├─ version.py             后端统一版本号
 │  ├─ llm.py                 兼容模型接口的最小客户端
 │  ├─ analyze.py             视频抽帧、多模态理解和语音转写
 │  ├─ media.py               FFmpeg/ffprobe 媒体处理
-│  ├─ offline_speech.py      whisper.cpp 离线字幕
+│  ├─ offline_speech.py      离线字幕兼容入口
+│  ├─ speech/
+│  │  ├─ service.py          模型发现与字幕推理服务
+│  │  └─ adapters.py         whisper-cli/Fs_whisper 差异适配
 │  ├─ script_gen.py          剧本、分镜和合规检查
 │  ├─ menu_gen.py            菜单文案与结构诊断
 │  └─ render.py              时间线到 MP4 的后台渲染
 ├─ web/
 │  ├─ index.html             工作台页面
 │  ├─ app.js                 素材分析、自动粗剪和剪辑器
+│  ├─ js/
+│  │  ├─ utils.js            前端通用工具
+│  │  └─ vision-analysis.js  浏览器本地视觉分析
 │  ├─ brand.js               品牌及多门店资产
 │  ├─ menu.js                菜单模块
 │  ├─ render.js              MP4 渲染交互
@@ -280,6 +323,12 @@ python server.py --host 你的局域网地址 --port 4173 --allow-network
 │  └─ styles.css             页面样式
 ├─ scripts/
 │  └─ smoke_test.py          后端接口冒烟测试
+├─ tests/
+│  └─ test_structure.py      模块结构与兼容性测试
+├─ docs/
+│  ├─ ARCHITECTURE.md        分层和模块职责
+│  ├─ SECURITY.md            安全边界
+│  └─ CHANGELOG.md           版本变化
 ├─ LICENSE.md                项目自身使用许可
 ├─ THIRD_PARTY_NOTICES.md    外部程序、模型和字体说明
 └─ FIXES-2026-12-06.md       安全与交付修订记录
@@ -293,13 +342,19 @@ python server.py --host 你的局域网地址 --port 4173 --allow-network
 python scripts/smoke_test.py
 ```
 
+不启动服务也可以先运行模块结构测试：
+
+```powershell
+python -m unittest discover -s tests -v
+```
+
 使用其他端口时：
 
 ```powershell
 python scripts/smoke_test.py --base http://127.0.0.1:4188
 ```
 
-测试覆盖健康状态、静态目录隔离、跨站请求防护、剧本与分镜、菜单结构以及渲染错误处理。测试通过不代表具体模型的识别质量已经得到验证；真实模型仍需用实际餐饮素材单独评估。
+测试覆盖模块加载与版本一致性、健康状态、静态目录隔离、跨站请求防护、剧本与分镜、菜单结构以及渲染错误处理。测试通过不代表具体模型的识别质量已经得到验证；真实模型仍需用实际餐饮素材单独评估。
 
 ## 十二、常见问题
 
@@ -310,6 +365,10 @@ python scripts/smoke_test.py --base http://127.0.0.1:4188
 ### “AI 理解”按钮不可用
 
 检查 `.env` 是否位于 `server.py` 同级目录，是否填写了 `AI_API_KEY`、`AI_BASE_URL` 和服务支持的视觉模型名。修改配置后需要重启服务。
+
+### 页面提示“本机尚未配置离线转写组件”
+
+确认 FocuSee 离线目录位于桌面且名称仍为 `FocuSee_Offline_MiaoMiao`，或者在 `.env` 中设置 `YANHU_FOCUSEE_DIR`。如果使用标准 whisper.cpp，则检查 `whisper-cli`、FFmpeg、ffprobe 和至少一个模型文件是否都能找到。
 
 ### 云端模型返回 401、403、404 或 429
 
@@ -349,3 +408,12 @@ python server.py --port 4188 --open
 FFmpeg、whisper.cpp、语音模型、系统字体和云端模型服务不属于本项目自有代码，各自适用独立许可证或服务条款，详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 安全与交付修订详情见 [FIXES-2026-12-06.md](FIXES-2026-12-06.md)。
+
+## 十四、开发维护约定
+
+- 新增前端基础能力优先放入 `web/js/`，`app.js` 只负责协调应用状态和模块调用。
+- 新增媒体工具或外部资源探测放入 `yanhu/runtime.py`，不要混入模型业务配置。
+- 新增字幕引擎在 `yanhu/speech/adapters.py` 适配，对外保持统一结果结构。
+- 通用 HTTP、安全或流式传输逻辑放入 `yanhu/http_base.py`，业务接口留在 `server.py`。
+- 修改版本时同步更新 `yanhu/version.py`、前端工程导出版本、展示版本和 `data/presets.json`，并运行结构测试。
+- 不把 `.work/`、`.tools/`、外部模型或真实 `.env` 放入源码包。

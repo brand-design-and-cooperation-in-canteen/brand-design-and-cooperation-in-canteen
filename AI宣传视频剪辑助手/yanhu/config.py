@@ -6,10 +6,10 @@
 from __future__ import annotations
 
 import os
-import shutil
-import sys
 from pathlib import Path
 from urllib.parse import urlsplit
+
+from . import runtime
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "web"
@@ -28,6 +28,11 @@ CACHE_MAX_AGE_HOURS = 12.0
 CACHE_CLEANUP_INTERVAL_SECONDS = 60 * 60
 
 
+FOCUSEE_ROOT = None
+FOCUSEE_FFMPEG = None
+FOCUSEE_MODELS = None
+
+
 def load_settings(path):
     if not path.is_file():
         return
@@ -36,7 +41,8 @@ def load_settings(path):
         key = key.strip()
         if sep and key in {"AI_API_KEY", "AI_BASE_URL", "OPENAI_API_KEY", "OPENAI_BASE_URL", "YANHU_TEXT_MODEL",
                            "YANHU_TRANSCRIBE_MODEL", "YANHU_VISION_MODEL", "YANHU_AI_MOCK",
-                           "YANHU_FFMPEG", "YANHU_FFPROBE", "YANHU_FONT", "YANHU_PORT"}:
+                           "YANHU_FFMPEG", "YANHU_FFPROBE", "YANHU_WHISPER",
+                           "YANHU_MODEL_DIR", "YANHU_FOCUSEE_DIR", "YANHU_FONT", "YANHU_PORT"}:
             value = value.strip()
             if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
                 value = value[1:-1]
@@ -55,6 +61,8 @@ def normalize_base(value):
 load_settings(ROOT / ".env.local")
 load_settings(ROOT / ".env")
 
+FOCUSEE_ROOT, FOCUSEE_FFMPEG, FOCUSEE_MODELS = runtime.focusee_paths(ROOT)
+
 VISION_MODEL = os.getenv("YANHU_VISION_MODEL", "gpt-4.1-mini")
 TRANSCRIBE_MODEL = os.getenv("YANHU_TRANSCRIBE_MODEL", "whisper-1")
 TEXT_MODEL = os.getenv("YANHU_TEXT_MODEL", "gpt-4.1-mini")
@@ -69,58 +77,15 @@ MOCK = os.getenv("YANHU_AI_MOCK", "").lower() in {"1", "true", "yes"}
 
 DEFAULT_PORT = int(os.getenv("YANHU_PORT", "4173"))
 
-# 中文渲染字体候选：先找系统字体，避免 libass/fontconfig 找不到字型。
-FONT_CANDIDATES = [
-    r"C:/Windows/Fonts/msyh.ttc",
-    r"C:/Windows/Fonts/msyhbd.ttc",
-    r"C:/Windows/Fonts/simhei.ttf",
-    r"C:/Windows/Fonts/simsun.ttc",
-    r"/System/Library/Fonts/PingFang.ttc",
-    r"/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-]
-
-
-def _candidates(name: str) -> list[str]:
-    exe = f"{name}.exe" if sys.platform.startswith("win") else name
-    return [
-        os.getenv(f"YANHU_{name.upper()}", ""),
-        str(TOOLS / "ffmpeg" / "bin" / exe),
-        str(TOOLS / exe),
-        shutil.which(name) or "",
-        r"C:/ffmpeg/bin/" + exe,
-        r"C:/ProgramData/chocolatey/bin/" + exe,
-        f"/usr/bin/{name}",
-        f"/usr/local/bin/{name}",
-    ]
-
-
-def find_binary(name: str) -> str:
-    for candidate in _candidates(name):
-        if candidate and Path(candidate).exists():
-            return str(Path(candidate))
-    return ""
-
-
-FFMPEG = find_binary("ffmpeg")
-FFPROBE = find_binary("ffprobe")
+FFMPEG = runtime.find_binary("ffmpeg", TOOLS, FOCUSEE_FFMPEG)
+FFPROBE = runtime.find_binary("ffprobe", TOOLS, FOCUSEE_FFMPEG)
 if not FFPROBE and FFMPEG:
     sibling = Path(FFMPEG).with_name(Path(FFMPEG).name.replace("ffmpeg", "ffprobe"))
     FFPROBE = str(sibling) if sibling.exists() else ""
 
 
 def find_font() -> str:
-    override = os.getenv("YANHU_FONT", "")
-    if override and Path(override).exists():
-        return override
-    for candidate in FONT_CANDIDATES:
-        if Path(candidate).exists():
-            return candidate
-    for base in (Path(r"C:/Windows/Fonts"), Path("/usr/share/fonts")):
-        if base.exists():
-            for pattern in ("msyh*", "*CJK*", "*.ttf", "*.ttc"):
-                for hit in base.rglob(pattern) if base.name == "fonts" and base.parent.name != "share" else base.glob(pattern):
-                    return str(hit)
-    return ""
+    return runtime.find_font()
 
 
 def llm_state() -> dict:

@@ -11,14 +11,12 @@
 from __future__ import annotations
 
 import argparse
-import json
-import mimetypes
 import sys
 import threading
 import tempfile
 import time
 import webbrowser
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import quote, unquote, urlparse
 
@@ -26,119 +24,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from yanhu import analyze as analyze_mod  # noqa: E402
 from yanhu import config, llm, media, menu_gen, offline_speech, render, script_gen  # noqa: E402
-
-STATIC_SUFFIXES = {".html", ".css", ".js", ".mjs", ".json", ".svg", ".png", ".jpg", ".ico", ".webmanifest"}
-
-
-def json_bytes(payload: dict) -> bytes:
-    return json.dumps(payload, ensure_ascii=False).encode("utf-8")
+from yanhu.http_base import SafeHandler  # noqa: E402
+from yanhu.version import VERSION  # noqa: E402
 
 
-class Handler(BaseHTTPRequestHandler):
-    server_version = "YanhuWorkbench/0.4"
+class Handler(SafeHandler):
+    server_version = f"YanhuWorkbench/{VERSION}"
     protocol_version = "HTTP/1.1"
-
-    # ---------- 基础工具 ----------
-
-    def log_message(self, fmt: str, *args) -> None:  # 静默请求日志，保持控制台干净
-        if "--verbose" in sys.argv:
-            super().log_message(fmt, *args)
-
-    def _send(self, status: int, body: bytes, content_type: str, extra: dict | None = None) -> None:
-        self.send_response(status)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("X-Frame-Options", "DENY")
-        for key, value in (extra or {}).items():
-            self.send_header(key, value)
-        self.end_headers()
-        try:
-            self.wfile.write(body)
-        except (BrokenPipeError, ConnectionResetError):
-            pass
-
-    def send_file(self, path: Path, content_type: str, extra: dict | None = None) -> None:
-        """分块发送媒体文件，避免成片整体读入内存。"""
-        self.send_response(200)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(path.stat().st_size))
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("X-Frame-Options", "DENY")
-        for key, value in (extra or {}).items():
-            self.send_header(key, value)
-        self.end_headers()
-        try:
-            with path.open("rb") as source:
-                while chunk := source.read(1024 * 1024):
-                    self.wfile.write(chunk)
-        except (BrokenPipeError, ConnectionResetError):
-            pass
-
-    def send_json(self, status: int, payload: dict) -> None:
-        self._send(status, json_bytes(payload), "application/json; charset=utf-8")
-
-    def send_error_json(self, status: int, message: str) -> None:
-        self.send_json(status, {"ok": False, "error": message})
-
-    def read_body(self) -> bytes:
-        length = int(self.headers.get("Content-Length") or 0)
-        if length <= 0:
-            return b""
-        if length > config.MAX_UPLOAD_BYTES:
-            raise media.MediaError(f"请求体超过 {config.MAX_UPLOAD_BYTES // (1024 * 1024)}MB 上限")
-        chunks = []
-        remaining = length
-        while remaining > 0:
-            chunk = self.rfile.read(min(remaining, 1024 * 256))
-            if not chunk:
-                break
-            chunks.append(chunk)
-            remaining -= len(chunk)
-        return b"".join(chunks)
-
-    def read_body_to(self, target: Path, limit: int | None = None) -> int:
-        """把请求体分块写入磁盘，避免视频整体驻留内存。"""
-        length = int(self.headers.get("Content-Length") or 0)
-        maximum = limit or config.MAX_UPLOAD_BYTES
-        if length <= 0:
-            raise media.MediaError("上传内容为空")
-        if length > maximum:
-            self.close_connection = True
-            raise media.MediaError(f"请求体超过 {maximum // (1024 * 1024)}MB 上限")
-        written = 0
-        target.parent.mkdir(parents=True, exist_ok=True)
-        with target.open("wb") as output:
-            while written < length:
-                chunk = self.rfile.read(min(length - written, 1024 * 1024))
-                if not chunk:
-                    break
-                output.write(chunk)
-                written += len(chunk)
-        if written != length:
-            target.unlink(missing_ok=True)
-            raise media.MediaError("上传中断，请重新选择素材")
-        return written
-
-    def read_json(self) -> dict:
-        length = int(self.headers.get("Content-Length") or 0)
-        if length > config.MAX_JSON_BYTES:
-            self.close_connection = True
-            raise media.MediaError("JSON 请求体超过 2MB 上限")
-        raw = self.read_body()
-        if not raw:
-            return {}
-        try:
-            data = json.loads(raw.decode("utf-8", "replace"))
-        except json.JSONDecodeError as exc:
-            raise media.MediaError("请求体不是合法 JSON") from exc
-        if not isinstance(data, dict):
-            raise media.MediaError("请求体必须是 JSON 对象")
-        return data
 
     # ---------- 路由 ----------
 
@@ -205,33 +97,6 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error_json(403, str(exc))
         self._send(204, b"", "text/plain", {"Allow": "GET, POST, OPTIONS"})
 
-    def require_same_origin(self) -> None:
-        """拒绝来自其他网页的浏览器请求，命令行和同源页面不受影响。"""
-        origin = self.headers.get("Origin", "").strip()
-        if not origin:
-            return
-        origin_host = urlparse(origin).netloc.lower()
-        request_host = self.headers.get("Host", "").lower()
-        if not origin_host or origin_host != request_host:
-            raise media.MediaError("拒绝跨站请求，请从工作台页面执行操作")
-
-    # ---------- 静态资源 ----------
-
-    def serve_static(self, name: str) -> None:
-        if not name or "/" in name or "\\" in name or ".." in name:
-            return self.send_error_json(404, "资源不存在")
-        target = (config.WEB / name).resolve()
-        if not str(target).startswith(str(config.WEB.resolve())) or not target.is_file():
-            return self.send_error_json(404, "资源不存在")
-        if target.suffix.lower() not in STATIC_SUFFIXES:
-            return self.send_error_json(404, "资源不存在")
-        content_type = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
-        if target.suffix == ".js":
-            content_type = "text/javascript; charset=utf-8"
-        elif content_type.startswith("text/") or content_type.endswith("json"):
-            content_type += "; charset=utf-8"
-        self._send(200, target.read_bytes(), content_type)
-
     # ---------- API ----------
 
     def status_payload(self) -> dict:
@@ -240,12 +105,13 @@ class Handler(BaseHTTPRequestHandler):
             "ok": True,
             "aiConfigured": state["configured"],
             "offlineModels": offline_speech.available_models(),
+            "offlineSpeech": offline_speech.source_label(),
             "engine": state["engine"],
             "mockMode": config.MOCK,
             "ffmpeg": bool(config.FFMPEG),
             "font": bool(config.find_font()),
             "render": bool(config.FFMPEG),
-            "version": "0.4.0",
+            "version": VERSION,
         }
 
     def post_analyze(self) -> None:
@@ -371,7 +237,7 @@ def main() -> None:
     httpd.allow_network = bool(args.allow_network)
 
     print("=" * 58)
-    print("  盐火 · AI 宣传视频剪辑工作台  v0.4")
+    print(f"  盐火 · AI 宣传视频剪辑工作台  v{VERSION}")
     print("=" * 58)
     print(f"  地址      {url}")
     print(f"  内容引擎  {state['engine']}（{state['reason']}）")

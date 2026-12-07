@@ -1,13 +1,5 @@
 (() => {
-  const $ = (selector, parent = document) => parent.querySelector(selector);
-  const $$ = (selector, parent = document) => [...parent.querySelectorAll(selector)];
-  const uid = () => Math.random().toString(36).slice(2, 9);
-  const clamp = (n, min, max) => Math.min(max, Math.max(min, n));
-  const esc = (value = "") => String(value).replace(/[&<>'"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" })[c]);
-  const formatTime = seconds => {
-    const value = Number.isFinite(seconds) ? Math.max(0, seconds) : 0;
-    return `${String(Math.floor(value / 60)).padStart(2, "0")}:${String(Math.floor(value % 60)).padStart(2, "0")}`;
-  };
+  const { $, $$, uid, clamp, esc, formatTime } = window.YH.utils;
 
   const initialBrief = {
     subject: "招牌盐帮菜与主理人的一天",
@@ -286,7 +278,7 @@
     $("#speechRun").disabled = speechBusy || !asset || !$("#speechModel").value;
     $("#speechStatus").textContent = speechBusy ? "正在本机识别…" : !asset ? "请先导入视频" :
       asset.speechError || (transcript ? transcript.model + " · " + transcript.segments.length + " 段原声" :
-      $("#speechModel").value ? "选择模型，识别这段素材的原声" : "本机尚未配置离线转写组件");
+      $("#speechModel").value ? `${state.aiStatus?.offlineSpeech || "本地组件"} · 选择模型识别原声` : "本机尚未配置离线转写组件");
     for (const segment of transcript?.segments || []) {
       const row = document.createElement("div");
       row.className = "speech-row";
@@ -473,65 +465,13 @@
     toast("镜头已添加到时间线");
   }
 
-  function seekVideo(video, time) {
-    return new Promise((resolve, reject) => {
-      const done = () => { cleanup(); resolve(); };
-      const fail = () => { cleanup(); reject(new Error("无法读取视频帧")); };
-      const cleanup = () => { video.removeEventListener("seeked", done); video.removeEventListener("error", fail); };
-      video.addEventListener("seeked", done, { once: true }); video.addEventListener("error", fail, { once: true });
-      video.currentTime = Math.min(Math.max(0, time), Math.max(0, video.duration - .05));
-    });
-  }
-
-  function measureFrame(ctx, width, height, previous) {
-    const data = ctx.getImageData(0, 0, width, height).data;
-    let luminance = 0, saturation = 0, edges = 0, motion = 0;
-    const gray = new Uint8Array(width * height);
-    for (let p = 0, i = 0; p < data.length; p += 4, i++) {
-      const r = data[p], g = data[p + 1], b = data[p + 2];
-      const max = Math.max(r, g, b), min = Math.min(r, g, b), value = (r * .299 + g * .587 + b * .114);
-      gray[i] = value; luminance += value; saturation += max ? (max - min) / max : 0;
-      if (previous) motion += Math.abs(value - previous[i]);
-    }
-    for (let y = 1; y < height - 1; y++) for (let x = 1; x < width - 1; x++) {
-      const i = y * width + x; edges += Math.abs(gray[i + 1] - gray[i - 1]) + Math.abs(gray[i + width] - gray[i - width]);
-    }
-    const count = width * height;
-    return { brightness: luminance / count, saturation: saturation / count * 100, sharpness: edges / ((width - 2) * (height - 2) * 2), motion: previous ? motion / count : 0, gray };
-  }
-
   async function analyzeAsset(asset) {
     if (asset.status === "ready") return asset.analysis;
     asset.status = "analyzing"; renderAssets(); updateAnalysisBoard(`${asset.name}：读取视频帧`);
-    const video = document.createElement("video"); video.src = asset.url; video.muted = true; video.preload = "auto"; video.playsInline = true;
-    await new Promise((resolve, reject) => { video.onloadedmetadata = resolve; video.onerror = () => reject(new Error("视频格式暂不受浏览器支持")); });
-    asset.duration = Number.isFinite(video.duration) ? video.duration : asset.duration;
-    const canvas = document.createElement("canvas"), width = 160, height = Math.max(90, Math.round(width * (video.videoHeight || 90) / (video.videoWidth || 160)));
-    canvas.width = width; canvas.height = height; const ctx = canvas.getContext("2d", { willReadFrequently: true });
-    const sampleCount = clamp(Math.ceil(asset.duration / 3), 5, 12), samples = []; let previous = null;
-    for (let i = 0; i < sampleCount; i++) {
-      const time = asset.duration * ((i + .5) / sampleCount); await seekVideo(video, time); ctx.drawImage(video, 0, 0, width, height);
-      const metric = measureFrame(ctx, width, height, previous); previous = metric.gray;
-      const exposure = 100 - Math.min(100, Math.abs(metric.brightness - 128) / 1.1);
-      const score = Math.round(clamp(exposure * .34 + metric.sharpness * 2.1 + Math.min(metric.saturation, 60) * .42 + Math.min(metric.motion, 32) * 1.05, 0, 100));
-      samples.push({ time, brightness: metric.brightness, saturation: metric.saturation, sharpness: metric.sharpness, motion: metric.motion, score });
-      if (i === Math.floor(sampleCount / 2)) asset.thumbnail = canvas.toDataURL("image/jpeg", .68);
-      updateAnalysisBoard(`${asset.name}：分析第 ${i + 1}/${sampleCount} 帧`);
-    }
-    const avg = key => samples.reduce((sum, item) => sum + item[key], 0) / samples.length;
-    const tags = [];
-    if (avg("brightness") < 55) tags.push("暗场"); else if (avg("brightness") > 175) tags.push("明亮"); else tags.push("曝光正常");
-    if (avg("saturation") > 38) tags.push("色彩丰富"); else tags.push("自然色彩");
-    if (avg("motion") > 15) tags.push("高动态"); else if (avg("motion") < 5) tags.push("稳定镜头"); else tags.push("动作适中");
-    if (avg("sharpness") > 13) tags.push("细节清晰");
-    const ranked = [...samples].filter(item => item.brightness > 28 && item.brightness < 225).sort((a, b) => b.score - a.score);
-    const segments = [];
-    for (const point of ranked) {
-      const length = point.motion > 16 ? 2.2 : 3.2, start = clamp(point.time - length / 2, 0, Math.max(0, asset.duration - length));
-      if (!segments.some(item => Math.abs(item.start - start) < 1.2)) segments.push({ start, end: Math.min(asset.duration, start + length), score: point.score, motion: point.motion });
-      if (segments.length >= 3) break;
-    }
-    asset.analysis = { score: Math.round(avg("score")), brightness: Math.round(avg("brightness")), sharpness: Math.round(avg("sharpness")), saturation: Math.round(avg("saturation")), motion: Math.round(avg("motion")), tags, samples: samples.map(({ gray, ...item }) => item), segments };
+    const result = await window.YH.visionAnalysis.analyze(asset, (current, total) =>
+      updateAnalysisBoard(`${asset.name}：分析第 ${current}/${total} 帧`));
+    asset.thumbnail = result.thumbnail;
+    asset.analysis = result.analysis;
     asset.status = "ready"; renderAssets(); updateAnalysisBoard(`${asset.name}：分析完成，推荐 ${segments.length} 个片段`); return asset.analysis;
   }
 
@@ -899,7 +839,7 @@
 
   $("#exportBtn").addEventListener("click", () => {
     const exportData = {
-      version: "0.4.0", exportedAt: new Date().toISOString(), engine: "yanhu-editor",
+      version: "0.4.1", exportedAt: new Date().toISOString(), engine: "yanhu-editor",
       brief: state.brief, script: state.script,
       assets: state.assets.map(({ id, name, size, duration, type, status, analysis, semanticStatus, semantic, offlineTranscript }) => ({ id, name, size, duration, type, status, analysis, semanticStatus, semantic, offlineTranscript })),
       editDecisionList: state.timeline.map((clip, order) => ({ order, ...clip, duration: clipDuration(clip) })),

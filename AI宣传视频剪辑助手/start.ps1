@@ -5,7 +5,7 @@ $projectDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location -LiteralPath $projectDir
 
 Write-Host ''
-Write-Host '  盐火 · AI 宣传视频剪辑工作台  v0.4' -ForegroundColor DarkRed
+Write-Host '  盐火 · AI 宣传视频剪辑工作台  v0.4.1' -ForegroundColor DarkRed
 Write-Host '  ------------------------------------------------------------' -ForegroundColor DarkGray
 
 # 1) 找 Python
@@ -29,10 +29,25 @@ $ffmpeg = (Get-Command ffmpeg -ErrorAction SilentlyContinue).Source
 if (-not $ffmpeg -and (Test-Path -LiteralPath '.\.tools\ffmpeg\bin\ffmpeg.exe')) {
     $ffmpeg = (Resolve-Path -LiteralPath '.\.tools\ffmpeg\bin\ffmpeg.exe').Path
 }
+if (-not $ffmpeg) {
+    $desktopRoot = Split-Path -Parent (Split-Path -Parent $projectDir)
+    $focusFfmpeg = Join-Path $desktopRoot 'FocuSee_Offline_MiaoMiao\app\FFmpeg\ffmpeg.exe'
+    if (Test-Path -LiteralPath $focusFfmpeg) { $ffmpeg = $focusFfmpeg }
+}
 if ($ffmpeg) {
     Write-Host "  ffmpeg：$ffmpeg" -ForegroundColor Green
 } else {
     Write-Host '  ffmpeg：未找到 —— MP4 渲染与语义分析不可用，其余功能正常' -ForegroundColor Yellow
+}
+
+$focusRoot = Join-Path (Split-Path -Parent (Split-Path -Parent $projectDir)) 'FocuSee_Offline_MiaoMiao'
+$focusWhisper = Join-Path $focusRoot 'app\FFmpeg\Fs_whisper.exe'
+$focusModels = Join-Path $focusRoot 'app\config-data\iMobie\FocuSee\SubtitleModel'
+if ((Test-Path -LiteralPath $focusWhisper) -and (Test-Path -LiteralPath (Join-Path $focusModels 'Nano.bin'))) {
+    $modelNames = @('Nano', 'Basic', 'Pro') | Where-Object {
+        Test-Path -LiteralPath (Join-Path $focusModels ($_.ToString() + '.bin'))
+    }
+    Write-Host "  离线字幕：FocuSee 本地组件（$($modelNames -join ' / ')）" -ForegroundColor Green
 }
 
 Write-Host '  浏览器地址：http://127.0.0.1:4173' -ForegroundColor Cyan

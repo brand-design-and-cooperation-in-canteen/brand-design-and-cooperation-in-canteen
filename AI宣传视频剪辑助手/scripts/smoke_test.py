@@ -79,6 +79,10 @@ def main() -> int:
     check("status.ok 为真", info.get("ok") is True)
     check("能识别 ffmpeg", bool(info.get("ffmpeg")))
     check("能识别中文字体", bool(info.get("font")))
+    check("离线字幕组件来源可读", info.get("offlineSpeech") in
+          {"FocuSee 本地组件", "项目本地组件", "系统组件", "未配置"},
+          str(info.get("offlineSpeech")))
+    check("离线字幕模型列表格式正确", isinstance(info.get("offlineModels"), list))
     check("状态接口不暴露程序安装路径", "ffmpegPath" not in info)
     check("状态接口不暴露模型与服务地址", not any(key in info for key in
           ("visionModel", "transcribeModel", "textModel", "engineReason")))
@@ -86,6 +90,8 @@ def main() -> int:
     print("\n[2] 静态资源与目录安全")
     check("首页可访问", get("/")[0] == 200)
     check("app.js 可访问", get("/app.js")[0] == 200)
+    check("模块化工具脚本可访问", get("/js/utils.js")[0] == 200)
+    check("模块化视觉分析脚本可访问", get("/js/vision-analysis.js")[0] == 200)
     for probe in ("/server.py", "/yanhu/config.py", "/data/presets.json", "/../.env.example", "/.work/x"):
         code, _ = get(probe)
         check(f"拒绝 {probe}", code == 404, f"实际 {code}")
