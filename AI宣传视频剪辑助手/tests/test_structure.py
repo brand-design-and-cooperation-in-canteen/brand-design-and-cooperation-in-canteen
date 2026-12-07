@@ -24,6 +24,10 @@ class StructureTests(unittest.TestCase):
         self.assertLess(html.index("./js/utils.js"), html.index("./app.js"))
         self.assertLess(html.index("./js/vision-analysis.js"), html.index("./app.js"))
 
+    def test_windows_launcher_exists(self):
+        self.assertTrue((ROOT / "启动盐火.cmd").is_file())
+        self.assertTrue((ROOT / "launch.py").is_file())
+
     def test_compatibility_speech_entry(self):
         self.assertIsInstance(offline_speech.available_models(), list)
         self.assertIn(offline_speech.source_label(),

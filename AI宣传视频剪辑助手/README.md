@@ -77,7 +77,15 @@ Python 后端只使用标准库，不要求执行 `pip install`。
 
 ### Windows 一键启动
 
-双击 `start.ps1`，或在项目目录打开 PowerShell 后运行：
+直接双击根目录中的：
+
+```text
+启动盐火.cmd
+```
+
+启动器会优先使用 `.tools/python/python.exe`；如果项目没有附带便携 Python，则自动寻找系统中的 `py` 或 `python`。默认端口被占用时会自动选择其他可用端口，并打开浏览器。黑色服务窗口需要在使用期间保持开启，关闭窗口即停止工作台。
+
+也可以在项目目录打开 PowerShell 后运行：
 
 ```powershell
 .\start.ps1
@@ -291,6 +299,8 @@ python server.py --host 你的局域网地址 --port 4173 --allow-network
 ```text
 .
 ├─ server.py                 本地 HTTP 服务与 API 路由
+├─ launch.py                 双击启动时的端口选择与浏览器启动
+├─ 启动盐火.cmd              Windows 双击启动入口
 ├─ start.ps1                 Windows 一键启动脚本
 ├─ .env.example              AI、FFmpeg 与字体配置示例
 ├─ data/
