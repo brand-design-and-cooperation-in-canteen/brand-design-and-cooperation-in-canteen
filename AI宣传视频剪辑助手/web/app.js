@@ -472,7 +472,10 @@
       updateAnalysisBoard(`${asset.name}：分析第 ${current}/${total} 帧`));
     asset.thumbnail = result.thumbnail;
     asset.analysis = result.analysis;
-    asset.status = "ready"; renderAssets(); updateAnalysisBoard(`${asset.name}：分析完成，推荐 ${segments.length} 个片段`); return asset.analysis;
+    asset.status = "ready";
+    renderAssets();
+    updateAnalysisBoard(`${asset.name}：分析完成，推荐 ${asset.analysis.segments.length} 个片段`);
+    return asset.analysis;
   }
 
   async function analyzeAll() {
