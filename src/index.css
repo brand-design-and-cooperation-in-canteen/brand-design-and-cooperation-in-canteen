@@ -1,0 +1,234 @@
+@import "tailwindcss";
+
+:root {
+  --surface: #F7F3EB;
+  --surface-lowest: #FCFBF8;
+  --surface-low: #EBE3D5;
+  --surface-container: #EFE8D8;
+  --outline-variant: #E2D9C8;
+  --outline-strong: #D4C5AE;
+  --on-surface: #1A1715;
+  --on-surface-strong: #1A1715;
+  --on-surface-variant: #6E6050;
+  --on-surface-muted: #786D61;
+
+  --brand-primary: #B53226;
+  --brand-primary-hover: #A6281D;
+  --brand-primary-soft: #F7EAE8;
+  --brand-vermilion: #B53226;
+  --brand-gold: #B68B4C;
+  --status-success: #2E7D5B;
+  --status-success-bg: #E7F3EC;
+  --status-warning: #B45309;
+  --status-warning-bg: #FEF3C7;
+  --status-danger: #B53226;
+  --status-danger-bg: #FDECEB;
+
+  --radius-control: 8px;
+  --radius-segmented-outer: 12px;
+  --radius-segmented-inner: 8px;
+  --radius-card: 12px;
+  --radius-panel: 16px;
+  --radius-dialog: 24px;
+}
+
+@layer base {
+  html {
+    background-color: var(--surface);
+    color: var(--on-surface);
+    font-family: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  body {
+    margin: 0;
+    background-color: var(--surface);
+    color: var(--on-surface);
+    min-height: 100dvh;
+  }
+
+  button,
+  [role="button"] {
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--brand-primary);
+    outline-offset: 2px;
+    transition: none;
+  }
+}
+
+.font-serif-sc {
+  font-family: "Noto Serif SC", "Songti SC", "STSong", "SimSun", Georgia, serif;
+}
+
+.font-mono-num {
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.craft-photo-frame {
+  outline: 1px solid rgba(0, 0, 0, 0.1);
+  outline-offset: -1px;
+}
+
+.craft-press {
+  transition: transform 120ms cubic-bezier(0.2, 0, 0, 1), background-color 160ms ease, border-color 160ms ease, color 160ms ease;
+}
+
+.craft-press:active {
+  transform: scale(0.98);
+}
+
+.headline-balance {
+  text-wrap: balance;
+  letter-spacing: -0.015em;
+  line-height: 1.25;
+}
+
+.body-pretty {
+  text-wrap: pretty;
+  line-height: 1.6;
+}
+
+/* Authentic He Shi Liu Ordering Menu Utilities */
+.wave-strip {
+  background-image: url("/assets/wave-border.png");
+  background-repeat: repeat-x;
+  background-size: auto 100%;
+}
+
+.yb-dock-pill {
+  transition: transform 0.48s cubic-bezier(0.34, 0.96, 0.6, 0.99);
+  will-change: transform;
+}
+
+.yb-sidebar {
+  width: 96px;
+  background-color: #EBE3D5;
+  transition: width 0.34s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (min-width: 768px) {
+  .yb-sidebar {
+    width: 118px;
+  }
+}
+
+.yb-active-pill {
+  position: absolute;
+  left: 6px;
+  right: 0;
+  top: 0;
+  height: 42px;
+  border-top-left-radius: 21px;
+  border-bottom-left-radius: 21px;
+  background-color: #F7F3EB;
+  transition: transform 0.42s cubic-bezier(0.34, 0.96, 0.6, 0.99);
+  will-change: transform;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.yb-active-pill::before {
+  content: "";
+  position: absolute;
+  top: -12px;
+  right: 0;
+  width: 12px;
+  height: 12px;
+  border-bottom-right-radius: 12px;
+  box-shadow: 4px 4px 0 4px #F7F3EB;
+  background: transparent;
+  pointer-events: none;
+}
+
+.yb-active-pill::after {
+  content: "";
+  position: absolute;
+  bottom: -12px;
+  right: 0;
+  width: 12px;
+  height: 12px;
+  border-top-right-radius: 12px;
+  box-shadow: 4px -4px 0 4px #F7F3EB;
+  background: transparent;
+  pointer-events: none;
+}
+
+.yb-nav-item {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  height: 42px;
+  padding-left: 10px;
+  margin-left: 6px;
+  color: #6E6050;
+  transition: color 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  white-space: nowrap;
+}
+
+.yb-nav-item:hover:not(.is-active),
+.yb-nav-item.is-active {
+  color: var(--brand-primary);
+}
+
+.yb-btn-vermilion {
+  background: linear-gradient(90deg, #C83E30, var(--brand-primary-hover));
+  color: #FAF7F2;
+}
+
+.yb-btn-vermilion:hover {
+  filter: brightness(0.95);
+}
+
+@keyframes ybFadeSlide {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.yb-view-enter {
+  animation: ybFadeSlide 0.24s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+/* Minimalist solid scrollbar per UI_DESIGN_GUIDELINES.md */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: var(--surface);
+}
+::-webkit-scrollbar-thumb {
+  background: #D4C5AE;
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--brand-gold);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .craft-press,
+  .yb-dock-pill,
+  .yb-active-pill,
+  .yb-view-enter {
+    transition: none;
+    animation: none;
+  }
+  .craft-press:active {
+    transform: none;
+  }
+}
