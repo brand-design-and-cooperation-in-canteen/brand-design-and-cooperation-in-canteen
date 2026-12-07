@@ -270,6 +270,8 @@
   function showSpeechLines() {
     const asset = selectedSpeechAsset();
     const transcript = asset?.offlineTranscript;
+    $("#importSrt").disabled = speechBusy || !asset?.duration;
+    updateCaptionExports();
     $("#reviewSpeech").disabled = !asset?.duration || !transcript?.segments?.length || speechBusy;
     $("#cutReview").replaceChildren();
     $("#speechSrt").disabled = !transcript?.segments?.some(cue => cue.text.trim());
@@ -284,13 +286,15 @@
       row.className = "speech-row";
       const time = document.createElement("small");
       time.textContent = segment.start.toFixed(1) + "–" + segment.end.toFixed(1) + " 秒";
-      const input = document.createElement("input");
+      const input = document.createElement("textarea");
+      input.rows = segment.text.includes("\n") ? 2 : 1;
       input.setAttribute("aria-label", "修改字幕 " + time.textContent);
       input.value = segment.text;
       input.oninput = () => {
         segment.text = input.value;
         $("#cutReview").replaceChildren();
         $("#speechSrt").disabled = !transcript.segments.some(cue => cue.text.trim());
+        updateCaptionExports();
         updateProgramUI();
       };
       input.onchange = () => renderTimeline();
@@ -320,14 +324,16 @@
   }
 
   $("#speechAsset").onchange = showSpeechLines;
+  $("#pauseThreshold").onchange = () => $("#cutReview").replaceChildren();
   $("#reviewSpeech").onclick = () => {
     const asset = selectedSpeechAsset();
     const candidates = [];
+    const minimumPause = Number($("#pauseThreshold").value);
     let previous = null;
     for (const cue of asset.offlineTranscript.segments) {
       const text = cue.text.trim();
       const normalized = text.replace(/[\s\p{P}]/gu, "");
-      if (previous && cue.start - previous.end >= 1.5) {
+      if (previous && cue.start - previous.end >= minimumPause) {
         candidates.push({start: previous.end + .2, end: cue.start - .2, reason: "两句之间无字幕，试听是否要保留现场声"});
       }
       if (normalized && (!previous || cue.start >= previous.end)) {
@@ -396,23 +402,62 @@
     update();
     panel.append(apply);
   };
+  function updateCaptionExports() {
+    const asset = selectedSpeechAsset();
+    $("#exportCuts").disabled = !asset || !state.timeline.some(clip => clip.assetId === asset.id);
+    $("#timelineSrt").disabled = !window.YH.editor?.getSubtitles().length;
+  }
+  document.addEventListener("yh:timeline-change", updateCaptionExports);
+
+  $("#importSrt").onclick = () => $("#srtFile").click();
+  $("#srtFile").onchange = async event => {
+    const asset = selectedSpeechAsset();
+    const file = event.target.files[0];
+    event.target.value = "";
+    if (!file || !asset?.duration || speechBusy) return;
+    speechBusy = true;
+    showSpeechLines();
+    $("#speechStatus").textContent = "正在读取字幕…";
+    try {
+      if (file.size > 2 * 1024 * 1024) throw new Error("请选择 2 MB 以内的 SRT 字幕文件");
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      let encoding = "utf-8";
+      if (bytes[0] === 0xff && bytes[1] === 0xfe) encoding = "utf-16le";
+      if (bytes[0] === 0xfe && bytes[1] === 0xff) encoding = "utf-16be";
+      const source = new TextDecoder(encoding, {fatal: true}).decode(bytes);
+      const segments = window.YH.subtitles.parseSrt(source, asset.duration);
+      if (!state.assets.includes(asset)) return;
+      if (asset.offlineTranscript && !confirm("导入将替换这段素材已编辑的字幕，继续吗？")) return;
+      asset.offlineTranscript = {model: "导入 SRT", segments};
+      asset.speechError = "";
+      state.captionsEnabled = true;
+      renderTimeline();
+    } catch (error) {
+      asset.speechError = error instanceof TypeError ? "请将 SRT 保存为 UTF-8 或带 BOM 的 UTF-16" : error.message;
+    } finally {
+      speechBusy = false;
+      showSpeechLines();
+    }
+  };
+
   $("#speechSrt").onclick = () => {
     const asset = selectedSpeechAsset();
-    const cues = asset?.offlineTranscript?.segments.filter(cue => cue.text.trim());
-    if (!cues?.length) return;
-    const stamp = seconds => {
-      const ms = Math.round(seconds * 1000);
-      const two = n => String(n).padStart(2, "0");
-      return two(Math.floor(ms / 3600000)) + ":" + two(Math.floor(ms / 60000) % 60) +
-        ":" + two(Math.floor(ms / 1000) % 60) + "," + String(ms % 1000).padStart(3, "0");
-    };
-    const text = cues.map((cue, i) => [String(i + 1), stamp(cue.start) + " --> " +
-      stamp(cue.end), cue.text.trim()].join("\r\n")).join("\r\n\r\n");
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(new Blob(["\uFEFF", text, "\r\n"], {type:"application/x-subrip"}));
-    link.download = asset.name.replace(/\.[^.]+$/, "") + ".srt";
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    if (asset?.offlineTranscript) window.YH.subtitles.downloadSrt(asset.offlineTranscript.segments, asset.name.replace(/\.[^.]+$/, ""));
+  };
+  $("#timelineSrt").onclick = () => {
+    const cues = window.YH.editor.getSubtitles();
+    if (cues.length) window.YH.subtitles.downloadSrt(cues, "盐火成片字幕");
+  };
+  $("#exportCuts").onclick = () => {
+    const asset = selectedSpeechAsset();
+    if (!asset) return;
+    const rows = [];
+    state.timeline.forEach((clip, index) => {
+      if (clip.assetId === asset.id)
+        rows.push([clip.start.toFixed(3), clip.end.toFixed(3), "镜头 " + (index + 1)].join(","));
+    });
+    if (rows.length) window.YH.subtitles.download(rows.join("\r\n") + "\r\n",
+      asset.name.replace(/\.[^.]+$/, "") + "-cuts.csv", "text/csv;charset=utf-8");
   };
   $("#speechRun").onclick = async () => {
     const asset = selectedSpeechAsset();

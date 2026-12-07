@@ -161,11 +161,21 @@
                   <select id="speechAsset" aria-label="原声素材"></select>
                   <select id="speechModel" aria-label="离线字幕模型"></select>
                   <button id="speechRun" class="button ghost" disabled>识别中文字幕</button>
+                  <button id="importSrt" class="button ghost" disabled>导入素材字幕 SRT</button>
+                  <input id="srtFile" type="file" accept=".srt,application/x-subrip" hidden />
                   <button id="speechSrt" class="button ghost" disabled>导出素材字幕 SRT</button>
+                  <button id="exportCuts" class="button ghost" disabled>导出该素材剪点 CSV</button>
                 </div>
                 <p id="speechStatus" role="status"></p>
                 <div id="speechLines"></div>
-                <button id="reviewSpeech" class="button ghost" disabled>检查口播剪点</button>
+                <div class="speech-controls">
+                  <label>句间停顿 <select id="pauseThreshold">
+                    <option value="1">至少 1 秒</option>
+                    <option value="1.5" selected>至少 1.5 秒</option>
+                    <option value="3">至少 3 秒</option>
+                  </select></label>
+                  <button id="reviewSpeech" class="button ghost" disabled>检查口播剪点</button>
+                </div>
                 <div id="cutReview" aria-live="polite"></div>
               </section>
             </div>
@@ -416,6 +426,7 @@
               </div>
               <div class="render-actions">
                 <button id="renderBtn" class="button primary" disabled>▶ 渲染成片 MP4</button>
+                <button id="timelineSrt" class="button ghost" disabled>导出成片字幕 SRT</button>
                 <div class="render-progress"><i id="renderProgress"></i></div>
                 <span id="renderProgressText">等待渲染</span>
               </div>
@@ -436,6 +447,7 @@
 
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
     <script src="./js/utils.js"></script>
+    <script src="./js/subtitles.js"></script>
     <script src="./js/vision-analysis.js"></script>
     <script src="./brand.js"></script>
     <script src="./app.js"></script>
