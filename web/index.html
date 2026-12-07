@@ -37,7 +37,7 @@
       <main>
         <header class="topbar">
           <div>
-            <span class="eyebrow">WJ-2026-07 · 全流程版 v0.8.0</span>
+            <span class="eyebrow">WJ-2026-07 · 全流程版 v0.8.1</span>
             <h1>餐饮品牌内容生产工作台</h1>
           </div>
           <div class="top-actions">
@@ -148,18 +148,20 @@
                 <button id="analyzeAllBtn" class="button ghost compact-button">◎ 分析全部</button>
                 <button id="semanticAllBtn" class="button dark compact-button">✦ AI 理解</button>
                 <label class="button primary upload-button" for="fileInput">＋ 导入视频</label>
-                <button id="captureScreen" class="button ghost" type="button">录制屏幕</button>
+                <button id="captureScreen" class="button ghost" type="button">开始录制</button>
                 <input id="fileInput" type="file" accept="video/*" multiple hidden />
               </div>
               <div class="speech-controls recording-options">
-                <label><input type="checkbox" id="captureMic"> 录制麦克风旁白</label>
-                <label>摄像头画中画 <select id="captureCamera"><option value="off">关闭</option><option value="right">右下角</option><option value="left">左下角</option></select></label>
+                <label>录制来源 <select id="captureSource"><option value="screen">屏幕与共享声音</option><option value="camera-mic">摄像头与麦克风</option><option value="camera">仅摄像头</option></select></label>
+                <label class="screen-option"><input type="checkbox" id="captureMic"> 录制麦克风旁白</label>
+                <label class="screen-option">摄像头画中画 <select id="captureCamera"><option value="off">关闭</option><option value="right">右下角</option><option value="left">左下角</option></select></label>
                 <label class="camera-detail" hidden>人像形状 <select id="cameraShape"><option value="square">方形</option><option value="circle">圆形</option></select></label>
                 <label class="camera-detail" hidden>人像大小 <select id="cameraSize"><option value="small">小</option><option value="medium" selected>中</option><option value="large">大</option></select></label>
-                <label>录屏边框 <select id="captureMatte"><option value="none">无</option><option value="warm">暖米色</option><option value="dark">深灰色</option></select></label>
+                <label class="screen-option">录屏边框 <select id="captureMatte"><option value="none">无</option><option value="warm">暖米色</option><option value="dark">深灰色</option></select></label>
                 <label><input type="checkbox" id="captureDelay"> 录前倒数 3 秒</label>
                 <button type="button" id="pauseCapture" class="button ghost" hidden>暂停录制</button>
               </div>
+              <video id="captureMonitor" autoplay muted playsinline hidden aria-label="摄像头取景"></video>
               <label id="dropZone" class="drop-zone" for="fileInput">
                 <span>⇧</span>
                 <b>拖入视频片段</b>
@@ -172,11 +174,27 @@
                   <select id="speechAsset" aria-label="原声素材"></select>
                   <select id="speechModel" aria-label="字幕转写方式"></select>
                   <button id="speechRun" class="button ghost" disabled>识别中文字幕</button>
+                  <button id="importSrt" class="button ghost" disabled>导入素材字幕 SRT</button>
+                  <input id="srtFile" type="file" accept=".srt,application/x-subrip" hidden />
                   <button id="speechSrt" class="button ghost" disabled>导出素材字幕 SRT</button>
+                  <button id="exportCuts" class="button ghost" disabled>导出该素材剪点 CSV</button>
                 </div>
                 <p id="speechStatus" role="status"></p>
+                <div id="cueTools" class="speech-controls hidden">
+                  <label>查找字幕 <input id="cueSearch" type="search" placeholder="输入菜名或台词" /></label>
+                  <button id="prevCues" class="button ghost" type="button">上一页</button>
+                  <button id="nextCues" class="button ghost" type="button">下一页</button>
+                  <small id="cueRange" role="status"></small>
+                </div>
                 <div id="speechLines"></div>
-                <button id="reviewSpeech" class="button ghost" disabled>检查口播剪点</button>
+                <div class="speech-controls">
+                  <label>句间停顿 <select id="pauseThreshold">
+                    <option value="1">至少 1 秒</option>
+                    <option value="1.5" selected>至少 1.5 秒</option>
+                    <option value="3">至少 3 秒</option>
+                  </select></label>
+                  <button id="reviewSpeech" class="button ghost" disabled>检查口播剪点</button>
+                </div>
                 <div id="cutReview" aria-live="polite"></div>
               </section>
             </div>
@@ -470,6 +488,7 @@
 
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
     <script src="./brand.js"></script>
+    <script src="./subtitles.js"></script>
     <script src="./app.js"></script>
     <script src="./capture.js"></script>
     <script src="./menu.js"></script>

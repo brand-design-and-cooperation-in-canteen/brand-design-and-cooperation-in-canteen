@@ -1,7 +1,14 @@
 (() => {
   const button = document.querySelector("#captureScreen");
-  const supported = navigator.mediaDevices?.getDisplayMedia && window.MediaRecorder;
+  const source = document.querySelector("#captureSource");
+  const monitor = document.querySelector("#captureMonitor");
+  for (const option of source.options) {
+    option.disabled = !window.MediaRecorder || !(option.value === "screen" ? navigator.mediaDevices?.getDisplayMedia : navigator.mediaDevices?.getUserMedia);
+  }
+  const supported = [...source.options].find(option => !option.disabled);
+  if (supported) source.value = supported.value;
   const status = document.createElement("small");
+  status.id = "captureStatus";
   status.setAttribute("role", "status");
   button.closest(".panel-toolbar").after(status);
   if (!supported) {
@@ -11,8 +18,11 @@
   }
   const cameraChoice = document.querySelector("#captureCamera");
   function updateCameraControls() {
-    document.querySelectorAll(".camera-detail").forEach(el => {el.hidden = cameraChoice.value === "off";});
+    const screen = source.value === "screen";
+    document.querySelectorAll(".screen-option").forEach(el => { el.hidden = !screen; });
+    document.querySelectorAll(".camera-detail").forEach(el => {el.hidden = !screen || cameraChoice.value === "off";});
   }
+  source.addEventListener("change", updateCameraControls);
   cameraChoice.addEventListener("change", updateCameraControls);
   updateCameraControls();
   let recorder = null, faceRecorder = null;
@@ -41,13 +51,18 @@
     }
     button.disabled = true;
     let stream, mic, camera, context, mix;
-    const corner = cameraChoice.value;
+    source.disabled = true;
+    const screen = source.value === "screen";
+    const name = screen ? "录屏" : "摄像头";
+    const corner = screen ? cameraChoice.value : "off";
     const shape = document.querySelector("#cameraShape").value;
     const cameraSize = document.querySelector("#cameraSize").value;
-    const matte = document.querySelector("#captureMatte").value;
+    const matte = !screen ? "none" : document.querySelector("#captureMatte").value;
     const release = () => {
       for (const input of [stream, mic, camera, mix?.stream]) input?.getTracks().forEach(track => track.stop());
       if (context && context.state !== "closed") context.close().catch(() => {});
+      monitor.hidden = true;
+      monitor.srcObject = null;
       pause.hidden = true;
     };
     const reset = () => {
@@ -55,17 +70,23 @@
       recorder = null;
       faceRecorder = null;
       button.disabled = false;
-      button.textContent = "录制屏幕";
+      source.disabled = false;
+      button.textContent = "开始录制";
     };
     try {
-      stream = await navigator.mediaDevices.getDisplayMedia({video: true, audio: true});
+      stream = screen ? await navigator.mediaDevices.getDisplayMedia({video: true, audio: true}) :
+        await navigator.mediaDevices.getUserMedia({video: true, audio: source.value === "camera-mic"});
+      if (!screen) {
+        monitor.srcObject = stream;
+        monitor.hidden = false;
+      }
       let input = stream;
       if (corner !== "off") {
         camera = await navigator.mediaDevices.getUserMedia({
           video: {width: {ideal: 640}, height: {ideal: 480}, frameRate: {ideal: 24}}, audio: false
         });
       }
-      if (document.querySelector("#captureMic").checked) {
+      if (screen && document.querySelector("#captureMic").checked) {
         mic = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: true}});
         context = new AudioContext();
         await context.resume();
@@ -139,10 +160,10 @@
           } catch {
             note = "（整理失败，已保留原始屏幕画面）";
           }
-          const file = new File([blob], "录屏-" + new Date().toISOString().replace(/[:.]/g, "-") + "." + ext,
+          const file = new File([blob], name + "-" + new Date().toISOString().replace(/[:.]/g, "-") + "." + ext,
             {type:blob.type});
           document.dispatchEvent(new CustomEvent("yh:recording", {detail:{file, duration}}));
-          status.textContent = "录屏已加入素材库" + note;
+          status.textContent = name + "视频已加入素材库" + note;
         } finally { reset(); }
       };
       stream.getVideoTracks()[0].addEventListener("ended", () => {
@@ -157,7 +178,7 @@
       pause.textContent = "暂停录制";
       button.textContent = "结束并导入";
       button.disabled = false;
-      status.textContent = mic ? "正在录屏并录制麦克风旁白" : stream.getAudioTracks().length ? "正在录屏并录制共享音频" : "正在录屏（无共享音频）";
+      status.textContent = !screen ? (source.value === "camera-mic" ? "正在录制摄像头与麦克风" : "正在录制摄像头（无音轨）") : mic ? "正在录屏并录制麦克风旁白" : stream.getAudioTracks().length ? "正在录屏并录制共享音频" : "正在录屏（无共享音频）";
     } catch (error) {
       reset();
       status.textContent = error.name === "NotAllowedError" ? "已取消或未获共享权限，可以重新录制" : "无法录屏，请检查所选摄像头、麦克风和屏幕共享权限";

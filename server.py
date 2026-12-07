@@ -40,7 +40,7 @@ def json_bytes(payload: dict) -> bytes:
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "YanhuWorkbench/0.8.0"
+    server_version = "YanhuWorkbench/0.8.1"
     protocol_version = "HTTP/1.1"
 
     # ---------- 基础工具 ----------
@@ -245,7 +245,7 @@ class Handler(BaseHTTPRequestHandler):
             "ffmpeg": bool(config.FFMPEG),
             "font": bool(config.find_font()),
             "render": bool(config.FFMPEG),
-            "version": "0.8.0",
+            "version": "0.8.1",
         }
 
     def post_analyze(self) -> None:
@@ -388,7 +388,7 @@ def main() -> None:
     httpd.daemon_threads = True
 
     print("=" * 58)
-    print("  盐火 · AI 宣传视频剪辑工作台  v0.8.0")
+    print("  盐火 · AI 宣传视频剪辑工作台  v0.8.1")
     print("=" * 58)
     print(f"  地址      {url}")
     print(f"  内容引擎  {state['engine']}（{state['reason']}）")
