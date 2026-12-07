@@ -388,7 +388,7 @@ h1 { margin: 7px 0 0; font-family: STKaiti, KaiTi, serif; font-size: clamp(23px,
 }
 .speech-panel { margin-top: 1rem; padding: 1rem; border-top: 1px solid var(--line, #dfd6c7); }
 .speech-controls, .speech-row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
-.speech-panel select, .speech-row input { min-width: 0; max-width: 100%; padding: .45rem; font: inherit; }
+.speech-panel select, .speech-row textarea { min-width: 0; max-width: 100%; padding: .45rem; font: inherit; }
 .speech-row { margin-top: .5rem; }
-.speech-row input { flex: 1 1 12rem; }
+.speech-row textarea { flex: 1 1 12rem; resize: vertical; }
 .speech-panel p, .speech-row small { font-size: .85rem; }
