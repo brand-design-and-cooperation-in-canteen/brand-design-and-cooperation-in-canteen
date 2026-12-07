@@ -146,9 +146,19 @@
                 <button id="analyzeAllBtn" class="button ghost compact-button">◎ 分析全部</button>
                 <button id="semanticAllBtn" class="button dark compact-button">✦ AI 理解</button>
                 <label class="button primary upload-button" for="fileInput">＋ 导入视频</label>
-                <button id="captureScreen" class="button ghost" type="button">录制屏幕</button>
                 <input id="fileInput" type="file" accept="video/*" multiple hidden />
               </div>
+              <div class="capture-controls">
+                <label>录制来源 <select id="captureSource">
+                  <option value="screen">屏幕与共享声音</option>
+                  <option value="camera-mic">摄像头与麦克风</option>
+                  <option value="camera">仅摄像头</option>
+                </select></label>
+                <button id="captureScreen" class="button ghost" type="button">开始录制</button>
+                <button id="capturePause" class="button ghost" type="button" hidden>暂停录制</button>
+                <small id="captureStatus" role="status"></small>
+              </div>
+              <video id="captureMonitor" aria-label="摄像头取景" autoplay muted playsinline hidden></video>
               <label id="dropZone" class="drop-zone" for="fileInput">
                 <span>⇧</span>
                 <b>拖入视频片段</b>
