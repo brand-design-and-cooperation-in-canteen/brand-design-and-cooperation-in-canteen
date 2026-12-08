@@ -142,14 +142,16 @@ def build_command(payload: dict, job_dir: Path) -> tuple[list[str], float]:
     filters: list[str] = []
     concat_parts: list[str] = []
     total = 0.0
+    sources: dict[str, tuple[Path, dict]] = {}
 
     for index, clip in enumerate(clips[:32]):
         name = _safe(clip.get("asset") or "", 40)
-        candidates = list((session / "media").glob(f"{name}.*"))
-        if not candidates:
-            raise media.MediaError(f"素材缺失：{clip.get('asset')}，请重新导入后再渲染")
-        source = candidates[0]
-        info = media.probe(source)
+        if name not in sources:
+            source = next((session / "media").glob(f"{name}.*"), None)
+            if source is None:
+                raise media.MediaError(f"素材缺失：{clip.get('asset')}，请重新导入后再渲染")
+            sources[name] = source, media.probe(source)
+        source, info = sources[name]
 
         start = max(0.0, float(clip.get("start") or 0))
         end = float(clip.get("end") or 0)
