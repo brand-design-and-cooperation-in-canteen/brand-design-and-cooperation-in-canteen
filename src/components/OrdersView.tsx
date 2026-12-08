@@ -58,7 +58,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
   const [newTableOrCode, setNewTableOrCode] = useState('');
   const [newGuestName, setNewGuestName] = useState('');
   const [newNote, setNewNote] = useState('');
-  const [selectedDishIds, setSelectedDishIds] = useState<string[]>([]);
+  const [quantities, setQuantities] = useState<Record<string, number>>({});
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -86,10 +86,17 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
     [dishes, newStoreId],
   );
 
-  const toggleDishPick = (id: string) => {
-    setSelectedDishIds((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
-    );
+  const pickedDishes = storeDishesForModal.filter((dish) => quantities[dish.id] > 0);
+  const portionCount = pickedDishes.reduce((sum, dish) => sum + quantities[dish.id], 0);
+  const totalCents = pickedDishes.reduce(
+    (sum, dish) => sum + Math.round(dish.price * 100) * quantities[dish.id], 0,
+  );
+
+  const changeQuantity = (id: string, delta: number) => {
+    setQuantities((previous) => ({
+      ...previous,
+      [id]: Math.max(0, (previous[id] ?? 0) + delta),
+    }));
   };
 
   const handleOpenNewModal = () => {
@@ -99,7 +106,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
     setNewTableOrCode('');
     setNewGuestName('');
     setNewNote('');
-    setSelectedDishIds([]);
+    setQuantities({});
     setFormError('');
     setShowNewModal(true);
   };
@@ -115,20 +122,17 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
       setFormError('请填写顾客称呼');
       return;
     }
-    if (selectedDishIds.length === 0) {
+    if (pickedDishes.length === 0) {
       setFormError('请至少选择一道菜品');
       return;
     }
-    const items = selectedDishIds
-      .map((id) => storeDishesForModal.find((d) => d.id === id))
-      .filter((d): d is AdminDish => Boolean(d))
-      .map((d) => ({
+    const items = pickedDishes.map((d) => ({
         dishId: d.id,
         name: d.name,
         photo: d.photo,
         spec: `${d.spicyLevel} · 标准份`,
         price: d.price,
-        qty: 1,
+        qty: quantities[d.id],
       }));
 
     try {
@@ -681,7 +685,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
                     value={newStoreId}
                     onChange={(e) => {
                       setNewStoreId(e.target.value as StoreId);
-                      setSelectedDishIds([]);
+                      setQuantities({});
                     }}
                     className="w-full px-3 py-2 text-base sm:text-xs bg-[#FCFBF8] border border-[#E2D9C8] rounded-[6px]"
                   >
@@ -740,29 +744,36 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
 
               <div>
                 <div className="text-xs text-[#6E6050] mb-1.5">
-                  选择菜品 *（已选 {selectedDishIds.length} 道）
+                  选择菜品 *（{pickedDishes.length} 道，共 {portionCount} 份，合计 ¥{(totalCents / 100).toFixed(2)}）
                 </div>
                 <div className="max-h-48 overflow-y-auto border border-[#E2D9C8] rounded-[6px] divide-y divide-[#E5DCCB] bg-[#FCFBF8]">
                   {storeDishesForModal.map((dish) => {
-                    const checked = selectedDishIds.includes(dish.id);
+                    const qty = quantities[dish.id] ?? 0;
                     return (
-                      <label
-                        key={dish.id}
-                        className="flex items-center justify-between px-3 py-2 text-xs cursor-pointer hover:bg-[#F7F3EB]"
-                      >
-                        <span className="flex items-center gap-2.5 min-w-0">
+                      <div key={dish.id} className="flex items-center gap-2 px-3 py-2 text-xs hover:bg-[#F7F3EB]">
+                        <label className="flex flex-1 items-center gap-2.5 min-w-0 cursor-pointer">
                           <input
                             type="checkbox"
-                            checked={checked}
-                            onChange={() => toggleDishPick(dish.id)}
+                            checked={qty > 0}
+                            onChange={(event) => {
+                              const value = event.target.checked ? 1 : 0;
+                              setQuantities((previous) => ({ ...previous, [dish.id]: value }));
+                            }}
                             className="accent-[var(--brand-primary)]"
                           />
                           <span className="truncate font-serif-sc text-[#1A1715]">{dish.name}</span>
-                        </span>
+                        </label>
+                        {qty > 0 && (
+                          <div className="flex items-center gap-1">
+                            <button type="button" aria-label={`减少一份${dish.name}`} onClick={() => changeQuantity(dish.id, -1)} className="h-8 w-8 rounded border border-[#E2D9C8]">−</button>
+                            <span className="min-w-5 text-center tabular-nums">{qty}</span>
+                            <button type="button" aria-label={`增加一份${dish.name}`} onClick={() => changeQuantity(dish.id, 1)} className="h-8 w-8 rounded border border-[#E2D9C8]">+</button>
+                          </div>
+                        )}
                         <span className="font-mono-num text-[var(--brand-primary)] font-bold shrink-0">
                           ¥{dish.price}
                         </span>
-                      </label>
+                      </div>
                     );
                   })}
                 </div>
