@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createInitialSnapshot } from '../data/seedData.ts';
@@ -10,44 +11,47 @@ let memoryDb: AdminSnapshot | null = null;
 
 function ensureLoaded(): AdminSnapshot {
   if (memoryDb) return memoryDb;
+  let raw: string;
   try {
-    if (fs.existsSync(DB_FILE)) {
-      const raw = fs.readFileSync(DB_FILE, 'utf-8');
-      const parsed = JSON.parse(raw) as AdminSnapshot;
-      if (parsed && Array.isArray(parsed.stores) && Array.isArray(parsed.dishes)) {
-        if (Array.isArray(parsed.orders)) {
-          let migrated = false;
-          parsed.orders = parsed.orders.map((o) => {
-            if ((o.status as string) === '已出菜') {
-              migrated = true;
-              return { ...o, status: '待取餐' };
-            }
-            return o;
-          });
-          if (migrated) {
-            persistDb(parsed);
-          }
-        }
-        memoryDb = parsed;
-        return memoryDb;
-      }
-    }
-  } catch {
-    // Fallback to clean seed if corrupted
+    raw = fs.readFileSync(DB_FILE, 'utf-8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    const fresh = createInitialSnapshot();
+    persistDb(fresh);
+    return fresh;
   }
-  memoryDb = createInitialSnapshot();
-  persistDb(memoryDb);
-  return memoryDb;
+
+  // Preserve the original file on parse and migration errors.
+  const parsed: AdminSnapshot = JSON.parse(raw);
+  if (!parsed || !Array.isArray(parsed.stores) || !Array.isArray(parsed.dishes)) {
+    throw new Error('无法读取门店数据文件，请检查或恢复备份');
+  }
+  if (parsed.orders?.some((o) => (o.status as string) === '已出菜')) {
+    parsed.orders = parsed.orders.map((o) =>
+      (o.status as string) === '已出菜' ? { ...o, status: '待取餐' } : o,
+    );
+    persistDb(parsed);
+  }
+  memoryDb = parsed;
+  return parsed;
 }
 
 export function persistDb(next: AdminSnapshot): void {
-  memoryDb = next;
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  const temp = DB_FILE + '.' + randomUUID() + '.tmp';
+  const descriptor = fs.openSync(temp, 'wx', 0o600);
   try {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    fs.writeFileSync(DB_FILE, JSON.stringify(next, null, 2), 'utf-8');
-  } catch {
-    // Non-fatal in read-only filesystem
+    try {
+      fs.writeFileSync(descriptor, JSON.stringify(next), 'utf8');
+      fs.fsyncSync(descriptor);
+    } finally {
+      fs.closeSync(descriptor);
+    }
+    fs.renameSync(temp, DB_FILE);
+  } finally {
+    fs.rmSync(temp, { force: true });
   }
+  memoryDb = next;
 }
 
 export function getDb(): AdminSnapshot {
