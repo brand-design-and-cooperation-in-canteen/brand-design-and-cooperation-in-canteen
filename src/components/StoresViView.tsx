@@ -11,7 +11,7 @@ interface StoresViViewProps {
   onExportYanhu: () => Promise<void>;
 }
 
-export const StoresViView: React.FC<StoresViViewProps> = ({
+export const StoresViView: React.FC<StoresViViewProps> = React.memo(({
   stores,
   themeSpec,
   onUpdateStore,
@@ -69,11 +69,13 @@ export const StoresViView: React.FC<StoresViViewProps> = ({
         <img
           src="/assets/cloud-arch-left.png"
           alt=""
+          decoding="async"
           className="pointer-events-none select-none absolute -left-4 -top-2 w-28 opacity-[0.14] mix-blend-multiply"
         />
         <img
           src="/assets/cloud-arch-right.png"
           alt=""
+          decoding="async"
           className="pointer-events-none select-none absolute -right-4 -top-2 w-28 opacity-[0.14] mix-blend-multiply"
         />
         <h1 className="font-serif-sc text-xl sm:text-2xl font-bold tracking-[0.06em] text-[#1A1715] relative z-10">
@@ -224,6 +226,8 @@ export const StoresViView: React.FC<StoresViViewProps> = ({
                     src={store.heroImage}
                     alt={store.name}
                     referrerPolicy="no-referrer"
+                    loading="lazy"
+                    decoding="async"
                     className="w-full h-full object-cover"
                   />
                 </div>
@@ -348,4 +352,4 @@ export const StoresViView: React.FC<StoresViViewProps> = ({
       </section>
     </div>
   );
-};
+});

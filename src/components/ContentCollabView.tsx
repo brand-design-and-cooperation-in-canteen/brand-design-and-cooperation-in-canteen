@@ -42,7 +42,7 @@ const SPOKEN_SAMPLES = [
   '自贡宴老火松茸鸡汤刚熬好，今晚雅席还有两间包厢可留位',
 ];
 
-export const ContentCollabView: React.FC<ContentCollabViewProps> = ({
+export const ContentCollabView: React.FC<ContentCollabViewProps> = React.memo(({
   stores,
   signageBoards,
   collabTasks,
@@ -160,11 +160,13 @@ export const ContentCollabView: React.FC<ContentCollabViewProps> = ({
         <img
           src="/assets/cloud-arch-left.png"
           alt=""
+          decoding="async"
           className="pointer-events-none select-none absolute -left-4 -top-2 w-28 opacity-[0.14] mix-blend-multiply"
         />
         <img
           src="/assets/cloud-arch-right.png"
           alt=""
+          decoding="async"
           className="pointer-events-none select-none absolute -right-4 -top-2 w-28 opacity-[0.14] mix-blend-multiply"
         />
         <h1 className="font-serif-sc text-xl sm:text-2xl font-bold tracking-[0.06em] text-[#1A1715] relative z-10">
@@ -405,6 +407,7 @@ export const ContentCollabView: React.FC<ContentCollabViewProps> = ({
                           src={activeBoard.featuredDishPhoto}
                           alt={activeBoard.featuredDishName || activeBoard.headline}
                           referrerPolicy="no-referrer"
+                          decoding="async"
                           className="w-full h-full object-cover"
                         />
                       </div>
@@ -481,6 +484,10 @@ export const ContentCollabView: React.FC<ContentCollabViewProps> = ({
                               src={task.photo}
                               alt={task.dishName}
                               referrerPolicy="no-referrer"
+                              width={48}
+                              height={48}
+                              loading="lazy"
+                              decoding="async"
                               className="w-12 h-12 rounded-[var(--radius-control)] object-cover shrink-0 craft-photo-frame bg-[var(--surface-low)]"
                             />
                             <div className="min-w-0 flex-1">
@@ -674,4 +681,4 @@ export const ContentCollabView: React.FC<ContentCollabViewProps> = ({
       )}
     </div>
   );
-};
+});

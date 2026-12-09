@@ -8,32 +8,112 @@ import type {
   DishCategory,
   MemberRecord,
   OrderStatus,
+  RestockOrderRecord,
   SaltPlanId,
   SignageBoard,
   SignageTone,
+  StaffDispatchRecord,
   StoreId,
   StoreProfile,
 } from '../types/admin';
 
-async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, {
-    headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
-    ...init,
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error((data as { error?: string }).error || `请求失败 (${res.status})`);
+const DEFAULT_REQUEST_TIMEOUT_MS = 12_000;
+let inFlightBootstrapPromise: Promise<AdminSnapshot> | null = null;
+
+function createIdempotencyKey(): string {
+  if (typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.randomUUID === 'function') {
+    return globalThis.crypto.randomUUID();
   }
-  return data as T;
+  return `req-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+async function requestJson<T>(url: string, init?: RequestInit, timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS): Promise<T> {
+  const controller = new AbortController();
+  const externalSignal = init?.signal;
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+  const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
+
+  const method = (init?.method ?? 'GET').toUpperCase();
+  const extraHeaders: Record<string, string> = {};
+  if (method === 'POST') {
+    extraHeaders['Idempotency-Key'] = createIdempotencyKey();
+  }
+
+  try {
+    const res = await fetch(url, {
+      ...init,
+      signal: controller.signal,
+      headers: {
+        'Content-Type': 'application/json',
+        ...extraHeaders,
+        ...(init?.headers ?? {}),
+      },
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error((data as { error?: string }).error || `请求失败 (${res.status})`);
+    }
+    return data as T;
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new Error('请求超时，请检查网络后重试');
+    }
+    throw err;
+  } finally {
+    globalThis.clearTimeout(timer);
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', onExternalAbort);
+    }
+  }
 }
 
 export const adminApi = {
-  bootstrap: () => requestJson<AdminSnapshot>('/api/v1/bootstrap'),
+  bootstrap: () => {
+    if (inFlightBootstrapPromise) return inFlightBootstrapPromise;
+    const promise = requestJson<AdminSnapshot>('/api/v1/bootstrap').finally(() => {
+      if (inFlightBootstrapPromise === promise) {
+        inFlightBootstrapPromise = null;
+      }
+    });
+    inFlightBootstrapPromise = promise;
+    return promise;
+  },
 
   updateStore: (id: StoreId, patch: Partial<StoreProfile>) =>
-    requestJson<{ store: StoreProfile }>(`/api/v1/stores/${id}`, {
+    requestJson<{ store: StoreProfile; revision?: number }>(`/api/v1/stores/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(patch),
+    }),
+
+  dispatchStoreStaff: (
+    id: StoreId,
+    payload: { addedStaff?: number; capacityBoost?: number; note?: string } = {},
+  ) =>
+    requestJson<{
+      store: StoreProfile;
+      dispatchRecord: StaffDispatchRecord;
+      staffDispatches: StaffDispatchRecord[];
+      revision?: number;
+    }>(`/api/v1/stores/${id}/dispatch-staff`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  createRestockOrder: (storeFilter: StoreId | 'all' = 'all') =>
+    requestJson<{
+      restockOrder: RestockOrderRecord;
+      restockOrders: RestockOrderRecord[];
+      revision?: number;
+    }>('/api/v1/restock-orders', {
+      method: 'POST',
+      body: JSON.stringify({ storeFilter }),
     }),
 
   createDish: (payload: {
@@ -49,25 +129,47 @@ export const adminApi = {
     bilingualGuide: string;
     photo: string;
   }) =>
-    requestJson<{ dish: AdminDish }>('/api/v1/dishes', {
+    requestJson<{ dish: AdminDish; revision?: number }>('/api/v1/dishes', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
 
   updateDish: (id: string, patch: Partial<AdminDish>) =>
-    requestJson<{ dish: AdminDish }>(`/api/v1/dishes/${id}`, {
+    requestJson<{ dish: AdminDish; revision?: number }>(`/api/v1/dishes/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(patch),
     }),
 
-  batchUpdateDishAvailability: (ids: string[], available: boolean) =>
-    requestJson<{ dishes: AdminDish[]; updatedCount: number }>('/api/v1/dishes/batch-availability', {
+  batchUpdateDishAvailability: (
+    ids: string[],
+    available: boolean,
+    storeScope: StoreId | 'all' = 'all',
+  ) =>
+    requestJson<{
+      dishes: AdminDish[];
+      updatedCount: number;
+      skippedCount: number;
+      previousStates: { id: string; available: boolean }[];
+      revision?: number;
+    }>('/api/v1/dishes/batch-availability', {
       method: 'PATCH',
-      body: JSON.stringify({ ids, available }),
+      body: JSON.stringify({ ids, available, storeScope }),
+    }),
+
+  restoreDishAvailabilityBatch: (restoreStates: { id: string; available: boolean }[]) =>
+    requestJson<{
+      dishes: AdminDish[];
+      updatedCount: number;
+      skippedCount: number;
+      previousStates: { id: string; available: boolean }[];
+      revision?: number;
+    }>('/api/v1/dishes/batch-availability', {
+      method: 'PATCH',
+      body: JSON.stringify({ restoreStates }),
     }),
 
   deleteDish: (id: string) =>
-    requestJson<{ ok: boolean; id: string }>(`/api/v1/dishes/${id}`, {
+    requestJson<{ ok: boolean; id: string; revision?: number }>(`/api/v1/dishes/${id}`, {
       method: 'DELETE',
     }),
 
@@ -80,15 +182,28 @@ export const adminApi = {
     paidByBalance?: boolean;
     items: { dishId?: string; name: string; photo: string; spec: string; price: number; qty: number }[];
   }) =>
-    requestJson<{ order: AdminOrder }>('/api/v1/orders', {
+    requestJson<{ order: AdminOrder; revision?: number }>('/api/v1/orders', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
 
   advanceOrderStatus: (id: string, status: OrderStatus) =>
-    requestJson<{ order: AdminOrder }>(`/api/v1/orders/${id}/status`, {
+    requestJson<{ order: AdminOrder; revision?: number }>(`/api/v1/orders/${id}/status`, {
       method: 'PATCH',
       body: JSON.stringify({ status }),
+    }),
+
+  batchUrgeCookingOrders: (storeFilter: StoreId | 'all' = 'all') =>
+    requestJson<{
+      orders: AdminOrder[];
+      urgedCount: number;
+      urgedStoreCount: number;
+      totalUrgedDishes: number;
+      urgedAt: string;
+      revision?: number;
+    }>('/api/v1/orders/batch-urge', {
+      method: 'POST',
+      body: JSON.stringify({ storeFilter }),
     }),
 
   createMember: (payload: {
@@ -99,19 +214,19 @@ export const adminApi = {
     birthday: string;
     initialRecharge: number;
   }) =>
-    requestJson<{ member: MemberRecord }>('/api/v1/members', {
+    requestJson<{ member: MemberRecord; revision?: number }>('/api/v1/members', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
 
   rechargeMember: (id: string, principal: number, bonus: number) =>
-    requestJson<{ member: MemberRecord }>(`/api/v1/members/${id}/recharge`, {
+    requestJson<{ member: MemberRecord; revision?: number }>(`/api/v1/members/${id}/recharge`, {
       method: 'POST',
       body: JSON.stringify({ principal, bonus }),
     }),
 
   adjustMemberPoints: (id: string, delta: number, reason: string) =>
-    requestJson<{ member: MemberRecord }>(`/api/v1/members/${id}/points`, {
+    requestJson<{ member: MemberRecord; revision?: number }>(`/api/v1/members/${id}/points`, {
       method: 'POST',
       body: JSON.stringify({ delta, reason }),
     }),
@@ -127,25 +242,25 @@ export const adminApi = {
       expire: string;
     },
   ) =>
-    requestJson<{ member: MemberRecord }>(`/api/v1/members/${id}/coupons`, {
+    requestJson<{ member: MemberRecord; revision?: number }>(`/api/v1/members/${id}/coupons`, {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
 
   assignMemberPlan: (id: string, planId: SaltPlanId) =>
-    requestJson<{ member: MemberRecord }>(`/api/v1/members/${id}/plan`, {
+    requestJson<{ member: MemberRecord; revision?: number }>(`/api/v1/members/${id}/plan`, {
       method: 'POST',
       body: JSON.stringify({ planId }),
     }),
 
   generateSignage: (payload: { storeId: StoreId; tone: SignageTone; spokenInput: string }) =>
-    requestJson<{ board: SignageBoard }>('/api/v1/signage/from-speech', {
+    requestJson<{ board: SignageBoard; revision?: number }>('/api/v1/signage/from-speech', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
 
   updateSignage: (id: string, patch: Partial<SignageBoard>) =>
-    requestJson<{ board: SignageBoard }>(`/api/v1/signage/${id}`, {
+    requestJson<{ board: SignageBoard; revision?: number }>(`/api/v1/signage/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(patch),
     }),
@@ -159,7 +274,7 @@ export const adminApi = {
     storyboardHook: string;
     photo: string;
   }) =>
-    requestJson<{ task: CollabTask }>('/api/v1/collab/tasks', {
+    requestJson<{ task: CollabTask; revision?: number }>('/api/v1/collab/tasks', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
@@ -168,13 +283,13 @@ export const adminApi = {
     id: string,
     patch: { stage?: CollabStage; bohNotes?: string; fohScript?: string; visualBrief?: string },
   ) =>
-    requestJson<{ task: CollabTask }>(`/api/v1/collab/tasks/${id}`, {
+    requestJson<{ task: CollabTask; revision?: number }>(`/api/v1/collab/tasks/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(patch),
     }),
 
   updateThemeSpec: (seedColor: string, seedColorName: string) =>
-    requestJson<{ themeSpec: BrandThemeSpec }>('/api/v1/theme-spec', {
+    requestJson<{ themeSpec: BrandThemeSpec; revision?: number }>('/api/v1/theme-spec', {
       method: 'PUT',
       body: JSON.stringify({ seedColor, seedColorName }),
     }),

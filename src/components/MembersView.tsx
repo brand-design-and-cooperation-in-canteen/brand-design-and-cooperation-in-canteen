@@ -37,7 +37,7 @@ interface MembersViewProps {
   onAssignPlan: (id: string, planId: SaltPlanId) => Promise<void>;
 }
 
-export const MembersView: React.FC<MembersViewProps> = ({
+export const MembersView: React.FC<MembersViewProps> = React.memo(({
   stores,
   members,
   storeFilter,
@@ -199,11 +199,13 @@ export const MembersView: React.FC<MembersViewProps> = ({
         <img
           src="/assets/cloud-arch-left.png"
           alt=""
+          decoding="async"
           className="pointer-events-none select-none absolute -left-4 -top-2 w-28 opacity-[0.14] mix-blend-multiply"
         />
         <img
           src="/assets/cloud-arch-right.png"
           alt=""
+          decoding="async"
           className="pointer-events-none select-none absolute -right-4 -top-2 w-28 opacity-[0.14] mix-blend-multiply"
         />
         <h1 className="font-serif-sc text-xl sm:text-2xl font-bold tracking-[0.06em] text-[#1A1715] relative z-10">
@@ -355,6 +357,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
                       <img
                         src="/assets/patterns/pomegranate-line.png"
                         alt=""
+                        decoding="async"
                         className="pointer-events-none select-none absolute -right-4 -bottom-4 w-28 opacity-[0.12] invert"
                       />
                       <div className="relative z-10 flex items-start justify-between gap-3">
@@ -799,4 +802,4 @@ export const MembersView: React.FC<MembersViewProps> = ({
       )}
     </div>
   );
-};
+});

@@ -36,7 +36,7 @@
   html {
     background-color: var(--surface);
     color: var(--on-surface);
-    font-family: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
     -webkit-font-smoothing: antialiased;
   }
 
@@ -61,11 +61,11 @@
 }
 
 .font-serif-sc {
-  font-family: "Noto Serif SC", "Songti SC", "STSong", "SimSun", Georgia, serif;
+  font-family: "Songti SC", "STSong", "Noto Serif SC", "Source Han Serif SC", Georgia, serif;
 }
 
 .font-mono-num {
-  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-variant-numeric: tabular-nums;
 }
 
@@ -97,9 +97,9 @@
   line-height: 1.6;
 }
 
-/* Authentic He Shi Liu Ordering Menu Utilities */
+/* Authentic He Shi Liu Ordering Menu Utilities — inline 240B SVG replacing 536KB wave-border.png */
 .wave-strip {
-  background-image: url("/assets/wave-border.png");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='36' height='8' viewBox='0 0 36 8'%3E%3Cpath d='M0 7Q9 1 18 7T36 7' fill='none' stroke='%23B68B4C' stroke-width='1.5' stroke-opacity='0.65'/%3E%3C/svg%3E");
   background-repeat: repeat-x;
   background-size: auto 100%;
 }
@@ -192,16 +192,105 @@
 @keyframes ybFadeSlide {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translate3d(0, 6px, 0);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes ybModalIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes ybBackdropIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
   }
 }
 
 .yb-view-enter {
-  animation: ybFadeSlide 0.24s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation: ybFadeSlide 0.16s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.yb-modal-enter {
+  animation: ybModalIn 0.16s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.yb-backdrop-enter {
+  animation: ybBackdropIn 0.14s ease-out backwards;
+}
+
+.yb-list-item-contain {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 76px;
+  contain: layout style paint;
+}
+
+.yb-order-item-contain {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 116px;
+  contain: layout style paint;
+}
+
+@keyframes ybAlertShake {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  20% {
+    transform: translate3d(-4px, 0, 0);
+  }
+  40% {
+    transform: translate3d(4px, 0, 0);
+  }
+  60% {
+    transform: translate3d(-3px, 0, 0);
+  }
+  80% {
+    transform: translate3d(2px, 0, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.yb-alert-shake {
+  animation: ybAlertShake 0.34s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+  will-change: transform;
+}
+
+@keyframes ybOrderHighlightIn {
+  0% {
+    opacity: 0.4;
+    transform: translate3d(0, 8px, 0) scale(0.99);
+    box-shadow: 0 0 0 3px rgba(181, 50, 38, 0.34), 0 10px 22px rgba(181, 50, 38, 0.16);
+  }
+  40% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    box-shadow: 0 0 0 3px rgba(181, 50, 38, 0.24), 0 6px 16px rgba(181, 50, 38, 0.12);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    box-shadow: 0 0 0 1px rgba(181, 50, 38, 0.16);
+  }
+}
+
+.yb-order-highlight {
+  animation: ybOrderHighlightIn 0.85s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity, box-shadow;
 }
 
 /* Minimalist solid scrollbar per UI_DESIGN_GUIDELINES.md */
@@ -224,7 +313,11 @@
   .craft-press,
   .yb-dock-pill,
   .yb-active-pill,
-  .yb-view-enter {
+  .yb-view-enter,
+  .yb-modal-enter,
+  .yb-backdrop-enter,
+  .yb-alert-shake,
+  .yb-order-highlight {
     transition: none;
     animation: none;
   }

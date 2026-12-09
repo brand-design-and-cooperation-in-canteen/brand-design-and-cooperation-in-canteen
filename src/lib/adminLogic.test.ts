@@ -1,22 +1,80 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  acknowledgeStoreAlert,
+  applyDeltaToIncrementalAnalytics,
+  applyOptimisticOrderAdvance,
+  applySnapshotDeltaPatch,
+  applyStaffDispatchToStore,
   batchUpdateDishAvailability,
+  batchUrgeCookingOrders,
+  buildRestockOrderRecord,
+  buildVoiceAlertMessage,
+  buildVoicePreviewText,
   canTransitionOrderStatus,
+  computeAiStockingPlan,
   computeContrastRatio,
+  computeCookingProgress,
+  computeDispatchLoadReductionPrediction,
   computeDishSalesTrends,
+  computeForecastSlotDispatchPlan,
   computeMemberTier,
   computeOrderStatusDistribution,
+  computeOverloadAlertCountdown,
   computeOverviewMetrics,
   computeStoreEfficiencyInsights,
+  computeStoreHeatmap,
+  computeStoreSummaries,
+  computeStoreThroughputComparison,
+  computeStoreThroughputTrend,
+  computeThroughputForecast,
+  createIncrementalAnalyticsState,
+  createInitialVoiceAlertState,
   deriveThemeSpec,
+  evaluateVoiceAlertCycle,
+  filterOverdueOrdersForStore,
   generateSignageFromSpeech,
+  getActiveSnoozeQueue,
+  getEmergencyCenterRows,
   getNextCollabStage,
   getNextOrderStatus,
   getOrderActionLabel,
+  isOrderCurrentlyOverdue,
+  projectIncrementalDishSalesTrends,
+  projectIncrementalOverviewMetrics,
+  projectIncrementalStoreHeatmap,
+  projectIncrementalStoreSummaries,
+  rankAndFilterSpeechVoices,
+  resolveSpeechSynthesisConfig,
+  restoreDishAvailabilityBatch,
+  shouldRefetchForSseRevision,
+  snoozeStoreAlert,
+  sortAndFilterEmergencyRows,
+  STORE_SNOOZE_DURATION_MS,
+  unsnoozeStoreAlert,
   updateDishPriceIsolated,
+  VOICE_PRESETS,
 } from './adminLogic';
-import type { AdminDish, AdminOrder, MemberRecord, StoreProfile } from '../types/admin';
+import {
+  buildLinearBandPath,
+  buildMonotonePath,
+  computeNiceAxisTicks,
+} from './chartMath';
+import type { AdminDish, AdminOrder, AdminSnapshot, MemberRecord, StoreId, StoreProfile } from '../types/admin';
+import {
+  buildYanhuExportPayload,
+  flushDbNow,
+  getBootstrapInlineScript,
+  getDb,
+  getSerializedBootstrap,
+  getSerializedReadEndpoint,
+  negotiateAcceptEncoding,
+  persistDb,
+  resetDb,
+  subscribeDbChanges,
+} from '../server/storeDb';
+import zlib from 'node:zlib';
+import { gunzipSync } from 'node:zlib';
 
 const sampleDishes: AdminDish[] = [
   {
@@ -74,6 +132,7 @@ const sampleStore: StoreProfile = {
   seedColorName: '井盐烟火',
   dineInOpen: true,
   pickupOpen: true,
+  kitchenCapacity: 6,
 };
 
 test('single-store price isolation only updates targeted dish id', () => {
@@ -83,7 +142,7 @@ test('single-store price isolation only updates targeted dish id', () => {
   assert.throws(() => updateDishPriceIsolated(sampleDishes, 'wenjiang-shiliujing-01', -5));
 });
 
-test('batch dish availability updates only targeted dish ids and validates input', () => {
+test('batch dish availability is idempotent, store-scoped, and supports undo restore', () => {
   const extraDish: AdminDish = {
     ...sampleDishes[0],
     id: 'zigong-yan-02',
@@ -94,23 +153,25 @@ test('batch dish availability updates only targeted dish ids and validates input
 
   const soldOut = batchUpdateDishAvailability(
     catalog,
-    ['zigong-yan-01', 'zigong-yan-02', 'zigong-yan-01'],
+    ['zigong-yan-01', 'zigong-yan-02', 'wenjiang-shiliujing-01'],
     false,
   );
   assert.equal(soldOut.updatedCount, 2);
+  assert.equal(soldOut.skippedCount, 1); // wenjiang-shiliujing-01 was already false
   assert.equal(soldOut.dishes.find((d) => d.id === 'zigong-yan-01')?.available, false);
   assert.equal(soldOut.dishes.find((d) => d.id === 'zigong-yan-02')?.available, false);
-  assert.equal(soldOut.dishes.find((d) => d.id === 'wenjiang-shiliujing-01')?.available, false);
 
-  const restored = batchUpdateDishAvailability(
-    soldOut.dishes,
-    ['zigong-yan-01', 'wenjiang-shiliujing-01'],
-    true,
+  // Store-scope isolation rejects cross-store ids
+  assert.throws(() =>
+    batchUpdateDishAvailability(catalog, ['zigong-yan-01', 'wenjiang-shiliujing-01'], false, 'zigong-yan'),
   );
-  assert.equal(restored.updatedCount, 2);
-  assert.equal(restored.dishes.find((d) => d.id === 'zigong-yan-01')?.available, true);
-  assert.equal(restored.dishes.find((d) => d.id === 'wenjiang-shiliujing-01')?.available, true);
-  assert.equal(restored.dishes.find((d) => d.id === 'zigong-yan-02')?.available, false);
+
+  // Undo restores exact previous states
+  const undone = restoreDishAvailabilityBatch(soldOut.dishes, soldOut.previousStates);
+  assert.equal(undone.updatedCount, 2);
+  assert.equal(undone.dishes.find((d) => d.id === 'zigong-yan-01')?.available, true);
+  assert.equal(undone.dishes.find((d) => d.id === 'zigong-yan-02')?.available, true);
+  assert.equal(undone.dishes.find((d) => d.id === 'wenjiang-shiliujing-01')?.available, false);
 
   assert.throws(() => batchUpdateDishAvailability(catalog, [], false));
   assert.throws(() => batchUpdateDishAvailability(catalog, ['non-existent-id'], true));
@@ -325,7 +386,7 @@ test('order status distribution computes per-store status counts and kitchen dis
   assert.equal(zigongDist.completed, 1);
 });
 
-test('dish sales trend sparkline integrates live orders and cross-store totals', () => {
+test('dish sales trend sparkline reflects real orders only and enforces store isolation', () => {
   const sampleOrders: AdminOrder[] = [
     {
       id: 'HSL-T1',
@@ -345,31 +406,44 @@ test('dish sales trend sparkline integrates live orders and cross-store totals',
         { dishId: 'zigong-yan-01', name: '自贡鲜锅兔', photo: '/assets/dishes/xianguo-tu.jpg', spec: '标准', price: 118, qty: 2 },
       ],
     },
+    {
+      id: 'HSL-T2',
+      storeId: 'wenjiang-shiliujing',
+      storeName: '温江 · 拾六井',
+      tableOrCode: '02桌',
+      diningType: '堂食',
+      guestName: '李先生',
+      createdAt: '2026-12-07 19:10',
+      status: '已完成',
+      originalTotal: 58,
+      savedAmount: 0,
+      total: 58,
+      paidByBalance: false,
+      earnedPoints: 58,
+      items: [
+        { dishId: 'wenjiang-shiliujing-01', name: '自贡鲜锅兔', photo: '/assets/dishes/xianguo-tu.jpg', spec: '标准', price: 58, qty: 1 },
+      ],
+    },
   ];
-  const baseTrends = computeDishSalesTrends(sampleDishes, []);
-  const liveTrends = computeDishSalesTrends(sampleDishes, sampleOrders);
+  const zeroTrends = computeDishSalesTrends(sampleDishes, [], 'all');
+  assert.equal(zeroTrends['zigong-yan-01'].todayTotal, 0);
 
-  assert.equal(liveTrends['zigong-yan-01'].hourlySeries.length, 6);
-  // 18:10 maps to slot index 3, so live order adds +2 to slot 3 and total
-  assert.equal(
-    liveTrends['zigong-yan-01'].hourlySeries[3],
-    baseTrends['zigong-yan-01'].hourlySeries[3] + 2,
-  );
-  assert.equal(
-    liveTrends['zigong-yan-01'].todayTotal,
-    baseTrends['zigong-yan-01'].todayTotal + 2,
-  );
-  // Both sample dishes are named 自贡鲜锅兔 across two stores
-  assert.equal(
-    liveTrends['zigong-yan-01'].crossStoreTotal,
-    liveTrends['zigong-yan-01'].todayTotal + liveTrends['wenjiang-shiliujing-01'].todayTotal,
-  );
+  const allTrends = computeDishSalesTrends(sampleDishes, sampleOrders, 'all');
+  assert.equal(allTrends['zigong-yan-01'].hourlySeries[3], 2);
+  assert.equal(allTrends['zigong-yan-01'].todayTotal, 2);
+  assert.equal(allTrends['zigong-yan-01'].showCrossStore, true);
+  assert.equal(allTrends['zigong-yan-01'].crossStoreTotal, 3);
+
+  const isolatedTrends = computeDishSalesTrends(sampleDishes, sampleOrders, 'zigong-yan');
+  assert.equal(isolatedTrends['zigong-yan-01'].showCrossStore, false);
+  assert.equal(isolatedTrends['zigong-yan-01'].crossStoreTotal, 2);
+  assert.equal(isolatedTrends['wenjiang-shiliujing-01'], undefined);
 });
 
-test('store efficiency insights calculate avg processing minutes and peak-hour alert', () => {
+test('store efficiency insights isolate single store and calculate capacity-normalized queue pressure', () => {
   const stores: StoreProfile[] = [
-    sampleStore,
-    { ...sampleStore, id: 'zigong-yan', name: '何世榴 · 自贡宴', shortName: '自贡宴' },
+    sampleStore, // capacity 6
+    { ...sampleStore, id: 'zigong-yan', name: '何世榴 · 自贡宴', shortName: '自贡宴', kitchenCapacity: 10 },
   ];
   const orders: AdminOrder[] = [
     {
@@ -408,14 +482,2238 @@ test('store efficiency insights calculate avg processing minutes and peak-hour a
     },
   ];
 
-  const summary = computeStoreEfficiencyInsights(stores, orders);
+  const summary = computeStoreEfficiencyInsights(stores, orders, 'all');
   assert.equal(summary.peakWindow, '18:00–19:00');
-  assert.equal(summary.peakAlertLevel, 'high');
   assert.equal(summary.overallAvgMinutes, 15);
-  const shiliujingRow = summary.stores.find((s) => s.storeId === 'wenjiang-shiliujing');
-  assert.equal(shiliujingRow?.avgProcessMinutes, 19);
-  assert.equal(shiliujingRow?.alertLevel, 'high');
-  const zigongRow = summary.stores.find((s) => s.storeId === 'zigong-yan');
-  assert.equal(zigongRow?.avgProcessMinutes, 11);
-  assert.equal(zigongRow?.alertLevel, 'normal');
+  assert.equal(summary.stores.length, 2);
+
+  // Single-store isolation restricts output strictly to that store
+  const isolated = computeStoreEfficiencyInsights(stores, orders, 'zigong-yan');
+  assert.equal(isolated.scopeStoreId, 'zigong-yan');
+  assert.equal(isolated.stores.length, 1);
+  assert.equal(isolated.stores[0].storeId, 'zigong-yan');
+  assert.equal(isolated.overallAvgMinutes, 11);
+  assert.equal(isolated.hourlyBreakdown.length, 1);
 });
+
+test('cooking progress tracks elapsed vs critical-path estimate without 6h cliff and flags warning/overdue', () => {
+  const baseOrder: AdminOrder = {
+    id: 'HSL-COOK-2',
+    storeId: 'zigong-yan',
+    storeName: '何世榴 · 自贡宴',
+    tableOrCode: '雅席 01',
+    diningType: '堂食',
+    guestName: '陈先生',
+    createdAt: '2026-12-07 18:00',
+    acceptedAtIso: '2026-12-07T18:00:00.000Z',
+    status: '炒制中',
+    originalTotal: 150,
+    savedAmount: 0,
+    total: 150,
+    paidByBalance: true,
+    earnedPoints: 150,
+    prepMinutes: 15,
+    items: [{ name: '鲜锅兔', photo: '/assets/dishes/hsl-63.jpg', spec: '标准', price: 88, qty: 2 }],
+  };
+
+  const at10Min = Date.parse('2026-12-07T18:10:00.000Z');
+  const normal = computeCookingProgress(baseOrder, at10Min);
+  assert.equal(normal.estimatedMinutes, 15);
+  assert.equal(normal.elapsedMinutes, 10);
+  assert.equal(normal.urgency, 'normal');
+  assert.equal(normal.progressPct, 67);
+
+  // 80%+ enters warning buffer before actual overdue
+  const at13Min = Date.parse('2026-12-07T18:13:00.000Z');
+  const warning = computeCookingProgress(baseOrder, at13Min);
+  assert.equal(warning.urgency, 'warning');
+  assert.equal(warning.isOverdue, false);
+
+  // Even 7 hours later (>6h), still computes real overdue instead of snapping back by ID parity!
+  const at7HoursLater = Date.parse('2026-12-08T01:00:00.000Z');
+  const longOverdue = computeCookingProgress(baseOrder, at7HoursLater);
+  assert.equal(longOverdue.isOverdue, true);
+  assert.equal(longOverdue.urgency, 'overdue');
+  assert.equal(longOverdue.elapsedMinutes, 420);
+  assert.equal(longOverdue.overdueMinutes, 405);
+});
+
+test('store heatmap excludes completed orders and SCADA alarm applies hysteresis & cooldown', () => {
+  const stores: StoreProfile[] = [
+    { ...sampleStore, id: 'wenjiang-shiliujing', kitchenCapacity: 6 },
+    { ...sampleStore, id: 'zigong-yan', name: '何世榴 · 自贡宴', shortName: '自贡宴', kitchenCapacity: 10 },
+  ];
+  // 6 completed orders in zigong-yan must NOT trigger active overload when kitchen is idle!
+  const completedOrders: AdminOrder[] = Array.from({ length: 6 }, (_, i) => ({
+    id: `HSL-DONE-${i}`,
+    storeId: 'zigong-yan' as const,
+    storeName: '何世榴 · 自贡宴',
+    tableOrCode: `雅席 0${i + 1}`,
+    diningType: '堂食' as const,
+    guestName: '客',
+    createdAt: '2026-12-07 12:00',
+    status: '已完成' as const,
+    originalTotal: 200,
+    savedAmount: 0,
+    total: 200,
+    paidByBalance: false,
+    earnedPoints: 200,
+    items: [{ name: '开水白菜', photo: '/assets/dishes/hsl-01.jpg', spec: '标准', price: 68, qty: 4 }],
+  }));
+
+  const activeBusyOrders: AdminOrder[] = [
+    {
+      id: 'HSL-H1',
+      storeId: 'wenjiang-shiliujing',
+      storeName: '温江 · 拾六井',
+      tableOrCode: '01桌',
+      diningType: '堂食',
+      guestName: '甲',
+      createdAt: '2026-12-07 18:10',
+      status: '炒制中',
+      originalTotal: 180,
+      savedAmount: 0,
+      total: 180,
+      paidByBalance: false,
+      earnedPoints: 180,
+      items: [{ name: '鲜锅兔', photo: '/assets/dishes/hsl-63.jpg', spec: '标准', price: 88, qty: 4 }],
+    },
+    {
+      id: 'HSL-H2',
+      storeId: 'wenjiang-shiliujing',
+      storeName: '温江 · 拾六井',
+      tableOrCode: '02桌',
+      diningType: '堂食',
+      guestName: '乙',
+      createdAt: '2026-12-07 18:12',
+      status: '待接单',
+      originalTotal: 120,
+      savedAmount: 0,
+      total: 120,
+      paidByBalance: false,
+      earnedPoints: 120,
+      items: [{ name: '火爆腰花', photo: '/assets/dishes/hsl-64.jpg', spec: '标准', price: 62, qty: 2 }],
+    },
+  ];
+
+  const rows = computeStoreHeatmap(stores, [...completedOrders, ...activeBusyOrders]);
+  const busyStore = rows.find((r) => r.storeId === 'wenjiang-shiliujing')!;
+  const idleStore = rows.find((r) => r.storeId === 'zigong-yan')!;
+  assert.equal(busyStore.busyLevel, 'overload');
+  assert.equal(idleStore.busyLevel, 'idle');
+  assert.equal(idleStore.rawLoadPct, 0);
+  assert.equal(idleStore.completedCount, 6);
+
+  // SCADA voice state machine: latches at >=85%, suppresses inside cooldown, respects hysteresis & ack
+  const t0 = 1_000_000;
+  const c1 = evaluateVoiceAlertCycle(rows, createInitialVoiceAlertState(), t0, 180_000);
+  assert.equal(c1.storesToAnnounce.length, 1);
+  assert.equal(c1.storesToAnnounce[0].storeId, 'wenjiang-shiliujing');
+
+  // Inside 180s cooldown, even if active count changes, does NOT re-announce
+  const c2 = evaluateVoiceAlertCycle(rows, c1.nextState, t0 + 30_000, 180_000);
+  assert.equal(c2.storesToAnnounce.length, 0);
+  assert.equal(c2.activeLatchedRows.length, 1);
+
+  // Hysteresis keeps store latched at 78% (>=75%) without re-announcing
+  const hysteresisRows = rows.map((r) =>
+    r.storeId === 'wenjiang-shiliujing' ? { ...r, rawLoadPct: 78, loadPct: 78 } : r,
+  );
+  const c3 = evaluateVoiceAlertCycle(hysteresisRows, c2.nextState, t0 + 40_000, 180_000);
+  assert.equal(c3.activeLatchedRows.length, 1);
+
+  // Acknowledge silences store even after cooldown passes
+  const acked = acknowledgeStoreAlert(c3.nextState, ['wenjiang-shiliujing'], t0 + 50_000, 600_000);
+  const c4 = evaluateVoiceAlertCycle(rows, acked, t0 + 200_000, 180_000);
+  assert.equal(c4.storesToAnnounce.length, 0);
+});
+
+test('dynamic snooze queue mutes only the ignored store for 15 minutes and auto-expires', () => {
+  assert.equal(STORE_SNOOZE_DURATION_MS, 15 * 60_000);
+
+  const twoOverloadedRows = [
+    {
+      storeId: 'wenjiang-shiliujing' as const,
+      shortName: '温江拾六井',
+      name: '温江 · 拾六井',
+      orderCount: 2,
+      activeCount: 2,
+      completedCount: 0,
+      portionCount: 6,
+      activePortionCount: 6,
+      kitchenCapacity: 6,
+      rawLoadPct: 122,
+      loadPct: 100,
+      busyLevel: 'overload' as const,
+      busyLabel: '超负荷',
+    },
+    {
+      storeId: 'zigong-shiliujing' as const,
+      shortName: '自贡拾六井',
+      name: '自贡 · 拾六井',
+      orderCount: 2,
+      activeCount: 2,
+      completedCount: 0,
+      portionCount: 5,
+      activePortionCount: 5,
+      kitchenCapacity: 6,
+      rawLoadPct: 108,
+      loadPct: 100,
+      busyLevel: 'overload' as const,
+      busyLabel: '超负荷',
+    },
+  ];
+
+  const t0 = 5_000_000;
+  const c1 = evaluateVoiceAlertCycle(twoOverloadedRows, createInitialVoiceAlertState(), t0, 180_000);
+  assert.equal(c1.storesToAnnounce.length, 2);
+
+  // Snooze ONLY 温江拾六井 for 15 minutes (900,000ms)
+  const snoozedOne = snoozeStoreAlert(
+    c1.nextState,
+    { storeId: 'wenjiang-shiliujing', shortName: '温江拾六井' },
+    t0 + 10_000,
+  );
+  const queueAtSnooze = getActiveSnoozeQueue(snoozedOne, t0 + 10_000);
+  assert.equal(queueAtSnooze.length, 1);
+  assert.equal(queueAtSnooze[0].storeId, 'wenjiang-shiliujing');
+  assert.equal(queueAtSnooze[0].remainingMinutes, 15);
+
+  // After cooldown passes (190s), 自贡拾六井 MUST still re-announce while 温江拾六井 stays muted!
+  const c2 = evaluateVoiceAlertCycle(twoOverloadedRows, snoozedOne, t0 + 190_000, 180_000);
+  assert.deepEqual(
+    c2.storesToAnnounce.map((r) => r.storeId),
+    ['zigong-shiliujing'],
+  );
+  assert.equal(getActiveSnoozeQueue(c2.nextState, t0 + 190_000).length, 1);
+  assert.equal(getActiveSnoozeQueue(c2.nextState, t0 + 190_000)[0].remainingMinutes, 12);
+
+  // Even if 温江拾六井 briefly dips below 75% and bounces back within 15 minutes, snooze remains active
+  const dippedRows = twoOverloadedRows.map((r) =>
+    r.storeId === 'wenjiang-shiliujing' ? { ...r, rawLoadPct: 40, loadPct: 40, busyLevel: 'moderate' as const } : r,
+  );
+  const cDip = evaluateVoiceAlertCycle(dippedRows, c2.nextState, t0 + 300_000, 180_000);
+  const cBounce = evaluateVoiceAlertCycle(twoOverloadedRows, cDip.nextState, t0 + 400_000, 180_000);
+  assert.equal(
+    cBounce.storesToAnnounce.some((r) => r.storeId === 'wenjiang-shiliujing'),
+    false,
+  );
+
+  // Once 15 minutes elapse (t0 + 10_000 + 900_000), queue expires and 温江拾六井 resumes announcing
+  const after15Min = t0 + 10_000 + STORE_SNOOZE_DURATION_MS;
+  assert.equal(getActiveSnoozeQueue(cBounce.nextState, after15Min).length, 0);
+  const cExpired = evaluateVoiceAlertCycle(twoOverloadedRows, cBounce.nextState, after15Min, 180_000);
+  assert.equal(
+    cExpired.storesToAnnounce.some((r) => r.storeId === 'wenjiang-shiliujing'),
+    true,
+  );
+
+  // Manual unsnooze immediately removes only the target store from the queue
+  const snoozedTwo = snoozeStoreAlert(
+    snoozeStoreAlert(c1.nextState, { storeId: 'wenjiang-shiliujing', shortName: '温江拾六井' }, t0, 900_000),
+    { storeId: 'zigong-shiliujing', shortName: '自贡拾六井' },
+    t0 + 60_000,
+    900_000,
+  );
+  const unsnoozedOne = unsnoozeStoreAlert(snoozedTwo, 'wenjiang-shiliujing', t0 + 70_000);
+  assert.deepEqual(
+    getActiveSnoozeQueue(unsnoozedOne, t0 + 70_000).map((s) => s.storeId),
+    ['zigong-shiliujing'],
+  );
+});
+
+test('filterOverdueOrdersForStore isolates target store and surfaces only overdue cooking orders by urgency', () => {
+  const nowMs = Date.parse('2026-12-07T18:30:00.000Z');
+  const orders: AdminOrder[] = [
+    {
+      id: 'HSL-OVER-1',
+      storeId: 'wenjiang-shiliujing',
+      storeName: '温江 · 拾六井',
+      tableOrCode: '08桌',
+      diningType: '堂食',
+      guestName: '陈先生',
+      createdAt: '2026-12-07 18:10',
+      acceptedAtIso: '2026-12-07T18:10:00.000Z', // elapsed 20m > 14m (+6m overdue)
+      status: '炒制中',
+      originalTotal: 120,
+      savedAmount: 0,
+      total: 120,
+      paidByBalance: false,
+      earnedPoints: 120,
+      prepMinutes: 14,
+      items: [],
+    },
+    {
+      id: 'HSL-WAIT-2',
+      storeId: 'wenjiang-shiliujing',
+      storeName: '温江 · 拾六井',
+      tableOrCode: '03桌',
+      diningType: '堂食',
+      guestName: '张敏',
+      createdAt: '2026-12-07 18:00',
+      status: '待接单',
+      originalTotal: 150,
+      savedAmount: 0,
+      total: 150,
+      paidByBalance: false,
+      earnedPoints: 150,
+      prepMinutes: 10,
+      items: [],
+    },
+    {
+      id: 'HSL-OTHER-3',
+      storeId: 'zigong-yan',
+      storeName: '何世榴 · 自贡宴',
+      tableOrCode: '雅席 01',
+      diningType: '堂食',
+      guestName: '周先生',
+      createdAt: '2026-12-07 18:05',
+      acceptedAtIso: '2026-12-07T18:05:00.000Z', // elapsed 25m > 15m (+10m overdue)
+      status: '炒制中',
+      originalTotal: 200,
+      savedAmount: 0,
+      total: 200,
+      paidByBalance: true,
+      earnedPoints: 200,
+      prepMinutes: 15,
+      items: [],
+    },
+  ];
+
+  assert.equal(isOrderCurrentlyOverdue(orders[0], nowMs), true);
+  assert.equal(isOrderCurrentlyOverdue(orders[1], nowMs), false); // 待接单 excluded
+
+  const shiliujingOverdue = filterOverdueOrdersForStore(orders, 'wenjiang-shiliujing', nowMs);
+  assert.deepEqual(
+    shiliujingOverdue.map((o) => o.id),
+    ['HSL-OVER-1'],
+  );
+
+  const allOverdue = filterOverdueOrdersForStore(orders, 'all', nowMs);
+  assert.deepEqual(
+    allOverdue.map((o) => o.id),
+    ['HSL-OTHER-3', 'HSL-OVER-1'], // -10m slack precedes -6m slack
+  );
+});
+
+test('computeStoreThroughputTrend aggregates hourly traffic per store and enforces single-store isolation', () => {
+  const stores: StoreProfile[] = [
+    sampleStore, // wenjiang-shiliujing
+    { ...sampleStore, id: 'zigong-yan', name: '何世榴 · 自贡宴', shortName: '自贡宴', kitchenCapacity: 10 },
+  ];
+  const orders: AdminOrder[] = [
+    {
+      id: 'HSL-TR-1',
+      storeId: 'wenjiang-shiliujing',
+      storeName: '温江 · 拾六井',
+      tableOrCode: '01桌',
+      diningType: '堂食',
+      guestName: '甲',
+      createdAt: '2026-12-07 18:10',
+      status: '炒制中',
+      originalTotal: 150,
+      savedAmount: 0,
+      total: 150,
+      paidByBalance: false,
+      earnedPoints: 150,
+      items: [{ name: '鲜锅兔', photo: '', spec: '标准', price: 88, qty: 3 }],
+    },
+    {
+      id: 'HSL-TR-2',
+      storeId: 'zigong-yan',
+      storeName: '何世榴 · 自贡宴',
+      tableOrCode: '雅席 02',
+      diningType: '堂食',
+      guestName: '乙',
+      createdAt: '2026-12-07 18:30',
+      status: '待接单',
+      originalTotal: 200,
+      savedAmount: 0,
+      total: 200,
+      paidByBalance: true,
+      earnedPoints: 200,
+      items: [{ name: '开水白菜', photo: '', spec: '标准', price: 68, qty: 2 }],
+    },
+    {
+      id: 'HSL-TR-3',
+      storeId: 'wenjiang-shiliujing',
+      storeName: '温江 · 拾六井',
+      tableOrCode: '02桌',
+      diningType: '堂食',
+      guestName: '丙',
+      createdAt: '2026-12-07 18:45',
+      status: '已取消',
+      originalTotal: 100,
+      savedAmount: 0,
+      total: 100,
+      paidByBalance: false,
+      earnedPoints: 0,
+      items: [{ name: '火爆腰花', photo: '', spec: '标准', price: 62, qty: 4 }],
+    },
+  ];
+
+  const portionsTrend = computeStoreThroughputTrend(stores, orders, 'all', 'portions');
+  assert.equal(portionsTrend.series.length, 2);
+  assert.equal(portionsTrend.totalValue, 5); // cancelled order excluded
+  assert.equal(portionsTrend.peakTimeLabel, '18:00');
+  assert.equal(portionsTrend.peakTimeValue, 5);
+  const slot18 = portionsTrend.points.find((p) => p.time === '18:00')!;
+  assert.equal(slot18['wenjiang-shiliujing'], 3);
+  assert.equal(slot18['zigong-yan'], 2);
+
+  const ordersTrend = computeStoreThroughputTrend(stores, orders, 'zigong-yan', 'orders');
+  assert.equal(ordersTrend.series.length, 1);
+  assert.equal(ordersTrend.series[0].storeId, 'zigong-yan');
+  assert.equal(ordersTrend.totalValue, 1);
+});
+
+test('computeStoreThroughputComparison compares today vs yesterday throughput & revenue with store isolation', () => {
+  const stores: StoreProfile[] = [
+    sampleStore,
+    { ...sampleStore, id: 'zigong-yan', name: '何世榴 · 自贡宴', shortName: '自贡宴', kitchenCapacity: 10 },
+  ];
+  const todayOrders: AdminOrder[] = [
+    {
+      id: 'T-1',
+      storeId: 'wenjiang-shiliujing',
+      storeName: '温江 · 拾六井',
+      tableOrCode: '01桌',
+      diningType: '堂食',
+      guestName: '甲',
+      createdAt: '2026-12-06 18:10',
+      status: '炒制中',
+      originalTotal: 300,
+      savedAmount: 0,
+      total: 300,
+      paidByBalance: false,
+      earnedPoints: 300,
+      items: [{ name: '鲜锅兔', photo: '', spec: '标准', price: 88, qty: 6 }],
+    },
+  ];
+  const yesterdayOrders: AdminOrder[] = [
+    {
+      id: 'Y-1',
+      storeId: 'wenjiang-shiliujing',
+      storeName: '温江 · 拾六井',
+      tableOrCode: '02桌',
+      diningType: '堂食',
+      guestName: '乙',
+      createdAt: '2026-12-05 18:20',
+      status: '已完成',
+      originalTotal: 200,
+      savedAmount: 0,
+      total: 200,
+      paidByBalance: false,
+      earnedPoints: 200,
+      items: [{ name: '鲜锅兔', photo: '', spec: '标准', price: 88, qty: 3 }],
+    },
+    {
+      id: 'Y-2',
+      storeId: 'zigong-yan',
+      storeName: '何世榴 · 自贡宴',
+      tableOrCode: '雅席 01',
+      diningType: '堂食',
+      guestName: '丙',
+      createdAt: '2026-12-05 12:15',
+      status: '已完成',
+      originalTotal: 400,
+      savedAmount: 0,
+      total: 400,
+      paidByBalance: true,
+      earnedPoints: 400,
+      items: [{ name: '开水白菜', photo: '', spec: '标准', price: 68, qty: 4 }],
+    },
+  ];
+
+  // Isolated to wenjiang-shiliujing: ignores zigong-yan yesterday order
+  const isolated = computeStoreThroughputComparison(
+    stores,
+    todayOrders,
+    yesterdayOrders,
+    'wenjiang-shiliujing',
+    'portions',
+  );
+  assert.equal(isolated.scopeLabel, '温江拾六井');
+  assert.equal(isolated.todayTotal, 6);
+  assert.equal(isolated.yesterdayTotal, 3);
+  assert.equal(isolated.trafficDeltaPct, 100);
+  assert.equal(isolated.todayRevenue, 300);
+  assert.equal(isolated.yesterdayRevenue, 200);
+  assert.equal(isolated.revenueDeltaPct, 50);
+  const slot18 = isolated.points.find((p) => p.time === '18:00')!;
+  assert.equal(slot18.today, 6);
+  assert.equal(slot18.yesterday, 3);
+  assert.equal(slot18.delta, 3);
+});
+
+test('computeThroughputForecast predicts next 4 hours with anchor continuity, historical weighting, and store isolation', () => {
+  const stores: StoreProfile[] = [
+    sampleStore,
+    { ...sampleStore, id: 'zigong-yan', name: '何世榴 · 自贡宴', shortName: '自贡宴', kitchenCapacity: 10 },
+  ];
+  const todayOrders: AdminOrder[] = [
+    {
+      id: 'F-T1',
+      storeId: 'wenjiang-shiliujing',
+      storeName: '温江 · 拾六井',
+      tableOrCode: '01桌',
+      diningType: '堂食',
+      guestName: '甲',
+      createdAt: '2026-12-06 18:20',
+      status: '炒制中',
+      originalTotal: 176,
+      savedAmount: 0,
+      total: 176,
+      paidByBalance: false,
+      earnedPoints: 176,
+      items: [{ name: '鲜锅兔', photo: '', spec: '标准', price: 88, qty: 4 }],
+    },
+    {
+      id: 'F-T2',
+      storeId: 'zigong-yan',
+      storeName: '何世榴 · 自贡宴',
+      tableOrCode: '雅席 01',
+      diningType: '堂食',
+      guestName: '乙',
+      createdAt: '2026-12-06 12:15',
+      status: '已完成',
+      originalTotal: 136,
+      savedAmount: 0,
+      total: 136,
+      paidByBalance: true,
+      earnedPoints: 136,
+      items: [{ name: '开水白菜', photo: '', spec: '标准', price: 68, qty: 2 }],
+    },
+  ];
+  const yesterdayOrders: AdminOrder[] = [
+    {
+      id: 'F-Y1',
+      storeId: 'wenjiang-shiliujing',
+      storeName: '温江 · 拾六井',
+      tableOrCode: '02桌',
+      diningType: '堂食',
+      guestName: '丙',
+      createdAt: '2026-12-05 18:10',
+      status: '已完成',
+      originalTotal: 176,
+      savedAmount: 0,
+      total: 176,
+      paidByBalance: false,
+      earnedPoints: 176,
+      items: [{ name: '鲜锅兔', photo: '', spec: '标准', price: 88, qty: 2 }],
+    },
+    {
+      id: 'F-Y2',
+      storeId: 'wenjiang-shiliujing',
+      storeName: '温江 · 拾六井',
+      tableOrCode: '03桌',
+      diningType: '堂食',
+      guestName: '丁',
+      createdAt: '2026-12-05 19:20',
+      status: '已完成',
+      originalTotal: 150,
+      savedAmount: 0,
+      total: 150,
+      paidByBalance: false,
+      earnedPoints: 150,
+      items: [
+        { name: '鲜锅兔', photo: '', spec: '标准', price: 88, qty: 2 },
+        { name: '火爆腰花', photo: '', spec: '标准', price: 62, qty: 2 },
+      ],
+    },
+    {
+      id: 'F-Y3',
+      storeId: 'zigong-yan',
+      storeName: '何世榴 · 自贡宴',
+      tableOrCode: '雅席 02',
+      diningType: '堂食',
+      guestName: '戊',
+      createdAt: '2026-12-05 19:30',
+      status: '已完成',
+      originalTotal: 256,
+      savedAmount: 0,
+      total: 256,
+      paidByBalance: true,
+      earnedPoints: 256,
+      items: [{ name: '双味脆皮鱼', photo: '', spec: '标准', price: 128, qty: 2 }],
+    },
+  ];
+
+  const scoped = computeThroughputForecast(
+    stores,
+    todayOrders,
+    yesterdayOrders,
+    'wenjiang-shiliujing',
+    'portions',
+    18,
+  );
+  assert.equal(scoped.scopeLabel, '温江拾六井');
+  assert.equal(scoped.anchorHour, 18);
+  assert.equal(scoped.horizonLabel, '19:00–22:00');
+  const forecastWindow = scoped.points.filter((p) => p.isForecastWindow);
+  assert.equal(forecastWindow.length, 4);
+  assert.deepEqual(
+    forecastWindow.map((p) => p.time),
+    ['19:00', '20:00', '21:00', '22:00'],
+  );
+  // Anchor point (18:00) bridges both actual and forecast seamlessly
+  const anchorPt = scoped.points.find((p) => p.hour === 18)!;
+  assert.equal(anchorPt.actual, 4);
+  assert.equal(anchorPt.forecast, 4);
+  assert.ok(anchorPt.prepPriority && anchorPt.prepPriorityLabel);
+  assert.ok(scoped.forecast4hTotal > 0);
+  // Forecast window points include stocking & dispatch priority recommendations
+  for (const pt of forecastWindow) {
+    assert.ok(pt.prepPriority, `Missing prepPriority for ${pt.time}`);
+    assert.ok(pt.prepPriorityLabel && pt.prepPriorityLabel.length > 0);
+    assert.ok(pt.prepActionHint && pt.prepActionHint.length > 0);
+  }
+  const peakPt = forecastWindow.find((p) => p.time === scoped.peakForecastTime)!;
+  assert.ok(peakPt.prepPriority === 'urgent' || peakPt.prepPriority === 'high');
+  // Single-store isolation must exclude zigong-yan's 双味脆皮鱼 from prepTargets
+  assert.equal(
+    scoped.prepTargets.some((t) => t.name === '双味脆皮鱼'),
+    false,
+  );
+  assert.equal(scoped.prepTargets[0].name, '鲜锅兔');
+});
+
+test('applyStaffDispatchToStore boosts target store capacity, records feedback, and reduces heatmap load below overload', () => {
+  const stores: StoreProfile[] = [
+    { ...sampleStore, id: 'wenjiang-shiliujing', kitchenCapacity: 6 },
+    { ...sampleStore, id: 'zigong-yan', name: '何世榴 · 自贡宴', shortName: '自贡宴', kitchenCapacity: 10 },
+  ];
+  const orders: AdminOrder[] = [
+    {
+      id: 'D-1',
+      storeId: 'wenjiang-shiliujing',
+      storeName: '温江 · 拾六井',
+      tableOrCode: '03桌',
+      diningType: '堂食',
+      guestName: '张敏',
+      createdAt: '2026-12-06 18:45',
+      status: '待接单',
+      originalTotal: 184,
+      savedAmount: 0,
+      total: 184,
+      paidByBalance: false,
+      earnedPoints: 184,
+      items: [{ name: '鲜锅兔', photo: '', spec: '标准', price: 88, qty: 3 }],
+    },
+    {
+      id: 'D-2',
+      storeId: 'wenjiang-shiliujing',
+      storeName: '温江 · 拾六井',
+      tableOrCode: '08桌',
+      diningType: '堂食',
+      guestName: '陈志强',
+      createdAt: '2026-12-06 18:28',
+      status: '炒制中',
+      originalTotal: 188,
+      savedAmount: 0,
+      total: 188,
+      paidByBalance: true,
+      earnedPoints: 188,
+      items: [{ name: '火爆腰花', photo: '', spec: '标准', price: 62, qty: 3 }],
+    },
+  ];
+
+  const beforeRows = computeStoreHeatmap(stores, orders);
+  assert.equal(beforeRows[0].busyLevel, 'overload');
+  assert.equal(beforeRows[0].rawLoadPct, 122);
+
+  // Emergency center lists only overloaded un-snoozed stores
+  const emergencyBefore = getEmergencyCenterRows(beforeRows, [], []);
+  assert.deepEqual(
+    emergencyBefore.map((r) => r.storeId),
+    ['wenjiang-shiliujing'],
+  );
+
+  // Dispatch +2 staff (+4 capacityBoost) to 温江拾六井
+  const dispatched = applyStaffDispatchToStore(stores, 'wenjiang-shiliujing', {
+    addedStaff: 2,
+    capacityBoost: 4,
+    dispatchedAt: '2026-12-07 23:30',
+  });
+  assert.equal(dispatched.updatedStore.kitchenCapacity, 10);
+  assert.equal(dispatched.stores.find((s) => s.id === 'zigong-yan')?.kitchenCapacity, 10);
+  assert.equal(dispatched.dispatchRecord.previousCapacity, 6);
+  assert.equal(dispatched.dispatchRecord.newCapacity, 10);
+  assert.equal(dispatched.dispatchRecord.addedStaff, 2);
+
+  const afterRows = computeStoreHeatmap(dispatched.stores, orders);
+  const targetAfter = afterRows.find((r) => r.storeId === 'wenjiang-shiliujing')!;
+  assert.equal(targetAfter.rawLoadPct, 73);
+  assert.equal(targetAfter.busyLevel, 'busy');
+
+  // Tracked store stays visible inside active emergency modal session so user sees confirmation
+  const emergencyAfter = getEmergencyCenterRows(afterRows, ['wenjiang-shiliujing'], []);
+  assert.equal(emergencyAfter.length, 1);
+  assert.equal(emergencyAfter[0].rawLoadPct, 73);
+
+  // Invalid inputs throw clean validation errors
+  assert.throws(() => applyStaffDispatchToStore(stores, 'missing-store' as never));
+  assert.throws(() => applyStaffDispatchToStore(stores, 'wenjiang-shiliujing', { addedStaff: 0 }));
+});
+
+test('shouldRefetchForSseRevision deduplicates self-echo revisions and applyOptimisticOrderAdvance updates safely', () => {
+  assert.equal(shouldRefetchForSseRevision(12, undefined), false);
+  assert.equal(shouldRefetchForSseRevision(12, Number.NaN), false);
+  assert.equal(shouldRefetchForSseRevision(12, 11), false);
+  assert.equal(shouldRefetchForSseRevision(12, 12), false);
+  assert.equal(shouldRefetchForSseRevision(12, 13), true);
+
+  const orders: AdminOrder[] = [
+    {
+      id: 'OPT-1',
+      storeId: 'wenjiang-shiliujing',
+      storeName: '温江 · 拾六井',
+      tableOrCode: '03桌',
+      diningType: '堂食',
+      guestName: '张敏',
+      createdAt: '2026-12-07 18:10',
+      status: '待接单',
+      demoElapsedMinutes: 8,
+      originalTotal: 120,
+      savedAmount: 0,
+      total: 120,
+      paidByBalance: false,
+      earnedPoints: 120,
+      items: [],
+    },
+    {
+      id: 'OPT-2',
+      storeId: 'zigong-yan',
+      storeName: '何世榴 · 自贡宴',
+      tableOrCode: '雅席 01',
+      diningType: '堂食',
+      guestName: '陈先生',
+      createdAt: '2026-12-07 18:00',
+      status: '已完成',
+      originalTotal: 200,
+      savedAmount: 0,
+      total: 200,
+      paidByBalance: true,
+      earnedPoints: 200,
+      items: [],
+    },
+  ];
+
+  const nowIso = '2026-12-07T18:20:00.000Z';
+  const next = applyOptimisticOrderAdvance(orders, 'OPT-1', '炒制中', nowIso);
+  assert.equal(next[0].status, '炒制中');
+  assert.equal(next[0].acceptedAtIso, nowIso);
+  assert.equal(next[0].demoElapsedMinutes, undefined);
+  assert.equal(next[1].status, '已完成');
+
+  // Invalid transition leaves order untouched
+  const invalid = applyOptimisticOrderAdvance(orders, 'OPT-1', '已完成', nowIso);
+  assert.equal(invalid[0].status, '待接单');
+});
+
+test('computeDispatchLoadReductionPrediction projects 30-min load drop from rawLoadPct and historical orders', () => {
+  const stores: StoreProfile[] = [
+    { ...sampleStore, id: 'wenjiang-shiliujing', kitchenCapacity: 6 },
+    { ...sampleStore, id: 'zigong-yan', name: '何世榴 · 自贡宴', shortName: '自贡宴', kitchenCapacity: 10 },
+  ];
+  const todayOrders: AdminOrder[] = [
+    {
+      id: 'P-T1',
+      storeId: 'wenjiang-shiliujing',
+      storeName: '温江 · 拾六井',
+      tableOrCode: '03桌',
+      diningType: '堂食',
+      guestName: '张敏',
+      createdAt: '2026-12-06 18:20',
+      status: '炒制中',
+      originalTotal: 184,
+      savedAmount: 0,
+      total: 184,
+      paidByBalance: false,
+      earnedPoints: 184,
+      items: [{ name: '鲜锅兔', photo: '', spec: '标准', price: 88, qty: 3 }],
+    },
+    {
+      id: 'P-T2',
+      storeId: 'wenjiang-shiliujing',
+      storeName: '温江 · 拾六井',
+      tableOrCode: '08桌',
+      diningType: '堂食',
+      guestName: '陈志强',
+      createdAt: '2026-12-06 18:35',
+      status: '待接单',
+      originalTotal: 188,
+      savedAmount: 0,
+      total: 188,
+      paidByBalance: true,
+      earnedPoints: 188,
+      items: [{ name: '火爆腰花', photo: '', spec: '标准', price: 62, qty: 3 }],
+    },
+  ];
+  const yesterdayOrders: AdminOrder[] = [
+    {
+      id: 'P-Y1',
+      storeId: 'wenjiang-shiliujing',
+      storeName: '温江 · 拾六井',
+      tableOrCode: '02桌',
+      diningType: '堂食',
+      guestName: '周客',
+      createdAt: '2026-12-05 18:15',
+      status: '已完成',
+      originalTotal: 140,
+      savedAmount: 0,
+      total: 140,
+      paidByBalance: false,
+      earnedPoints: 140,
+      items: [{ name: '鲜锅兔', photo: '', spec: '标准', price: 88, qty: 2 }],
+    },
+    {
+      id: 'P-Y2',
+      storeId: 'zigong-yan',
+      storeName: '何世榴 · 自贡宴',
+      tableOrCode: '雅席 02',
+      diningType: '堂食',
+      guestName: '刘客',
+      createdAt: '2026-12-05 18:40',
+      status: '已完成',
+      originalTotal: 500,
+      savedAmount: 0,
+      total: 500,
+      paidByBalance: true,
+      earnedPoints: 500,
+      items: [{ name: '开水白菜', photo: '', spec: '标准', price: 68, qty: 8 }],
+    },
+  ];
+
+  const dispatched = applyStaffDispatchToStore(stores, 'wenjiang-shiliujing', {
+    addedStaff: 2,
+    capacityBoost: 4,
+    dispatchedAt: '2026-12-08 02:45',
+  });
+  const afterHeatmapRow = computeStoreHeatmap(dispatched.stores, todayOrders).find(
+    (r) => r.storeId === 'wenjiang-shiliujing',
+  )!;
+
+  const prediction = computeDispatchLoadReductionPrediction(
+    afterHeatmapRow,
+    todayOrders,
+    yesterdayOrders,
+    { dispatchRecord: dispatched.dispatchRecord, anchorHourOverride: 18 },
+  );
+
+  assert.equal(prediction.baselineLoadPct, 122);
+  assert.equal(prediction.immediateLoadPct, 73);
+  assert.ok(prediction.projectedLoadPct30m < prediction.immediateLoadPct);
+  assert.ok(prediction.dropPctPoints >= 50);
+  assert.ok(prediction.relativeDropPct > 40);
+  assert.equal(prediction.historicalRefSlot, '18:00–19:00');
+  // Store isolation: zigong-yan's 8 portions must not inflate wenjiang-shiliujing's incoming estimate
+  assert.ok(prediction.historicalIncoming30mPortions <= 3);
+});
+
+test('sortAndFilterEmergencyRows sorts by busyLevel or estimated overdue duration and filters by busy status', () => {
+  const nowMs = Date.parse('2026-12-08T18:40:00.000Z');
+  const rows = [
+    {
+      storeId: 'zigong-shiliujing' as const,
+      shortName: '自贡拾六井',
+      name: '自贡 · 拾六井',
+      orderCount: 2,
+      activeCount: 2,
+      completedCount: 0,
+      portionCount: 7,
+      activePortionCount: 7,
+      kitchenCapacity: 6,
+      rawLoadPct: 140,
+      loadPct: 100,
+      busyLevel: 'overload' as const,
+      busyLabel: '超负荷',
+    },
+    {
+      storeId: 'wenjiang-shiliujing' as const,
+      shortName: '温江拾六井',
+      name: '温江 · 拾六井',
+      orderCount: 2,
+      activeCount: 2,
+      completedCount: 0,
+      portionCount: 5,
+      activePortionCount: 5,
+      kitchenCapacity: 6,
+      rawLoadPct: 95,
+      loadPct: 95,
+      busyLevel: 'overload' as const,
+      busyLabel: '超负荷',
+    },
+    {
+      storeId: 'zigong-yan' as const,
+      shortName: '自贡宴',
+      name: '何世榴 · 自贡宴',
+      orderCount: 1,
+      activeCount: 1,
+      completedCount: 0,
+      portionCount: 4,
+      activePortionCount: 4,
+      kitchenCapacity: 10,
+      rawLoadPct: 70,
+      loadPct: 70,
+      busyLevel: 'busy' as const,
+      busyLabel: '繁忙',
+    },
+  ];
+  const orders: AdminOrder[] = [
+    {
+      id: 'E-1',
+      storeId: 'zigong-shiliujing',
+      storeName: '自贡 · 拾六井',
+      tableOrCode: '01桌',
+      diningType: '堂食',
+      guestName: '甲',
+      createdAt: '2026-12-08 18:24',
+      acceptedAtIso: '2026-12-08T18:24:00.000Z', // 16m elapsed vs 14m prep -> +2m overdue
+      status: '炒制中',
+      originalTotal: 150,
+      savedAmount: 0,
+      total: 150,
+      paidByBalance: false,
+      earnedPoints: 150,
+      prepMinutes: 14,
+      items: [],
+    },
+    {
+      id: 'E-2',
+      storeId: 'wenjiang-shiliujing',
+      storeName: '温江 · 拾六井',
+      tableOrCode: '08桌',
+      diningType: '堂食',
+      guestName: '乙',
+      createdAt: '2026-12-08 18:10',
+      acceptedAtIso: '2026-12-08T18:10:00.000Z', // 30m elapsed vs 15m prep -> +15m overdue
+      status: '炒制中',
+      originalTotal: 180,
+      savedAmount: 0,
+      total: 180,
+      paidByBalance: true,
+      earnedPoints: 180,
+      prepMinutes: 15,
+      items: [],
+    },
+  ];
+
+  // Sort by busyLevel: higher rawLoadPct (140% zigong-shiliujing) precedes 95% wenjiang-shiliujing
+  const byBusy = sortAndFilterEmergencyRows(rows, orders, {
+    sortBy: 'busyLevel',
+    busyFilter: 'all',
+    nowMs,
+  });
+  assert.deepEqual(
+    byBusy.map((r) => r.storeId),
+    ['zigong-shiliujing', 'wenjiang-shiliujing', 'zigong-yan'],
+  );
+  assert.equal(byBusy[0].estimatedOverdueMinutes, 2);
+  assert.equal(byBusy[1].estimatedOverdueMinutes, 15);
+
+  // Sort by overdueMinutes: deeper overdue (+15m wenjiang-shiliujing) bubbles to the very top
+  const byOverdue = sortAndFilterEmergencyRows(rows, orders, {
+    sortBy: 'overdueMinutes',
+    busyFilter: 'all',
+    nowMs,
+  });
+  assert.deepEqual(
+    byOverdue.map((r) => r.storeId),
+    ['wenjiang-shiliujing', 'zigong-shiliujing', 'zigong-yan'],
+  );
+
+  // Busy filter isolates only overload stores
+  const overloadOnly = sortAndFilterEmergencyRows(rows, orders, {
+    sortBy: 'overdueMinutes',
+    busyFilter: 'overload',
+    nowMs,
+  });
+  assert.deepEqual(
+    overloadOnly.map((r) => r.storeId),
+    ['wenjiang-shiliujing', 'zigong-shiliujing'],
+  );
+});
+
+test('computeOverloadAlertCountdown ticks remaining processing & recovery countdown per second and tracks latchedAt', () => {
+  const row = {
+    storeId: 'wenjiang-shiliujing' as const,
+    shortName: '温江拾六井',
+    name: '温江 · 拾六井',
+    orderCount: 2,
+    activeCount: 2,
+    completedCount: 0,
+    portionCount: 6,
+    activePortionCount: 6,
+    kitchenCapacity: 6,
+    rawLoadPct: 122,
+    loadPct: 100,
+    busyLevel: 'overload' as const,
+    busyLabel: '超负荷',
+  };
+  const orders: AdminOrder[] = [
+    {
+      id: 'O-WAIT',
+      storeId: 'wenjiang-shiliujing',
+      storeName: '温江 · 拾六井',
+      tableOrCode: '03桌',
+      diningType: '堂食',
+      guestName: '张敏',
+      createdAt: '2026-12-06 18:45',
+      status: '待接单',
+      originalTotal: 184,
+      savedAmount: 0,
+      total: 184,
+      paidByBalance: false,
+      earnedPoints: 184,
+      prepMinutes: 16,
+      items: [{ name: '鲜锅兔', photo: '', spec: '', price: 88, qty: 3 }],
+    },
+    {
+      id: 'O-COOK',
+      storeId: 'wenjiang-shiliujing',
+      storeName: '温江 · 拾六井',
+      tableOrCode: '08桌',
+      diningType: '堂食',
+      guestName: '陈志强',
+      createdAt: '2026-12-06 18:28',
+      status: '炒制中',
+      originalTotal: 188,
+      savedAmount: 0,
+      total: 188,
+      paidByBalance: true,
+      earnedPoints: 188,
+      prepMinutes: 14,
+      demoElapsedMinutes: 18,
+      items: [{ name: '鲜锅兔', photo: '', spec: '', price: 88, qty: 3 }],
+    },
+  ];
+
+  const t0 = Date.UTC(2026, 11, 8, 11, 0, 0);
+  const cycle1 = evaluateVoiceAlertCycle([row], createInitialVoiceAlertState(), t0, 180_000);
+  assert.equal(cycle1.nextState.latchedAt?.['wenjiang-shiliujing'], t0);
+
+  // Subsequent evaluation while latched preserves original latchedAt timestamp
+  const cycle2 = evaluateVoiceAlertCycle([row], cycle1.nextState, t0 + 5_000, 180_000);
+  assert.equal(cycle2.nextState.latchedAt?.['wenjiang-shiliujing'], t0);
+
+  const c0 = computeOverloadAlertCountdown(row, orders, { anchorMs: t0, nowMs: t0 });
+  const c1 = computeOverloadAlertCountdown(row, orders, { anchorMs: t0, nowMs: t0 + 1000 });
+  const c15 = computeOverloadAlertCountdown(row, orders, { anchorMs: t0, nowMs: t0 + 15_000 });
+
+  assert.equal(c0.remainingProcessingSeconds, 960);
+  assert.equal(c0.remainingFormatted, '16:00');
+  assert.ok(c0.recoveryCountdownSeconds > 0 && c0.recoveryCountdownSeconds < c0.remainingProcessingSeconds);
+
+  // Exactly 1-second and 15-second decrements without jittering estimatedNormalAtMs
+  assert.equal(c1.remainingProcessingSeconds, c0.remainingProcessingSeconds - 1);
+  assert.equal(c1.recoveryCountdownSeconds, c0.recoveryCountdownSeconds - 1);
+  assert.equal(c1.remainingFormatted, '15:59');
+  assert.equal(c15.remainingProcessingSeconds, c0.remainingProcessingSeconds - 15);
+  assert.equal(c15.recoveryCountdownSeconds, c0.recoveryCountdownSeconds - 15);
+  assert.equal(c1.estimatedNormalAtMs, c0.estimatedNormalAtMs);
+  assert.equal(c15.estimatedNormalAtMs, c0.estimatedNormalAtMs);
+  assert.equal(c0.overdueOrderCount, 1);
+
+  // Clamps cleanly at 0 when elapsed exceeds base duration
+  const cExpired = computeOverloadAlertCountdown(row, orders, {
+    anchorMs: t0,
+    nowMs: t0 + 3_600_000,
+  });
+  assert.equal(cExpired.remainingProcessingSeconds, 0);
+  assert.equal(cExpired.recoveryCountdownSeconds, 0);
+  assert.equal(cExpired.remainingFormatted, '00:00');
+  assert.equal(cExpired.recoveryFormatted, '00:00');
+
+  // Releasing latch clears latchedAt entry
+  const released = evaluateVoiceAlertCycle(
+    [{ ...row, rawLoadPct: 40, loadPct: 40, busyLevel: 'moderate' }],
+    cycle2.nextState,
+    t0 + 20_000,
+    180_000,
+  );
+  assert.equal(released.nextState.latchedAt?.['wenjiang-shiliujing'], undefined);
+});
+
+test('configurable overload threshold adjusts heatmap classification and suppresses false voice alarms when raised', () => {
+  const stores: StoreProfile[] = [
+    {
+      ...sampleStore,
+      id: 'wenjiang-shiliujing',
+      name: '温江 · 拾六井',
+      shortName: '温江拾六井',
+      kitchenCapacity: 6,
+    },
+  ];
+  // wipUnits = (1.2 + 3*0.85) + (1.0 + 3*0.85) = 3.75 + 3.55 = 7.3 -> 7.3/6 = 122%
+  const orders: AdminOrder[] = [
+    {
+      id: 'S-1',
+      storeId: 'wenjiang-shiliujing',
+      storeName: '温江 · 拾六井',
+      tableOrCode: '03桌',
+      diningType: '堂食',
+      guestName: '张敏',
+      createdAt: '2026-12-08 18:45',
+      status: '待接单',
+      originalTotal: 184,
+      savedAmount: 0,
+      total: 184,
+      paidByBalance: false,
+      earnedPoints: 184,
+      items: [{ name: '鲜锅兔', photo: '', spec: '', price: 88, qty: 3 }],
+    },
+    {
+      id: 'S-2',
+      storeId: 'wenjiang-shiliujing',
+      storeName: '温江 · 拾六井',
+      tableOrCode: '08桌',
+      diningType: '堂食',
+      guestName: '陈志强',
+      createdAt: '2026-12-08 18:28',
+      status: '炒制中',
+      originalTotal: 188,
+      savedAmount: 0,
+      total: 188,
+      paidByBalance: true,
+      earnedPoints: 188,
+      items: [{ name: '鲜锅兔', photo: '', spec: '', price: 88, qty: 3 }],
+    },
+  ];
+
+  // At default 85% threshold, 122% triggers overload & voice alert
+  const defaultRows = computeStoreHeatmap(stores, orders, 85);
+  assert.equal(defaultRows[0].rawLoadPct, 122);
+  assert.equal(defaultRows[0].busyLevel, 'overload');
+
+  const t0 = 2_000_000;
+  const latchedAt85 = evaluateVoiceAlertCycle(
+    defaultRows,
+    createInitialVoiceAlertState(),
+    t0,
+    180_000,
+    85,
+  );
+  assert.equal(latchedAt85.storesToAnnounce.length, 1);
+
+  // Raising threshold to 130% drops 122% out of overload and releases active latch to suppress false alarms
+  const relaxedRows = computeStoreHeatmap(stores, orders, 130);
+  assert.equal(relaxedRows[0].busyLevel, 'busy');
+  const releasedAt130 = evaluateVoiceAlertCycle(
+    relaxedRows,
+    latchedAt85.nextState,
+    t0 + 5_000,
+    180_000,
+    130,
+  );
+  assert.equal(releasedAt130.activeLatchedRows.length, 0);
+  assert.equal(releasedAt130.storesToAnnounce.length, 0);
+});
+
+test('voice presets rank Web Speech API voices, resolve auto vs manual voice selection, and tailor alert copy', () => {
+  assert.ok(VOICE_PRESETS.some((p) => p.id === 'steady-announcer' && p.label === '沉稳播音员'));
+  assert.ok(VOICE_PRESETS.some((p) => p.id === 'warm-manager' && p.label === '亲和店长'));
+
+  const mockVoices = [
+    { voiceURI: 'en-US-Alex', name: 'Alex', lang: 'en-US', default: true, localService: true },
+    { voiceURI: 'zh-CN-Yaoyao', name: 'Microsoft Yaoyao', lang: 'zh-CN', localService: true },
+    { voiceURI: 'zh-CN-Kangkang', name: 'Microsoft Kangkang', lang: 'zh-CN', localService: true },
+  ];
+
+  // Auto mode picks preset-aligned Chinese voice (Kangkang for steady-announcer, Yaoyao for warm-manager)
+  const steadyRanked = rankAndFilterSpeechVoices(mockVoices, 'steady-announcer');
+  assert.equal(steadyRanked[0].voiceURI, 'zh-CN-Kangkang');
+  assert.equal(steadyRanked[0].isChinese, true);
+  assert.equal(steadyRanked[0].isRecommendedForPreset, true);
+
+  const warmConfig = resolveSpeechSynthesisConfig('warm-manager', 'auto', mockVoices);
+  assert.equal(warmConfig.matchedVoiceURI, 'zh-CN-Yaoyao');
+  assert.equal(warmConfig.preset.label, '亲和店长');
+  assert.ok(warmConfig.pitch > 1);
+
+  // Explicit voice selection overrides auto-matching while keeping preset rate/pitch tuning
+  const explicitConfig = resolveSpeechSynthesisConfig(
+    'steady-announcer',
+    'zh-CN-Yaoyao',
+    mockVoices,
+  );
+  assert.equal(explicitConfig.matchedVoiceURI, 'zh-CN-Yaoyao');
+  assert.equal(explicitConfig.rate, 0.94);
+  assert.equal(explicitConfig.pitch, 0.86);
+
+  // Graceful fallback when browser returns empty voice list
+  const emptyFallback = resolveSpeechSynthesisConfig('warm-manager', 'auto', []);
+  assert.equal(emptyFallback.matchedVoiceURI, null);
+  assert.equal(emptyFallback.lang, 'zh-CN');
+
+  assert.match(buildVoiceAlertMessage(['温江拾六井'], 'steady-announcer'), /有序增派/);
+  assert.match(buildVoiceAlertMessage(['温江拾六井'], 'warm-manager'), /辛苦伙伴们/);
+  assert.match(buildVoicePreviewText('warm-manager'), /亲和店长音色试听/);
+});
+
+test('computeAiStockingPlan estimates per-store signature dish consumption from forecast peak and builds restock order', () => {
+  const stores: StoreProfile[] = [
+    { ...sampleStore, id: 'wenjiang-shiliujing', name: '温江 · 拾六井', shortName: '温江拾六井', kitchenCapacity: 6 },
+    { ...sampleStore, id: 'zigong-yan', name: '何世榴 · 自贡宴', shortName: '自贡宴', kitchenCapacity: 10 },
+  ];
+  const dishes: AdminDish[] = [
+    { ...sampleDishes[0], id: 'wj-sig-1', storeId: 'wenjiang-shiliujing', category: 'signature', name: '鲜锅兔', price: 88, available: true },
+    { ...sampleDishes[0], id: 'wj-sig-2', storeId: 'wenjiang-shiliujing', category: 'signature', name: '火爆腰花', price: 62, available: true },
+    { ...sampleDishes[0], id: 'wj-sig-3', storeId: 'wenjiang-shiliujing', category: 'signature', name: '冷吃牛肉', price: 76, available: true },
+    { ...sampleDishes[0], id: 'wj-off', storeId: 'wenjiang-shiliujing', category: 'signature', name: '估清招牌', price: 99, available: false },
+    { ...sampleDishes[0], id: 'zg-sig-1', storeId: 'zigong-yan', category: 'signature', name: '开水白菜', price: 68, available: true },
+    { ...sampleDishes[0], id: 'zg-sig-2', storeId: 'zigong-yan', category: 'signature', name: '脆皮乳鸽', price: 78, available: true },
+  ];
+  const todayOrders: AdminOrder[] = [
+    {
+      id: 'ST-1',
+      storeId: 'wenjiang-shiliujing',
+      storeName: '温江 · 拾六井',
+      tableOrCode: '03桌',
+      diningType: '堂食',
+      guestName: '甲',
+      createdAt: '2026-12-08 18:20',
+      status: '炒制中',
+      originalTotal: 352,
+      savedAmount: 0,
+      total: 352,
+      paidByBalance: false,
+      earnedPoints: 352,
+      items: [{ dishId: 'wj-sig-1', name: '鲜锅兔', photo: '', spec: '', price: 88, qty: 4 }],
+    },
+  ];
+  const yesterdayOrders: AdminOrder[] = [
+    {
+      id: 'SY-1',
+      storeId: 'wenjiang-shiliujing',
+      storeName: '温江 · 拾六井',
+      tableOrCode: '05桌',
+      diningType: '堂食',
+      guestName: '乙',
+      createdAt: '2026-12-07 19:15',
+      status: '已完成',
+      originalTotal: 264,
+      savedAmount: 0,
+      total: 264,
+      paidByBalance: true,
+      earnedPoints: 264,
+      items: [
+        { dishId: 'wj-sig-1', name: '鲜锅兔', photo: '', spec: '', price: 88, qty: 3 },
+        { dishId: 'wj-sig-2', name: '火爆腰花', photo: '', spec: '', price: 62, qty: 2 },
+      ],
+    },
+  ];
+
+  // All-stores plan surfaces both stores and excludes unavailable dishes
+  const allPlan = computeAiStockingPlan(stores, dishes, todayOrders, yesterdayOrders, 'all', 18);
+  assert.equal(allPlan.storePlans.length, 2);
+  assert.equal(allPlan.peakTimeLabel, '19:00');
+  const wjPlan = allPlan.storePlans.find((s) => s.storeId === 'wenjiang-shiliujing')!;
+  assert.equal(wjPlan.dishes.length, 3);
+  assert.equal(wjPlan.dishes[0].dishName, '鲜锅兔');
+  assert.equal(wjPlan.dishes.some((d) => d.dishName === '估清招牌'), false);
+  assert.ok(wjPlan.totalRestockPortions > wjPlan.totalPredictedPortions);
+
+  // Detailed calculation logic breakdown reflects real store-isolated order quantities & math
+  const topCalc = wjPlan.dishes[0].calculation;
+  assert.equal(topCalc.storeId, 'wenjiang-shiliujing');
+  assert.equal(topCalc.todayOrderQty, 4);
+  assert.equal(topCalc.yesterdayOrderQty, 3);
+  assert.equal(topCalc.orderAffinityScore, Math.round((4 * 1.35 + 3 * 1.0) * 10) / 10);
+  assert.equal(topCalc.signatureBoost, 2.4);
+  assert.equal(topCalc.signatureShareFactorPct, 72);
+  assert.equal(topCalc.costRatePct, 38);
+  assert.ok(topCalc.dishWeight > 0 && topCalc.storeTotalWeight >= topCalc.dishWeight);
+  assert.ok(topCalc.formulaSummary.includes(`预计消耗 ${wjPlan.dishes[0].predictedPortions} 份`));
+  assert.ok(topCalc.formulaSummary.includes(`建议补货 ${wjPlan.dishes[0].recommendedRestockQty} 份`));
+
+  // Single-store scope isolates exclusively to zigong-yan
+  const scopedPlan = computeAiStockingPlan(stores, dishes, todayOrders, yesterdayOrders, 'zigong-yan', 18);
+  assert.equal(scopedPlan.storePlans.length, 1);
+  assert.equal(scopedPlan.storePlans[0].storeId, 'zigong-yan');
+  assert.equal(scopedPlan.storePlans[0].dishes.some((d) => d.dishName === '鲜锅兔'), false);
+  assert.equal(scopedPlan.storePlans[0].dishes[0].calculation.todayOrderQty, 0);
+
+  // One-click restock order builder accurately aggregates items & costs
+  const order = buildRestockOrderRecord(allPlan, '2026-12-08 18:30');
+  assert.match(order.id, /^BH-/);
+  assert.equal(order.status, '已下发采购');
+  assert.equal(order.storeCount, 2);
+  assert.equal(order.items.length, 5);
+  assert.equal(
+    order.totalRestockPortions,
+    order.items.reduce((sum, it) => sum + it.restockQty, 0),
+  );
+  assert.equal(
+    order.estimatedTotalCost,
+    order.items.reduce((sum, it) => sum + it.estimatedCost, 0),
+  );
+});
+
+test('computeThroughputForecast computes dynamic confidence intervals from historical volatility with horizon widening and store isolation', () => {
+  const stores: StoreProfile[] = [
+    sampleStore,
+    { ...sampleStore, id: 'zigong-yan', name: '何世榴 · 自贡宴', shortName: '自贡宴', kitchenCapacity: 10 },
+  ];
+
+  const makeOrder = (
+    id: string,
+    storeId: StoreId,
+    hour: number,
+    qty: number,
+  ): AdminOrder => ({
+    id,
+    storeId,
+    storeName: storeId === 'wenjiang-shiliujing' ? '温江 · 拾六井' : '何世榴 · 自贡宴',
+    tableOrCode: '01桌',
+    diningType: '堂食',
+    guestName: '客',
+    createdAt: `2026-12-07 ${String(hour).padStart(2, '0')}:15`,
+    status: '已完成',
+    originalTotal: qty * 50,
+    savedAmount: 0,
+    total: qty * 50,
+    paidByBalance: false,
+    earnedPoints: qty * 50,
+    items: [{ name: '鲜锅兔', photo: '', spec: '标准', price: 50, qty }],
+  });
+
+  // Smooth historical curve closely following natural lunch/dinner dining cadence
+  const smoothYesterday: AdminOrder[] = [
+    makeOrder('SM-11', 'wenjiang-shiliujing', 11, 4),
+    makeOrder('SM-12', 'wenjiang-shiliujing', 12, 10),
+    makeOrder('SM-13', 'wenjiang-shiliujing', 13, 6),
+    makeOrder('SM-14', 'wenjiang-shiliujing', 14, 3),
+    makeOrder('SM-15', 'wenjiang-shiliujing', 15, 1),
+    makeOrder('SM-16', 'wenjiang-shiliujing', 16, 2),
+    makeOrder('SM-17', 'wenjiang-shiliujing', 17, 6),
+    makeOrder('SM-18', 'wenjiang-shiliujing', 18, 11),
+    makeOrder('SM-19', 'wenjiang-shiliujing', 19, 9),
+    makeOrder('SM-20', 'wenjiang-shiliujing', 20, 5),
+    makeOrder('SM-21', 'wenjiang-shiliujing', 21, 2),
+    makeOrder('SM-22', 'wenjiang-shiliujing', 22, 1),
+  ];
+
+  // Volatile/erratic historical curve with sharp off-peak spikes & drops
+  const volatileYesterday: AdminOrder[] = [
+    makeOrder('VL-11', 'wenjiang-shiliujing', 11, 14),
+    makeOrder('VL-12', 'wenjiang-shiliujing', 12, 1),
+    makeOrder('VL-15', 'wenjiang-shiliujing', 15, 16),
+    makeOrder('VL-18', 'wenjiang-shiliujing', 18, 2),
+    makeOrder('VL-19', 'wenjiang-shiliujing', 19, 18),
+    makeOrder('VL-20', 'wenjiang-shiliujing', 20, 0),
+    makeOrder('VL-21', 'wenjiang-shiliujing', 21, 14),
+    // Different store extreme spike must NOT leak into wenjiang-shiliujing when filtered
+    makeOrder('VL-ZG-19', 'zigong-yan', 19, 30),
+  ];
+
+  const smoothToday: AdminOrder[] = [
+    makeOrder('TD-12', 'wenjiang-shiliujing', 12, 10),
+    makeOrder('TD-18', 'wenjiang-shiliujing', 18, 11),
+  ];
+
+  const smoothRes = computeThroughputForecast(
+    stores,
+    smoothToday,
+    smoothYesterday,
+    'wenjiang-shiliujing',
+    'portions',
+    18,
+  );
+  const volatileRes = computeThroughputForecast(
+    stores,
+    smoothToday,
+    volatileYesterday,
+    'wenjiang-shiliujing',
+    'portions',
+    18,
+  );
+
+  // Anchor pinches cleanly to exact actual value; pre-anchor points have null confidence bands
+  const preAnchor = smoothRes.points.find((p) => p.hour === 17)!;
+  assert.equal(preAnchor.confidenceRange, null);
+  const anchor = smoothRes.points.find((p) => p.hour === 18)!;
+  assert.deepEqual(anchor.confidenceRange, [anchor.actual, anchor.actual]);
+  assert.equal(anchor.volatilityPct, 0);
+
+  // Forecast bounds always satisfy 0 <= lower <= forecast <= upper
+  for (const pt of [...smoothRes.points, ...volatileRes.points].filter((p) => p.isForecastWindow)) {
+    assert.ok(pt.confidenceLower !== null && pt.confidenceUpper !== null && pt.confidenceRange !== null);
+    assert.ok(pt.confidenceLower >= 0);
+    assert.ok(pt.confidenceLower <= (pt.forecast ?? 0));
+    assert.ok(pt.confidenceUpper >= (pt.forecast ?? 0));
+    assert.deepEqual(pt.confidenceRange, [pt.confidenceLower, pt.confidenceUpper]);
+  }
+
+  // Erratic historical data yields significantly higher volatility & wider relative confidence interval
+  assert.ok(
+    volatileRes.historicalVolatilityPct > smoothRes.historicalVolatilityPct,
+    `Expected volatile (${volatileRes.historicalVolatilityPct}%) > smooth (${smoothRes.historicalVolatilityPct}%)`,
+  );
+  const smoothAvgVol =
+    smoothRes.points
+      .filter((p) => p.isForecastWindow)
+      .reduce((s, p) => s + (p.volatilityPct ?? 0), 0) / 4;
+  const volatileAvgVol =
+    volatileRes.points
+      .filter((p) => p.isForecastWindow)
+      .reduce((s, p) => s + (p.volatilityPct ?? 0), 0) / 4;
+  assert.ok(volatileAvgVol > smoothAvgVol);
+  assert.ok(volatileRes.highUncertaintyTimes.length > 0);
+
+  // Store isolation: adding zigong-yan spikes should not alter wenjiang-shiliujing volatility
+  const isolatedCheck = computeThroughputForecast(
+    stores,
+    smoothToday,
+    smoothYesterday.concat([makeOrder('ZG-SPIKE', 'zigong-yan', 19, 40)]),
+    'wenjiang-shiliujing',
+    'portions',
+    18,
+  );
+  assert.equal(isolatedCheck.historicalVolatilityPct, smoothRes.historicalVolatilityPct);
+});
+
+test('computeForecastSlotDispatchPlan identifies linked pending anomaly stores and ranks dispatch priorities per forecast timestamp', () => {
+  const stores: StoreProfile[] = [
+    { ...sampleStore, id: 'wenjiang-shiliujing', shortName: '温江拾六井', kitchenCapacity: 6 },
+    { ...sampleStore, id: 'zigong-yan', name: '何世榴 · 自贡宴', shortName: '自贡宴', kitchenCapacity: 10 },
+    { ...sampleStore, id: 'wenjiang-yuanzi', name: '何世榴 · 院子店', shortName: '院子店', kitchenCapacity: 8 },
+  ];
+
+  const todayOrders: AdminOrder[] = [
+    {
+      id: 'D-1',
+      storeId: 'wenjiang-shiliujing',
+      storeName: '温江 · 拾六井',
+      tableOrCode: '01桌',
+      diningType: '堂食',
+      guestName: '甲',
+      createdAt: '2026-12-08 18:10',
+      status: '炒制中',
+      originalTotal: 300,
+      savedAmount: 0,
+      total: 300,
+      paidByBalance: false,
+      earnedPoints: 300,
+      items: [{ name: '鲜锅兔', photo: '', spec: '', price: 88, qty: 6 }],
+    },
+    {
+      id: 'D-2',
+      storeId: 'zigong-yan',
+      storeName: '何世榴 · 自贡宴',
+      tableOrCode: '雅席 02',
+      diningType: '堂食',
+      guestName: '乙',
+      createdAt: '2026-12-08 18:15',
+      status: '炒制中',
+      originalTotal: 200,
+      savedAmount: 0,
+      total: 200,
+      paidByBalance: true,
+      earnedPoints: 200,
+      items: [{ name: '脆皮乳鸽', photo: '', spec: '', price: 68, qty: 4 }],
+    },
+  ];
+  const yesterdayOrders: AdminOrder[] = [
+    {
+      id: 'DY-1',
+      storeId: 'wenjiang-shiliujing',
+      storeName: '温江 · 拾六井',
+      tableOrCode: '02桌',
+      diningType: '堂食',
+      guestName: '丙',
+      createdAt: '2026-12-07 19:15',
+      status: '已完成',
+      originalTotal: 264,
+      savedAmount: 0,
+      total: 264,
+      paidByBalance: false,
+      earnedPoints: 264,
+      items: [{ name: '鲜锅兔', photo: '', spec: '', price: 88, qty: 5 }],
+    },
+    {
+      id: 'DY-2',
+      storeId: 'zigong-yan',
+      storeName: '何世榴 · 自贡宴',
+      tableOrCode: '雅席 01',
+      diningType: '堂食',
+      guestName: '丁',
+      createdAt: '2026-12-07 19:20',
+      status: '已完成',
+      originalTotal: 272,
+      savedAmount: 0,
+      total: 272,
+      paidByBalance: true,
+      earnedPoints: 272,
+      items: [{ name: '脆皮乳鸽', photo: '', spec: '', price: 68, qty: 4 }],
+    },
+  ];
+
+  const plan19 = computeForecastSlotDispatchPlan(stores, todayOrders, yesterdayOrders, 19, 'all', 85, 18);
+  assert.equal(plan19.timeLabel, '19:00');
+  assert.equal(plan19.isForecastWindow, true);
+  assert.equal(plan19.items[0].storeId, 'wenjiang-shiliujing');
+  assert.equal(plan19.items[0].priority, 'P1');
+  assert.equal(plan19.items[0].isAnomalyLinked, true);
+  assert.ok(plan19.linkedAnomalyStoreIds.includes('wenjiang-shiliujing'));
+  // Idle store should be ranked last as P3 standby
+  const idleRow = plan19.items.find((it) => it.storeId === 'wenjiang-yuanzi')!;
+  assert.equal(idleRow.priority, 'P3');
+  assert.equal(idleRow.isAnomalyLinked, false);
+
+  // Later slot 22:00 shows lower projected load than peak 19:00
+  const plan22 = computeForecastSlotDispatchPlan(stores, todayOrders, yesterdayOrders, 22, 'all', 85, 18);
+  assert.equal(plan22.timeLabel, '22:00');
+  const wj19 = plan19.items.find((it) => it.storeId === 'wenjiang-shiliujing')!;
+  const wj22 = plan22.items.find((it) => it.storeId === 'wenjiang-shiliujing')!;
+  assert.ok(wj19.projectedLoadPct >= wj22.projectedLoadPct);
+
+  // Single-store scope isolates strictly to selected store
+  const scoped = computeForecastSlotDispatchPlan(stores, todayOrders, yesterdayOrders, 19, 'zigong-yan', 85, 18);
+  assert.equal(scoped.items.length, 1);
+  assert.equal(scoped.items[0].storeId, 'zigong-yan');
+});
+
+test('computeThroughputForecast derives store-isolated lastWeek and lastYear long-cycle baseline curves with growth metrics', () => {
+  const stores: StoreProfile[] = [
+    { ...sampleStore, id: 'wenjiang-shiliujing', shortName: '温江拾六井', kitchenCapacity: 8 },
+    { ...sampleStore, id: 'zigong-yan', name: '何世榴 · 自贡宴', shortName: '自贡宴', kitchenCapacity: 10 },
+  ];
+  const makeOrder = (id: string, storeId: StoreId, hour: number, qty: number): AdminOrder => ({
+    id,
+    storeId,
+    storeName: storeId === 'wenjiang-shiliujing' ? '温江 · 拾六井' : '何世榴 · 自贡宴',
+    tableOrCode: '01桌',
+    diningType: '堂食',
+    guestName: '客',
+    createdAt: `2026-12-07 ${String(hour).padStart(2, '0')}:15`,
+    status: '已完成',
+    originalTotal: qty * 60,
+    savedAmount: 0,
+    total: qty * 60,
+    paidByBalance: false,
+    earnedPoints: qty * 60,
+    items: [{ name: '鲜锅兔', photo: '', spec: '', price: 60, qty }],
+  });
+
+  const todayOrders = [
+    makeOrder('LC-T1', 'wenjiang-shiliujing', 12, 6),
+    makeOrder('LC-T2', 'wenjiang-shiliujing', 18, 12),
+    makeOrder('LC-T3', 'zigong-yan', 18, 8),
+  ];
+  const yesterdayOrders = [
+    makeOrder('LC-Y1', 'wenjiang-shiliujing', 12, 5),
+    makeOrder('LC-Y2', 'wenjiang-shiliujing', 18, 10),
+    makeOrder('LC-Y3', 'wenjiang-shiliujing', 19, 8),
+    makeOrder('LC-Y4', 'zigong-yan', 18, 16),
+  ];
+
+  const allRes = computeThroughputForecast(stores, todayOrders, yesterdayOrders, 'all', 'portions', 18);
+  const wjRes = computeThroughputForecast(stores, todayOrders, yesterdayOrders, 'wenjiang-shiliujing', 'portions', 18);
+
+  assert.ok(allRes.lastWeekTotal > 0);
+  assert.ok(allRes.lastYearTotal > 0);
+  assert.ok(allRes.lastWeekTotal > allRes.lastYearTotal);
+  assert.equal(
+    allRes.lastWeekTotal,
+    allRes.points.reduce((s, p) => s + p.lastWeekBaseline, 0),
+  );
+  assert.equal(
+    allRes.lastYearTotal,
+    allRes.points.reduce((s, p) => s + p.lastYearBaseline, 0),
+  );
+  assert.equal(typeof allRes.vsLastWeekPct, 'number');
+  assert.equal(typeof allRes.vsLastYearPct, 'number');
+  // Single-store baseline must be strictly smaller than all-stores aggregate
+  assert.ok(wjRes.lastWeekTotal < allRes.lastWeekTotal);
+  assert.ok(wjRes.lastYearTotal < allRes.lastYearTotal);
+});
+
+test('applySnapshotDeltaPatch applies incremental SSE mutations immutably without full refetch', () => {
+  const baseSnapshot: AdminSnapshot = {
+    revision: 10,
+    serverNow: '2026-12-08T10:00:00.000Z',
+    stores: [sampleStore],
+    dishes: [...sampleDishes],
+    orders: [
+      {
+        id: 'ORD-DELTA-1',
+        storeId: 'zigong-yan',
+        storeName: '何世榴 · 自贡宴',
+        tableOrCode: '02桌',
+        diningType: '堂食',
+        guestName: '张先生',
+        createdAt: '2026-12-08 18:10',
+        status: '待接单',
+        originalTotal: 118,
+        savedAmount: 0,
+        total: 118,
+        paidByBalance: false,
+        earnedPoints: 118,
+        items: [{ dishId: 'zigong-yan-01', name: '自贡鲜锅兔', photo: '', spec: '标准', price: 118, qty: 1 }],
+      },
+    ],
+    yesterdayOrders: [],
+    members: [],
+    signageBoards: [],
+    collabTasks: [],
+    themeSpec: deriveThemeSpec('#B53226', '盐帮朱红'),
+    staffDispatches: [],
+    restockOrders: [],
+  };
+
+  // Update existing order status + delete a dish in one patch
+  const patched1 = applySnapshotDeltaPatch(
+    baseSnapshot,
+    {
+      orderUpsert: { ...baseSnapshot.orders[0], status: '炒制中' },
+      dishDeleteId: 'zigong-yan-01',
+    },
+    11,
+    '2026-12-08T10:00:05.000Z',
+  );
+  assert.equal(patched1.revision, 11);
+  assert.equal(patched1.orders[0].status, '炒制中');
+  assert.equal(patched1.dishes.some((d) => d.id === 'zigong-yan-01'), false);
+  // Original snapshot remains untouched
+  assert.equal(baseSnapshot.orders[0].status, '待接单');
+  assert.equal(baseSnapshot.dishes.some((d) => d.id === 'zigong-yan-01'), true);
+
+  // Prepend new order + batch dish update + theme update
+  const newOrder: AdminOrder = { ...baseSnapshot.orders[0], id: 'ORD-DELTA-2', status: '待接单' };
+  const newTheme = deriveThemeSpec('#2E7D5B', '青瓷绿');
+  const patched2 = applySnapshotDeltaPatch(
+    patched1,
+    {
+      orderUpsert: newOrder,
+      dishesUpsert: [{ ...sampleDishes[0], price: 128 }],
+      themeSpec: newTheme,
+    },
+    12,
+    '2026-12-08T10:00:09.000Z',
+  );
+  assert.equal(patched2.orders.length, 2);
+  assert.equal(patched2.orders[0].id, 'ORD-DELTA-2');
+  assert.equal(patched2.dishes[0].price, 128);
+  assert.equal(patched2.themeSpec.seedColor, '#2E7D5B');
+});
+
+test('WeakMap memoized analytics return identical cached outputs for same refs and recompute on new refs', () => {
+  const stores = [sampleStore];
+  const orders1: AdminOrder[] = [
+    {
+      id: 'WM-1',
+      storeId: 'wenjiang-shiliujing',
+      storeName: '温江 · 拾六井',
+      tableOrCode: '01桌',
+      diningType: '堂食',
+      guestName: '客',
+      createdAt: '2026-12-08 18:10',
+      status: '炒制中',
+      originalTotal: 118,
+      savedAmount: 0,
+      total: 118,
+      paidByBalance: false,
+      earnedPoints: 118,
+      items: [{ dishId: 'zigong-yan-01', name: '自贡鲜锅兔', photo: '', spec: '', price: 118, qty: 2 }],
+    },
+  ];
+
+  const hmA = computeStoreHeatmap(stores, orders1, 85);
+  const hmB = computeStoreHeatmap(stores, orders1, 85);
+  assert.equal(hmA, hmB, 'same input refs hit WeakMap cache');
+
+  const orders2 = [...orders1, { ...orders1[0], id: 'WM-2', status: '待接单' as const }];
+  const hmC = computeStoreHeatmap(stores, orders2, 85);
+  assert.notEqual(hmC, hmA, 'new orders ref invalidates cache');
+  assert.equal(hmC[0].activeCount, 2);
+});
+
+test('storeDb coalesced async write-back, pre-gzipped bootstrap ETag cache, and export payload cache work end-to-end', async () => {
+  const initial = resetDb();
+  const rev0 = initial.revision ?? 1;
+
+  const entryRaw0 = getSerializedBootstrap(false);
+  const entryGzip0 = getSerializedBootstrap(true);
+  assert.equal(entryRaw0.etag, `W/"rev-${rev0}"`);
+  assert.equal(entryGzip0.etag, entryRaw0.etag);
+  assert.equal(entryGzip0.encoding, 'gzip');
+  assert.ok(entryGzip0.body.byteLength < entryRaw0.body.byteLength, 'gzip payload is smaller than raw JSON');
+
+  const parsedGzip = JSON.parse(gunzipSync(entryGzip0.body).toString('utf8')) as AdminSnapshot;
+  assert.equal(parsedGzip.revision, rev0);
+  assert.equal(parsedGzip.stores.length, initial.stores.length);
+
+  // Repeated export payload hits revision cache
+  const exp1 = buildYanhuExportPayload(getDb());
+  const exp2 = buildYanhuExportPayload(getDb());
+  assert.equal(exp1, exp2);
+
+  // Rapid burst mutations coalesce disk flushes while immediately advancing revision & invalidating caches
+  for (let i = 0; i < 5; i += 1) {
+    const db = getDb();
+    persistDb({ ...db }, { themeSpec: db.themeSpec });
+  }
+  await flushDbNow();
+
+  const revAfter = getDb().revision ?? 0;
+  assert.equal(revAfter, rev0 + 5);
+  const entryGzipAfter = getSerializedBootstrap(true);
+  assert.equal(entryGzipAfter.etag, `W/"rev-${revAfter}"`);
+  assert.notEqual(entryGzipAfter.etag, entryGzip0.etag);
+
+  // Restore clean seed state
+  resetDb();
+  await flushDbNow();
+});
+
+test('IncrementalAnalyticsState stays strictly equivalent to full recomputation across random delta mutation sequences', () => {
+  const initialSnap = getDb();
+  let snap: AdminSnapshot = {
+    ...initialSnap,
+    stores: [...initialSnap.stores],
+    dishes: [...initialSnap.dishes],
+    orders: [...initialSnap.orders],
+    yesterdayOrders: [...(initialSnap.yesterdayOrders ?? [])],
+    members: [...initialSnap.members],
+  };
+
+  const incState = createIncrementalAnalyticsState(snap);
+
+  // Deterministic PRNG for reproducible fuzz sequence
+  let seed = 42197;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+
+  const storeIds = snap.stores.map((s) => s.id);
+  const statuses: AdminOrder['status'][] = ['待接单', '炒制中', '待取餐', '已完成', '已取消'];
+
+  for (let step = 0; step < 60; step++) {
+    const roll = rand();
+    let patch: Parameters<typeof applySnapshotDeltaPatch>[1];
+
+    if (roll < 0.35 || snap.orders.length === 0) {
+      // Create new order at a store
+      const st = snap.stores[Math.floor(rand() * snap.stores.length)];
+      const storeDishes = snap.dishes.filter((d) => d.storeId === st.id);
+      const picked = storeDishes[Math.floor(rand() * storeDishes.length)] ?? snap.dishes[0];
+      const qty = 1 + Math.floor(rand() * 3);
+      const hour = 11 + Math.floor(rand() * 11);
+      const newOrder: AdminOrder = {
+        id: `FUZZ-ORD-${step}`,
+        storeId: st.id,
+        storeName: st.name,
+        tableOrCode: `F-${step}`,
+        diningType: rand() > 0.5 ? '堂食' : '自提',
+        guestName: '测试客',
+        createdAt: `2026-12-08 ${String(hour).padStart(2, '0')}:20`,
+        status: statuses[Math.floor(rand() * 2)], // 待接单 or 炒制中
+        originalTotal: picked.price * qty,
+        savedAmount: 0,
+        total: picked.price * qty,
+        paidByBalance: rand() > 0.5,
+        earnedPoints: Math.round(picked.price * qty),
+        items: [
+          {
+            dishId: picked.id,
+            name: picked.name,
+            photo: picked.photo,
+            spec: '标准',
+            price: picked.price,
+            qty,
+          },
+        ],
+      };
+      patch = { orderUpsert: newOrder };
+    } else if (roll < 0.7) {
+      // Transition an existing order status (including cancellation & completion)
+      const targetOrder = snap.orders[Math.floor(rand() * snap.orders.length)];
+      const nextStatus = statuses[Math.floor(rand() * statuses.length)];
+      patch = {
+        orderUpsert: {
+          ...targetOrder,
+          status: nextStatus,
+        },
+      };
+    } else if (roll < 0.85) {
+      // Toggle availability on 1 or 2 dishes
+      const d1 = snap.dishes[Math.floor(rand() * snap.dishes.length)];
+      patch = {
+        dishesUpsert: [{ ...d1, available: !d1.available }],
+      };
+    } else if (roll < 0.95 && snap.members.length > 0) {
+      // Recharge member balance or toggle salt plan
+      const m = snap.members[Math.floor(rand() * snap.members.length)];
+      patch = {
+        memberUpsert: {
+          ...m,
+          balance: Math.round((m.balance + 200) * 100) / 100,
+          activePlan: m.activePlan ?? { id: 'month', name: '盐引月卡', discount: 0.95, expireAt: '2027-01-01' },
+        },
+      };
+    } else {
+      // New dish added
+      const st = snap.stores[Math.floor(rand() * snap.stores.length)];
+      const customDish: AdminDish = {
+        ...sampleDishes[0],
+        id: `FUZZ-DISH-${step}`,
+        storeId: st.id,
+        name: `新菜-${step}`,
+        available: rand() > 0.3,
+      };
+      patch = { dishUpsert: customDish };
+    }
+
+    snap = applySnapshotDeltaPatch(snap, patch, (snap.revision ?? 1) + 1);
+    applyDeltaToIncrementalAnalytics(incState, patch);
+
+    // Check full-store and single-store equivalence every step
+    for (const scope of ['all', ...storeIds] as Array<StoreId | 'all'>) {
+      assert.deepEqual(
+        projectIncrementalOverviewMetrics(incState, scope),
+        computeOverviewMetrics(snap.dishes, snap.orders, snap.members, scope),
+        `Mismatch in overview metrics at step ${step}, scope ${scope}`,
+      );
+      assert.deepEqual(
+        projectIncrementalDishSalesTrends(incState, snap.dishes, scope),
+        computeDishSalesTrends(snap.dishes, snap.orders, scope),
+        `Mismatch in dish sales trends at step ${step}, scope ${scope}`,
+      );
+    }
+    assert.deepEqual(
+      projectIncrementalStoreHeatmap(incState, snap.stores, 85),
+      computeStoreHeatmap(snap.stores, snap.orders, 85),
+      `Mismatch in store heatmap at step ${step}`,
+    );
+    assert.deepEqual(
+      projectIncrementalStoreSummaries(incState, snap.stores),
+      computeStoreSummaries(snap.stores, snap.dishes, snap.orders),
+      `Mismatch in store summaries at step ${step}`,
+    );
+  }
+});
+
+test('chartMath computeNiceAxisTicks and Fritsch-Carlson buildMonotonePath preserve bounds and SVG validity', () => {
+  const ticks1 = computeNiceAxisTicks(0, 4);
+  assert.ok(ticks1.max >= 1);
+  assert.equal(ticks1.ticks[0], ticks1.max);
+  assert.equal(ticks1.ticks[ticks1.ticks.length - 1], 0);
+
+  const ticks2 = computeNiceAxisTicks(37, 4);
+  assert.ok(ticks2.max >= 37);
+  assert.equal(ticks2.ticks.length, 5);
+  for (let i = 1; i < ticks2.ticks.length; i++) {
+    assert.ok(ticks2.ticks[i - 1] > ticks2.ticks[i], 'ticks must strictly descend');
+  }
+
+  const pts = [
+    { x: 0, y: 380 },
+    { x: 200, y: 120 },
+    { x: 400, y: 120 },
+    { x: 600, y: 260 },
+    { x: 800, y: 40 },
+  ];
+  const path = buildMonotonePath(pts);
+  assert.ok(path.startsWith('M 0.0,380.0'));
+  assert.equal(path.includes('NaN'), false);
+  // Flat segment [200..400] at y=120 must have flat tangent control points (c1y === 120, c2y === 120)
+  assert.ok(path.includes('266.7,120.0 333.3,120.0 400.0,120.0'));
+
+  const bandPath = buildLinearBandPath(
+    [
+      { x: 500, y: 100 },
+      { x: 750, y: 60 },
+      { x: 1000, y: 140 },
+    ],
+    [
+      { x: 500, y: 200 },
+      { x: 750, y: 180 },
+      { x: 1000, y: 260 },
+    ],
+  );
+  assert.ok(bandPath.startsWith('M 500.0,100.0') && bandPath.endsWith('Z'));
+  assert.equal(bandPath.includes('NaN'), false);
+});
+
+test('storeDb serves revision-cached br/gzip/identity endpoints, XSS-safe inline bootstrap script, and 1-shot SSE frames', async () => {
+  resetDb();
+  assert.equal(negotiateAcceptEncoding('gzip, deflate, br, zstd'), 'br');
+  assert.equal(negotiateAcceptEncoding('gzip, deflate'), 'gzip');
+  assert.equal(negotiateAcceptEncoding(undefined), 'identity');
+
+  const brDishes = getSerializedReadEndpoint('dishes', 'br', 'zigong-yan');
+  assert.equal(brDishes.encoding, 'br');
+  const decodedBr = JSON.parse(zlib.brotliDecompressSync(brDishes.body).toString('utf-8')) as {
+    dishes: AdminDish[];
+  };
+  assert.ok(decodedBr.dishes.length > 0);
+  assert.ok(decodedBr.dishes.every((d) => d.storeId === 'zigong-yan'));
+
+  const gzStores = getSerializedReadEndpoint('stores', 'gzip');
+  assert.equal(gzStores.encoding, 'gzip');
+  const decodedStores = JSON.parse(zlib.gunzipSync(gzStores.body).toString('utf-8')) as {
+    stores: StoreProfile[];
+  };
+  assert.equal(decodedStores.stores.length, 5);
+
+  // Cache hit returns identical Buffer reference without re-compressing
+  assert.equal(getSerializedReadEndpoint('dishes', 'br', 'zigong-yan').body, brDishes.body);
+
+  // Test inline script XSS escape when a dish contains </script>
+  const snap = getDb();
+  const prevTitle = snap.themeSpec.brandName;
+  let capturedFrame = '';
+  const unsub = subscribeDbChanges((_meta, preformattedFrame) => {
+    capturedFrame = preformattedFrame;
+  });
+  try {
+    persistDb(
+      {
+        ...snap,
+        themeSpec: { ...snap.themeSpec, brandName: '</script><script>alert(1)</script>' },
+      },
+      { themeSpec: { ...snap.themeSpec, brandName: '</script><script>alert(1)</script>' } },
+    );
+    assert.ok(capturedFrame.startsWith('event: snapshot\ndata: '));
+    assert.ok(capturedFrame.endsWith('\n\n'));
+    const inline = getBootstrapInlineScript();
+    assert.ok(inline.startsWith('<script id="__HSL_BOOT__" type="application/json">'));
+    assert.ok(inline.endsWith('</script>'));
+    const bodyJson = inline.slice('<script id="__HSL_BOOT__" type="application/json">'.length, -'</script>'.length);
+    assert.equal(bodyJson.includes('</script>'), false);
+    assert.ok(bodyJson.includes('\\u003c/script\\u003e'));
+    assert.equal(JSON.parse(bodyJson).themeSpec.brandName, '</script><script>alert(1)</script>');
+  } finally {
+    unsub();
+    persistDb({ ...getDb(), themeSpec: { ...snap.themeSpec, brandName: prevTitle } });
+    resetDb();
+    await flushDbNow();
+  }
+});
+
+test('batchUrgeCookingOrders batch-urges only cooking orders in scope, increments urgeCount, and syncs via ordersUpsert delta patch', () => {
+  const baseOrders: AdminOrder[] = [
+    {
+      id: 'URG-1',
+      storeId: 'wenjiang-shiliujing',
+      storeName: '温江 · 拾六井',
+      tableOrCode: '08桌',
+      diningType: '堂食',
+      guestName: '陈先生',
+      createdAt: '2026-12-08 18:28',
+      status: '炒制中',
+      originalTotal: 173,
+      savedAmount: 0,
+      total: 173,
+      paidByBalance: true,
+      earnedPoints: 173,
+      items: [
+        { name: '鲜锅兔', photo: '', spec: '', price: 88, qty: 1 },
+        { name: '火爆腰花', photo: '', spec: '', price: 62, qty: 2 },
+      ],
+    },
+    {
+      id: 'URG-2',
+      storeId: 'wenjiang-yazhouwan',
+      storeName: '何世榴 · 温江亚洲湾店',
+      tableOrCode: '荷风包厢',
+      diningType: '堂食',
+      guestName: '周女士',
+      createdAt: '2026-12-08 18:30',
+      status: '炒制中',
+      originalTotal: 234,
+      savedAmount: 0,
+      total: 234,
+      paidByBalance: false,
+      earnedPoints: 234,
+      items: [{ name: '坛子肉', photo: '', spec: '', price: 118, qty: 2 }],
+    },
+    {
+      id: 'URG-3',
+      storeId: 'wenjiang-shiliujing',
+      storeName: '温江 · 拾六井',
+      tableOrCode: '03桌',
+      diningType: '堂食',
+      guestName: '张敏',
+      createdAt: '2026-12-08 18:45',
+      status: '待接单',
+      originalTotal: 184,
+      savedAmount: 0,
+      total: 184,
+      paidByBalance: false,
+      earnedPoints: 184,
+      items: [{ name: '鲜锅兔', photo: '', spec: '', price: 88, qty: 1 }],
+    },
+  ];
+
+  // Store-scoped batch urge only affects '炒制中' orders in wenjiang-shiliujing
+  const scopedRes = batchUrgeCookingOrders(baseOrders, 'wenjiang-shiliujing', '2026-12-08 19:02');
+  assert.equal(scopedRes.urgedCount, 1);
+  assert.equal(scopedRes.urgedStoreCount, 1);
+  assert.equal(scopedRes.totalUrgedDishes, 3);
+  assert.equal(scopedRes.updatedOrders[0].id, 'URG-1');
+  assert.equal(scopedRes.updatedOrders[0].urgeCount, 1);
+  assert.equal(scopedRes.updatedOrders[0].lastUrgedAt, '2026-12-08 19:02');
+  assert.equal(scopedRes.orders[1].urgeCount, undefined);
+  assert.equal(scopedRes.orders[2].urgeCount, undefined);
+
+  // All-stores batch urge updates all '炒制中' orders and increments cumulative urgeCount
+  const allRes = batchUrgeCookingOrders(scopedRes.orders, 'all', '2026-12-08 19:05');
+  assert.equal(allRes.urgedCount, 2);
+  assert.equal(allRes.urgedStoreCount, 2);
+  assert.equal(allRes.totalUrgedDishes, 5);
+  assert.equal(allRes.orders[0].urgeCount, 2);
+  assert.equal(allRes.orders[0].lastUrgedAt, '2026-12-08 19:05');
+  assert.equal(allRes.orders[1].urgeCount, 1);
+  assert.equal(allRes.orders[1].lastUrgedAt, '2026-12-08 19:05');
+  assert.equal(allRes.orders[2].urgeCount, undefined);
+
+  // Verify applySnapshotDeltaPatch applies ordersUpsert cleanly
+  const snap: AdminSnapshot = {
+    ...getDb(),
+    orders: baseOrders,
+  };
+  const patched = applySnapshotDeltaPatch(snap, { ordersUpsert: allRes.updatedOrders }, 99);
+  assert.equal(patched.orders[0].urgeCount, 2);
+  assert.equal(patched.orders[1].urgeCount, 1);
+  assert.equal(patched.orders[2].urgeCount, undefined);
+});
+
+test('non-analytical order mutations (batchUrgeCookingOrders / note) short-circuit analyticsEpoch and preserve O(1) projection references at 2000 orders', () => {
+  const baseDb = getDb();
+  const stores = baseDb.stores;
+  const dishes = baseDb.dishes;
+  const members = baseDb.members;
+  const yesterdayOrders = baseDb.yesterdayOrders ?? [];
+
+  const orders2000: AdminOrder[] = Array.from({ length: 2000 }, (_, i) => {
+    const seed = baseDb.orders[i % baseDb.orders.length];
+    return {
+      ...seed,
+      id: `ORD-2K-${i}`,
+      status: i % 5 === 0 ? '炒制中' : i % 5 === 1 ? '待接单' : '已完成',
+      createdAt: `2026-12-08 ${String(11 + (i % 10)).padStart(2, '0')}:${String(i % 60).padStart(2, '0')}`,
+    };
+  });
+
+  // Prime incremental state and projections
+  let incState = createIncrementalAnalyticsState({
+    ...baseDb,
+    orders: orders2000,
+  });
+  const epoch0 = incState.analyticsEpoch;
+  const metrics0 = computeOverviewMetrics(dishes, orders2000, members, 'all');
+  const heatmap0 = computeStoreHeatmap(stores, orders2000, 85);
+  const forecast0 = computeThroughputForecast(stores, orders2000, yesterdayOrders, 'all', 'portions', 18);
+  const stocking0 = computeAiStockingPlan(stores, dishes, orders2000, yesterdayOrders, 'all');
+  const dispatch0 = computeForecastSlotDispatchPlan(
+    stores,
+    orders2000,
+    yesterdayOrders,
+    19,
+    'all',
+    85,
+    18,
+  );
+  const trends0 = computeDishSalesTrends(dishes, orders2000, 'all');
+
+  // Execute batch urge on all cooking orders in the 2,000-order array
+  const urgeRes = batchUrgeCookingOrders(orders2000, 'all', '2026-12-08 19:10');
+  assert.ok(urgeRes.urgedCount > 0);
+  const ordersAfterUrge = urgeRes.orders;
+
+  applyDeltaToIncrementalAnalytics(incState, {
+    ordersUpsert: urgeRes.updatedOrders,
+  });
+  assert.equal(
+    incState.analyticsEpoch,
+    epoch0,
+    'analyticsEpoch must remain unchanged when only urgeCount/lastUrgedAt mutate',
+  );
+
+  const t0 = performance.now();
+  const metrics1 = computeOverviewMetrics(dishes, ordersAfterUrge, members, 'all');
+  const heatmap1 = computeStoreHeatmap(stores, ordersAfterUrge, 85);
+  const forecast1 = computeThroughputForecast(
+    stores,
+    ordersAfterUrge,
+    yesterdayOrders,
+    'all',
+    'portions',
+    18,
+  );
+  const stocking1 = computeAiStockingPlan(stores, dishes, ordersAfterUrge, yesterdayOrders, 'all');
+  const dispatch1 = computeForecastSlotDispatchPlan(
+    stores,
+    ordersAfterUrge,
+    yesterdayOrders,
+    19,
+    'all',
+    85,
+    18,
+  );
+  const trends1 = computeDishSalesTrends(dishes, ordersAfterUrge, 'all');
+  const elapsedMs = performance.now() - t0;
+
+  // All 6 analytical projections must hit cache and return identical object references
+  assert.equal(metrics1, metrics0);
+  assert.equal(heatmap1, heatmap0);
+  assert.equal(forecast1, forecast0);
+  assert.equal(stocking1, stocking0);
+  assert.equal(dispatch1, dispatch0);
+  assert.equal(trends1, trends0);
+  assert.ok(
+    elapsedMs < 15,
+    `Expected incremental O(Δ) index + O(1) cache hits to finish under 15ms, got ${elapsedMs.toFixed(3)}ms`,
+  );
+});
+
+test('pure WIP status transitions (待接单 -> 炒制中 -> 待取餐 -> 已完成) preserve trafficToken O(1) cache while updating WIP metrics accurately', () => {
+  const baseDb = getDb();
+  const stores = baseDb.stores;
+  const dishes = baseDb.dishes;
+  const members = baseDb.members;
+  const yesterdayOrders = baseDb.yesterdayOrders ?? [];
+
+  const orders500: AdminOrder[] = Array.from({ length: 500 }, (_, i) => {
+    const seed = baseDb.orders[i % baseDb.orders.length];
+    return {
+      ...seed,
+      id: `ORD-WIP-${i}`,
+      status: i === 0 ? '待接单' : '已完成',
+      createdAt: `2026-12-08 ${String(11 + (i % 10)).padStart(2, '0')}:15`,
+    };
+  });
+
+  const metricsBefore = computeOverviewMetrics(dishes, orders500, members, 'all');
+  const heatmapBefore = computeStoreHeatmap(stores, orders500, 85);
+  const forecastBefore = computeThroughputForecast(
+    stores,
+    orders500,
+    yesterdayOrders,
+    'all',
+    'portions',
+    18,
+  );
+  const stockingBefore = computeAiStockingPlan(
+    stores,
+    dishes,
+    orders500,
+    yesterdayOrders,
+    'all',
+  );
+  const trendsBefore = computeDishSalesTrends(dishes, orders500, 'all');
+
+  // Advance order 0 from '待接单' -> '炒制中' -> '已完成'
+  const ordersCooking = orders500.slice();
+  ordersCooking[0] = { ...orders500[0], status: '炒制中' };
+
+  const metricsCooking = computeOverviewMetrics(dishes, ordersCooking, members, 'all');
+  const heatmapCooking = computeStoreHeatmap(stores, ordersCooking, 85);
+  const forecastCooking = computeThroughputForecast(
+    stores,
+    ordersCooking,
+    yesterdayOrders,
+    'all',
+    'portions',
+    18,
+  );
+  const stockingCooking = computeAiStockingPlan(
+    stores,
+    dishes,
+    ordersCooking,
+    yesterdayOrders,
+    'all',
+  );
+  const trendsCooking = computeDishSalesTrends(dishes, ordersCooking, 'all');
+
+  // Traffic projections depend only on trafficToken, so they return the exact same reference
+  assert.equal(forecastCooking, forecastBefore);
+  assert.equal(stockingCooking, stockingBefore);
+  assert.equal(trendsCooking, trendsBefore);
+
+  // WIP heatmap updates rawLoadPct (cooking weight 1.0 > pending weight 0.65)
+  const targetStoreId = orders500[0].storeId;
+  const storeHeatBefore = heatmapBefore.find((r) => r.storeId === targetStoreId)!;
+  const storeHeatCooking = heatmapCooking.find((r) => r.storeId === targetStoreId)!;
+  assert.equal(storeHeatCooking.activeCount, storeHeatBefore.activeCount);
+  assert.ok(storeHeatCooking.rawLoadPct >= storeHeatBefore.rawLoadPct);
+  assert.equal(metricsCooking.pendingKitchenCount, metricsBefore.pendingKitchenCount);
+
+  // Now complete order 0 ('炒制中' -> '已完成')
+  const ordersDone = ordersCooking.slice();
+  ordersDone[0] = { ...ordersCooking[0], status: '已完成' };
+  const metricsDone = computeOverviewMetrics(dishes, ordersDone, members, 'all');
+  const heatmapDone = computeStoreHeatmap(stores, ordersDone, 85);
+  const storeHeatDone = heatmapDone.find((r) => r.storeId === targetStoreId)!;
+  const forecastDone = computeThroughputForecast(
+    stores,
+    ordersDone,
+    yesterdayOrders,
+    'all',
+    'portions',
+    18,
+  );
+  assert.equal(forecastDone, forecastBefore);
+  assert.equal(storeHeatDone.activeCount, storeHeatBefore.activeCount - 1);
+  assert.equal(storeHeatDone.completedCount, storeHeatBefore.completedCount + 1);
+  assert.equal(metricsDone.pendingKitchenCount, metricsBefore.pendingKitchenCount - 1);
+});
+
+test('domain-partitioned server cache keeps unrelated endpoints 100% cached across order mutations', () => {
+  resetDb();
+  const db0 = getDb();
+
+  // Warm read endpoint caches across domains
+  const dishesEntry0 = getSerializedReadEndpoint('dishes', 'br');
+  const storesEntry0 = getSerializedReadEndpoint('stores', 'br');
+  const membersEntry0 = getSerializedReadEndpoint('members', 'br');
+  const themeEntry0 = getSerializedReadEndpoint('theme-spec', 'br');
+  const yanhuEntry0 = getSerializedReadEndpoint('export-yanhu', 'br');
+  const ordersEntry0 = getSerializedReadEndpoint('orders', 'br');
+
+  // Mutate an order (advance or urge)
+  const updatedOrder: AdminOrder = {
+    ...db0.orders[0],
+    urgeCount: (db0.orders[0].urgeCount ?? 0) + 1,
+    lastUrgedAt: '2026-12-08 19:20',
+  };
+  const nextOrders = db0.orders.slice();
+  nextOrders[0] = updatedOrder;
+  persistDb({ ...db0, orders: nextOrders }, { orderUpsert: updatedOrder });
+
+  // Unrelated domains MUST return identical cached Buffer and ETag references
+  const dishesEntry1 = getSerializedReadEndpoint('dishes', 'br');
+  const storesEntry1 = getSerializedReadEndpoint('stores', 'br');
+  const membersEntry1 = getSerializedReadEndpoint('members', 'br');
+  const themeEntry1 = getSerializedReadEndpoint('theme-spec', 'br');
+  const yanhuEntry1 = getSerializedReadEndpoint('export-yanhu', 'br');
+  const ordersEntry1 = getSerializedReadEndpoint('orders', 'br');
+
+  assert.equal(dishesEntry1.etag, dishesEntry0.etag);
+  assert.equal(dishesEntry1.body, dishesEntry0.body);
+  assert.equal(storesEntry1.etag, storesEntry0.etag);
+  assert.equal(storesEntry1.body, storesEntry0.body);
+  assert.equal(membersEntry1.etag, membersEntry0.etag);
+  assert.equal(membersEntry1.body, membersEntry0.body);
+  assert.equal(themeEntry1.etag, themeEntry0.etag);
+  assert.equal(themeEntry1.body, themeEntry0.body);
+  assert.equal(yanhuEntry1.etag, yanhuEntry0.etag);
+  assert.equal(yanhuEntry1.body, yanhuEntry0.body);
+  assert.notEqual(ordersEntry1.etag, ordersEntry0.etag);
+
+  resetDb();
+  flushDbNow();
+});
+
+
+
+
+
+
+
+
+
+

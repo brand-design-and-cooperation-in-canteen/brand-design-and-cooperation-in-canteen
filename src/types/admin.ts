@@ -26,6 +26,7 @@ export interface StoreProfile {
   seedColorName: string;
   dineInOpen: boolean;
   pickupOpen: boolean;
+  kitchenCapacity: number;
 }
 
 export interface AdminDish {
@@ -66,6 +67,7 @@ export interface AdminOrder {
   guestName: string;
   memberId?: string;
   createdAt: string;
+  createdAtIso?: string;
   status: OrderStatus;
   originalTotal: number;
   savedAmount: number;
@@ -74,9 +76,13 @@ export interface AdminOrder {
   earnedPoints: number;
   note?: string;
   acceptedAt?: string;
+  acceptedAtIso?: string;
   readyAt?: string;
   completedAt?: string;
   prepMinutes?: number;
+  demoElapsedMinutes?: number;
+  urgeCount?: number;
+  lastUrgedAt?: string;
   items: OrderItem[];
 }
 
@@ -176,12 +182,85 @@ export interface BrandThemeSpec {
   updatedAt: string;
 }
 
+export interface StaffDispatchRecord {
+  id: string;
+  storeId: StoreId;
+  storeName: string;
+  shortName: string;
+  addedStaff: number;
+  previousCapacity: number;
+  newCapacity: number;
+  note: string;
+  dispatchedAt: string;
+}
+
+export type RestockPriority = 'P1' | 'P2' | 'P3';
+
+export interface RestockOrderItem {
+  storeId: StoreId;
+  storeShortName: string;
+  dishId: string;
+  dishName: string;
+  category: DishCategory;
+  predictedPortions: number;
+  safetyBufferPortions: number;
+  restockQty: number;
+  unitPrice: number;
+  estimatedCost: number;
+  priority: RestockPriority;
+}
+
+export interface RestockOrderRecord {
+  id: string;
+  scopeStoreId: StoreId | 'all';
+  scopeLabel: string;
+  peakTimeLabel: string;
+  peakVolume: number;
+  horizonLabel: string;
+  totalPredictedPortions: number;
+  totalRestockPortions: number;
+  estimatedTotalCost: number;
+  storeCount: number;
+  items: RestockOrderItem[];
+  status: '已下发采购' | '备料中';
+  createdAt: string;
+}
+
 export interface AdminSnapshot {
   stores: StoreProfile[];
   dishes: AdminDish[];
   orders: AdminOrder[];
+  yesterdayOrders?: AdminOrder[];
+  staffDispatches?: StaffDispatchRecord[];
+  restockOrders?: RestockOrderRecord[];
   members: MemberRecord[];
   signageBoards: SignageBoard[];
   collabTasks: CollabTask[];
   themeSpec: BrandThemeSpec;
+  serverNow?: string;
+  revision?: number;
 }
+
+export interface SnapshotDeltaPatch {
+  fullReset?: boolean;
+  storeUpsert?: StoreProfile;
+  staffDispatches?: StaffDispatchRecord[];
+  restockOrders?: RestockOrderRecord[];
+  dishUpsert?: AdminDish;
+  dishesUpsert?: AdminDish[];
+  dishDeleteId?: string;
+  orderUpsert?: AdminOrder;
+  ordersUpsert?: AdminOrder[];
+  memberUpsert?: MemberRecord;
+  signageUpsert?: SignageBoard;
+  collabTaskUpsert?: CollabTask;
+  themeSpec?: BrandThemeSpec;
+}
+
+export interface SseSnapshotEvent {
+  revision: number;
+  prevRevision: number;
+  serverNow: string;
+  patch?: SnapshotDeltaPatch;
+}
+
