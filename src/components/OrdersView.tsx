@@ -1,18 +1,33 @@
-import React, { useMemo, useState } from 'react';
-import { AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, Clock, Flame, Plus, Search, X } from 'lucide-react';
+import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, BellRing, CheckCircle2, ChevronDown, ChevronUp, Clock, Flame, Plus, Search, X } from 'lucide-react';
 import {
+  computeCookingProgress,
   computeOrderStatusDistribution,
   computeStoreEfficiencyInsights,
+  filterOverdueOrdersForStore,
   getNextOrderStatus,
   getOrderActionLabel,
 } from '../lib/adminLogic';
 import type { AdminDish, AdminOrder, OrderStatus, StoreId, StoreProfile } from '../types/admin';
+
+interface BatchUrgeFeedback {
+  urgedCount: number;
+  urgedStoreCount: number;
+  totalUrgedDishes: number;
+  urgedAt: string;
+  orderLabels: string[];
+}
 
 interface OrdersViewProps {
   stores: StoreProfile[];
   dishes: AdminDish[];
   orders: AdminOrder[];
   storeFilter: StoreId | 'all';
+  serverOffsetMs?: number;
+  isActive?: boolean;
+  overdueOnly?: boolean;
+  focusOverdueNonce?: number;
+  onOverdueOnlyChange?: (next: boolean) => void;
   onAdvanceOrder: (orderId: string, nextStatus: OrderStatus) => Promise<void>;
   onCreateOrder: (payload: {
     storeId: StoreId;
@@ -23,9 +38,18 @@ interface OrdersViewProps {
     paidByBalance?: boolean;
     items: { dishId?: string; name: string; photo: string; spec: string; price: number; qty: number }[];
   }) => Promise<void>;
+  onBatchUrgeOrders?: (storeFilter: StoreId | 'all') => Promise<{
+    orders: AdminOrder[];
+    urgedCount: number;
+    urgedStoreCount: number;
+    totalUrgedDishes: number;
+    urgedAt: string;
+  }>;
 }
 
 const STATUS_TABS: ('全部' | OrderStatus)[] = ['全部', '待接单', '炒制中', '待取餐', '已完成', '已取消'];
+
+const ORDER_WINDOW_BATCH_SIZE = 30;
 
 const STATUS_COLOR: Record<OrderStatus, string> = {
   待接单: 'text-[var(--brand-primary)] font-semibold',
@@ -35,20 +59,93 @@ const STATUS_COLOR: Record<OrderStatus, string> = {
   已取消: 'text-[#9A8E80] line-through',
 };
 
-export const OrdersView: React.FC<OrdersViewProps> = ({
+export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
   stores,
   dishes,
   orders,
   storeFilter,
+  serverOffsetMs = 0,
+  isActive = true,
+  overdueOnly = false,
+  focusOverdueNonce = 0,
+  onOverdueOnlyChange,
   onAdvanceOrder,
   onCreateOrder,
+  onBatchUrgeOrders,
 }) => {
   const [statusFilter, setStatusFilter] = useState<'全部' | OrderStatus>('全部');
   const [diningFilter, setDiningFilter] = useState<'全部' | '堂食' | '自提'>('全部');
   const [query, setQuery] = useState('');
+  const deferredQuery = useDeferredValue(query);
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(orders[0]?.id ?? null);
-  const [showNewModal, setShowNewModal] = useState(false);
   const [efficiencyPanelOpen, setEfficiencyPanelOpen] = useState(true);
+  const [showNewModal, setShowNewModal] = useState(false);
+  const [highlightedOrderIds, setHighlightedOrderIds] = useState<string[]>([]);
+  const [urgingBatch, setUrgingBatch] = useState(false);
+  const [urgeFeedback, setUrgeFeedback] = useState<BatchUrgeFeedback | null>(null);
+  const [visibleOrderLimit, setVisibleOrderLimit] = useState(ORDER_WINDOW_BATCH_SIZE);
+  const lastFocusNonceRef = useRef(0);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!isActive) return;
+    setNowMs(Date.now());
+    const tick = () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      setNowMs(Date.now());
+    };
+    const timer = window.setInterval(tick, 15000);
+    const onVisibilityChange = () => {
+      if (typeof document !== 'undefined' && !document.hidden) {
+        setNowMs(Date.now());
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibilityChange);
+    }
+    return () => {
+      window.clearInterval(timer);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+      }
+    };
+  }, [isActive]);
+
+  const alignedNowMs = nowMs + serverOffsetMs;
+
+  useEffect(() => {
+    if (focusOverdueNonce <= 0 || focusOverdueNonce === lastFocusNonceRef.current) return;
+    lastFocusNonceRef.current = focusOverdueNonce;
+    setStatusFilter('全部');
+    setDiningFilter('全部');
+    setQuery('');
+    const overdueMatches = filterOverdueOrdersForStore(
+      orders,
+      storeFilter,
+      Date.now() + serverOffsetMs,
+      dishes,
+    );
+    const targetIds =
+      overdueMatches.length > 0
+        ? overdueMatches.map((o) => o.id)
+        : orders
+            .filter(
+              (o) =>
+                (storeFilter === 'all' || o.storeId === storeFilter) &&
+                (o.status === '炒制中' || o.status === '待接单'),
+            )
+            .map((o) => o.id);
+    setSelectedOrderId(overdueMatches[0]?.id ?? targetIds[0] ?? null);
+    setHighlightedOrderIds(targetIds);
+  }, [focusOverdueNonce, storeFilter, orders, dishes, serverOffsetMs]);
+
+  useEffect(() => {
+    if (highlightedOrderIds.length === 0) return;
+    const timer = window.setTimeout(() => {
+      setHighlightedOrderIds([]);
+    }, 3000);
+    return () => window.clearTimeout(timer);
+  }, [highlightedOrderIds]);
 
   // New order form state
   const [newStoreId, setNewStoreId] = useState<StoreId>(
@@ -62,10 +159,34 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
+  const cookingProgressById = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof computeCookingProgress>>();
+    for (const o of orders) {
+      if (o.status === '炒制中') {
+        map.set(o.id, computeCookingProgress(o, alignedNowMs, dishes));
+      }
+    }
+    return map;
+  }, [orders, alignedNowMs, dishes]);
+
+  const overdueCount = useMemo(
+    () =>
+      orders.filter(
+        (o) =>
+          (storeFilter === 'all' || o.storeId === storeFilter) &&
+          o.status === '炒制中' &&
+          Boolean(cookingProgressById.get(o.id)?.isOverdue),
+      ).length,
+    [orders, storeFilter, cookingProgressById],
+  );
+
   const filteredOrders = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return orders.filter((o) => {
+    const q = deferredQuery.trim().toLowerCase();
+    const list = orders.filter((o) => {
       if (storeFilter !== 'all' && o.storeId !== storeFilter) return false;
+      if (overdueOnly && !(o.status === '炒制中' && Boolean(cookingProgressById.get(o.id)?.isOverdue))) {
+        return false;
+      }
       if (statusFilter !== '全部' && o.status !== statusFilter) return false;
       if (diningFilter !== '全部' && o.diningType !== diningFilter) return false;
       if (!q) return true;
@@ -76,7 +197,35 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
         o.items.some((it) => it.name.toLowerCase().includes(q))
       );
     });
-  }, [orders, storeFilter, statusFilter, diningFilter, query]);
+
+    // EDF urgency ordering inside active '炒制中' tier so most urgent/overdue wok orders surface first
+    const statusWeight: Record<OrderStatus, number> = {
+      待接单: 0,
+      炒制中: 1,
+      待取餐: 2,
+      已完成: 3,
+      已取消: 4,
+    };
+    return [...list].sort((a, b) => {
+      const sw = statusWeight[a.status] - statusWeight[b.status];
+      if (sw !== 0) return sw;
+      if (a.status === '炒制中' && b.status === '炒制中') {
+        const pa = cookingProgressById.get(a.id);
+        const pb = cookingProgressById.get(b.id);
+        if (pa && pb) return pa.slackMinutes - pb.slackMinutes;
+      }
+      return 0;
+    });
+  }, [orders, storeFilter, overdueOnly, statusFilter, diningFilter, deferredQuery, cookingProgressById]);
+
+  useEffect(() => {
+    setVisibleOrderLimit(ORDER_WINDOW_BATCH_SIZE);
+  }, [storeFilter, overdueOnly, statusFilter, diningFilter, deferredQuery]);
+
+  const windowedOrders = useMemo(() => {
+    if (filteredOrders.length <= visibleOrderLimit) return filteredOrders;
+    return filteredOrders.slice(0, visibleOrderLimit);
+  }, [filteredOrders, visibleOrderLimit]);
 
   const selectedOrder =
     filteredOrders.find((o) => o.id === selectedOrderId) ?? filteredOrders[0] ?? null;
@@ -155,8 +304,8 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
   );
 
   const efficiency = useMemo(
-    () => computeStoreEfficiencyInsights(stores, orders),
-    [stores, orders],
+    () => computeStoreEfficiencyInsights(stores, orders, storeFilter, dishes),
+    [stores, orders, storeFilter, dishes],
   );
 
   const activeStoreName = useMemo(() => {
@@ -181,6 +330,30 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
     }
   };
 
+  const handleBatchUrgeCooking = async () => {
+    if (!onBatchUrgeOrders || distribution.cooking === 0 || urgingBatch) return;
+    try {
+      setUrgingBatch(true);
+      const res = await onBatchUrgeOrders(storeFilter);
+      const urgedIds = res.orders.map((o) => o.id);
+      setHighlightedOrderIds(urgedIds);
+      if (urgedIds.length > 0) {
+        setSelectedOrderId(urgedIds[0]);
+      }
+      setUrgeFeedback({
+        urgedCount: res.urgedCount,
+        urgedStoreCount: res.urgedStoreCount,
+        totalUrgedDishes: res.totalUrgedDishes,
+        urgedAt: res.urgedAt,
+        orderLabels: res.orders.map((o) => `${o.tableOrCode}（${o.storeName}）`),
+      });
+    } catch {
+      // Error notice is already surfaced by App handler
+    } finally {
+      setUrgingBatch(false);
+    }
+  };
+
   return (
     <div className="space-y-5">
       {/* Header matching Customer OrdersView motif */}
@@ -195,19 +368,82 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
           alt=""
           className="pointer-events-none select-none absolute -right-4 -top-2 w-28 opacity-[0.14] mix-blend-multiply"
         />
-        <h1 className="font-serif-sc text-xl sm:text-2xl font-bold tracking-[0.06em] text-[#1A1715] relative z-10">
-          订单列表
-        </h1>
-        <button
-          type="button"
-          onClick={handleOpenNewModal}
-          className="craft-press relative z-10 inline-flex items-center gap-1.5 self-start sm:self-auto px-4 py-2 text-xs font-serif-sc font-bold rounded-full yb-btn-vermilion whitespace-nowrap shrink-0"
-        >
-          <Plus className="w-3.5 h-3.5" strokeWidth={2} />
-          补录订单
-        </button>
+        <div className="relative z-10 flex flex-wrap items-center gap-2.5">
+          <h1 className="font-serif-sc text-xl sm:text-2xl font-bold tracking-[0.06em] text-[#1A1715]">
+            订单列表
+          </h1>
+          <span className="px-2.5 py-0.5 rounded-full bg-[#EFE8D8] border border-[#DFD3BD] text-[11px] font-serif-sc font-bold text-[#6E6050]">
+            厨房调度中心
+          </span>
+        </div>
+        <div className="relative z-10 flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          <button
+            type="button"
+            data-testid="batch-urge-cooking-btn"
+            onClick={handleBatchUrgeCooking}
+            disabled={distribution.cooking === 0 || urgingBatch}
+            aria-label={`一键催菜（当前烹饪中 ${distribution.cooking} 单）`}
+            className={`craft-press inline-flex items-center gap-1.5 px-4 py-2 text-xs font-serif-sc font-bold rounded-full border transition whitespace-nowrap shrink-0 ${
+              distribution.cooking > 0
+                ? 'bg-[#B45309] hover:bg-[#92400E] text-[#FAF7F2] border-[#92400E] shadow-xs'
+                : 'bg-[#EFE8D8] text-[#9A8E80] border-[#DFD3BD] cursor-not-allowed opacity-70'
+            }`}
+          >
+            <BellRing className="w-3.5 h-3.5" strokeWidth={2} />
+            <span>{urgingBatch ? '催菜发送中...' : '一键催菜'}</span>
+            <span className="font-mono-num px-1.5 py-0.2 rounded-full bg-black/15 text-[11px]">
+              {distribution.cooking} 单
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleOpenNewModal}
+            className="craft-press inline-flex items-center gap-1.5 px-4 py-2 text-xs font-serif-sc font-bold rounded-full yb-btn-vermilion whitespace-nowrap shrink-0"
+          >
+            <Plus className="w-3.5 h-3.5" strokeWidth={2} />
+            补录订单
+          </button>
+        </div>
         <div className="wave-strip absolute bottom-0 left-0 right-0 h-2 opacity-30 pointer-events-none" />
       </div>
+
+      {urgeFeedback && (
+        <div
+          data-testid="batch-urge-banner"
+          role="status"
+          className="px-4 py-2.5 rounded-t-[6px] rounded-b-none bg-[#FEF7E8] border border-[#B45309]/45 flex flex-wrap items-center justify-between gap-2 text-xs"
+        >
+          <div className="flex flex-wrap items-center gap-2 text-[#92400E]">
+            <BellRing className="w-3.5 h-3.5 text-[#B45309] shrink-0" strokeWidth={2} />
+            <span>
+              已于 <strong className="font-mono-num">{urgeFeedback.urgedAt.slice(-5)}</strong> 向后厨批量发送催菜提醒：共{' '}
+              <strong className="font-mono-num">{urgeFeedback.urgedCount}</strong> 单烹饪中订单（
+              <strong className="font-mono-num">{urgeFeedback.totalUrgedDishes}</strong> 份在炒菜品）
+            </span>
+            <span className="text-[11px] text-[#786D61] truncate max-w-md">
+              · {urgeFeedback.orderLabels.join('、')}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setStatusFilter('炒制中')}
+              className="craft-press px-2.5 py-1 rounded-full bg-[#FCFBF8] border border-[#B45309]/40 text-[#B45309] font-serif-sc font-bold hover:bg-[#B45309] hover:text-[#FAF7F2] transition"
+            >
+              仅看炒制中 ({distribution.cooking})
+            </button>
+            <button
+              type="button"
+              aria-label="关闭催菜回执"
+              onClick={() => setUrgeFeedback(null)}
+              className="p-1 text-[#8E8173] hover:text-[#1A1715]"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Kitchen Workload Status Distribution Card */}
       <section
@@ -325,6 +561,163 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
         </div>
       </section>
 
+      {/* Non-overlapping In-Flow Store Efficiency & Peak Alert Drawer */}
+      <aside
+        aria-label="门店人效与高峰预警"
+        className="rounded-t-[6px] rounded-b-none bg-[#FCFBF8] border border-[#E5DCCB] shadow-xs overflow-hidden"
+      >
+        <div className="px-4 py-2 bg-[#1A1715] text-[#FAF7F2] flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <Clock className="w-3.5 h-3.5 text-[#E2C285] shrink-0" strokeWidth={1.8} />
+            <span className="font-serif-sc text-xs font-bold">
+              {storeFilter === 'all' ? '人效分析 · 均耗与预警' : `${activeStoreName} · 本店人效隔离分析`}
+            </span>
+            <span className="font-mono-num text-[11px] text-[#E2C285]">
+              均值 {efficiency.overallAvgMinutes}m
+            </span>
+            <span
+              className={`px-2 py-0.5 rounded-full text-[10px] font-serif-sc font-bold ${
+                efficiency.peakAlertLevel === 'high'
+                  ? 'bg-[#B53226] text-[#FAF7F2]'
+                  : efficiency.peakAlertLevel === 'watch'
+                    ? 'bg-[#B45309] text-[#FAF7F2]'
+                    : 'bg-[#2E7D5B] text-[#FAF7F2]'
+              }`}
+            >
+              {efficiency.peakWindow.slice(0, 5)} 高峰
+            </span>
+          </div>
+
+          <button
+            type="button"
+            aria-label={efficiencyPanelOpen ? '收起人效分析面板' : '展开人效分析面板'}
+            aria-expanded={efficiencyPanelOpen}
+            onClick={() => setEfficiencyPanelOpen((prev) => !prev)}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/20 text-[11px] text-[#E2C285] transition"
+          >
+            <span>{efficiencyPanelOpen ? '收起详情' : '展开详情'}</span>
+            {efficiencyPanelOpen ? (
+              <ChevronUp className="w-3.5 h-3.5" />
+            ) : (
+              <ChevronDown className="w-3.5 h-3.5" />
+            )}
+          </button>
+        </div>
+
+        {efficiencyPanelOpen && (
+          <div className="divide-y divide-[#E5DCCB]">
+            <div
+              className={`px-4 py-2 text-xs flex items-center gap-2 ${
+                efficiency.peakAlertLevel === 'high'
+                  ? 'bg-[#FDF1F0] text-[#8A2218]'
+                  : efficiency.peakAlertLevel === 'watch'
+                    ? 'bg-[#FEF7E8] text-[#92400E]'
+                    : 'bg-[#E7F3EC] text-[#2E7D5B]'
+              }`}
+            >
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0" strokeWidth={1.9} />
+              <div className="min-w-0">
+                <span className="font-serif-sc font-bold mr-1.5">
+                  {efficiency.peakAlertLevel === 'high'
+                    ? '高峰段预警'
+                    : efficiency.peakAlertLevel === 'watch'
+                      ? '高峰临近'
+                      : '节奏平稳'}
+                </span>
+                <span>{efficiency.alertMessage}</span>
+              </div>
+            </div>
+
+            {storeFilter === 'all' ? (
+              <div className="p-3 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+                {efficiency.stores.map((row) => {
+                  const barWidth = Math.min(100, Math.round((row.avgProcessMinutes / 24) * 100));
+                  const barColor =
+                    row.alertLevel === 'high'
+                      ? 'bg-[#B53226]'
+                      : row.alertLevel === 'watch'
+                        ? 'bg-[#B45309]'
+                        : 'bg-[#2E7D5B]';
+                  const textColor =
+                    row.alertLevel === 'high'
+                      ? 'text-[var(--brand-primary)]'
+                      : row.alertLevel === 'watch'
+                        ? 'text-[#B45309]'
+                        : 'text-[#2E7D5B]';
+
+                  return (
+                    <div
+                      key={row.storeId}
+                      title={`${row.shortName} · ${row.suggestion} · 高峰 ${row.peakWindow}`}
+                      className="px-2.5 py-2 rounded-[5px] border border-[#E8DFCE] bg-[#FAF6EE]/60"
+                    >
+                      <div className="flex items-center justify-between gap-1 text-xs">
+                        <span className="font-serif-sc font-bold text-[#1A1715] truncate">
+                          {row.shortName}
+                        </span>
+                        <span className={`font-mono-num font-bold ${textColor} shrink-0`}>
+                          {row.avgProcessMinutes}m
+                        </span>
+                      </div>
+                      <div className="mt-1.5 h-1 rounded-full bg-[#EFE8D8] overflow-hidden">
+                        <div
+                          style={{ transform: `scaleX(${Math.max(0, Math.min(100, barWidth)) / 100})` }}
+                          className={`h-full w-full origin-left rounded-full ${barColor} transition-transform duration-300 will-change-transform`}
+                        />
+                      </div>
+                      <div className="mt-1 flex items-center justify-between text-[10px] text-[#786D61]">
+                        <span>{row.peakWindow.slice(0, 5)} 高峰</span>
+                        <span>{row.activeCount > 0 ? `${row.activeCount} 在厨` : '平稳'}</span>
+                      </div>
+                    </div>
+                  );
+                })}
+                <div className="px-2.5 py-2 rounded-[5px] border border-dashed border-[#DFD3BD] bg-[#FAF6EE] flex flex-col justify-between">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-serif-sc font-bold text-[#6E6050]">超标门店</span>
+                    <span className="font-mono-num font-bold text-[var(--brand-primary)]">
+                      {efficiency.overThresholdCount} 家
+                    </span>
+                  </div>
+                  <div className="text-[10px] text-[#786D61] mt-1">
+                    警戒线 ≥15m · 峰值 {efficiency.peakWindow.slice(0, 5)}
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="p-3 flex flex-wrap items-center gap-2.5">
+                {efficiency.stores[0] && (
+                  <div className="px-3 py-2 rounded-[5px] border border-[#B68B4C]/50 bg-[#FBF6EA] min-w-[170px]">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-serif-sc font-bold text-[#1A1715]">
+                        {efficiency.stores[0].shortName} 本店均耗
+                      </span>
+                      <span className="font-mono-num font-bold text-[var(--brand-primary)]">
+                        {efficiency.stores[0].avgProcessMinutes}m
+                      </span>
+                    </div>
+                    <div className="text-[10px] text-[#786D61] mt-1">
+                      在厨 {efficiency.stores[0].activeCount} 单 · {efficiency.stores[0].suggestion}
+                    </div>
+                  </div>
+                )}
+                {efficiency.hourlyBreakdown.map((bucket) => (
+                  <div
+                    key={bucket.hourLabel}
+                    className="px-3 py-2 rounded-[5px] border border-[#E8DFCE] bg-[#FCFBF8] text-xs"
+                  >
+                    <div className="font-mono-num text-[11px] text-[#6E6050]">{bucket.hourLabel} 时段</div>
+                    <div className="font-mono-num font-bold text-[#1A1715] mt-0.5">
+                      {bucket.avgMinutes}m <span className="font-normal text-[#8E8173]">({bucket.orderCount}单)</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </aside>
+
       {/* Filter toolbar */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div
@@ -340,7 +733,12 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
                 type="button"
                 role="tab"
                 aria-selected={active}
-                onClick={() => setStatusFilter(tab)}
+                onClick={() => {
+                  setStatusFilter(tab);
+                  if (tab !== '全部' && tab !== '炒制中' && overdueOnly) {
+                    onOverdueOnlyChange?.(false);
+                  }
+                }}
                 className={`px-3 py-1.5 text-xs font-serif-sc font-bold rounded-full whitespace-nowrap shrink-0 transition-colors ${
                   active
                     ? 'bg-[#1A1715] text-[#FAF7F2]'
@@ -354,6 +752,29 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            aria-pressed={overdueOnly}
+            onClick={() => {
+              const next = !overdueOnly;
+              if (next && statusFilter !== '全部' && statusFilter !== '炒制中') {
+                setStatusFilter('全部');
+              }
+              onOverdueOnlyChange?.(next);
+            }}
+            className={`craft-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-serif-sc font-bold border transition whitespace-nowrap ${
+              overdueOnly
+                ? 'bg-[#B53226] text-[#FAF7F2] border-[#B53226] shadow-xs'
+                : overdueCount > 0
+                  ? 'bg-[#FDF1F0] text-[#B53226] border-[#B53226]/40 hover:bg-[#FCE6E3]'
+                  : 'bg-[#EFE8D8] text-[#6E6050] border-[#DFD3BD]'
+            }`}
+          >
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+            <span>仅看超时</span>
+            <span className="font-mono-num">{overdueCount}</span>
+          </button>
+
           <div className="flex items-center gap-1 p-1 bg-[#EFE8D8] border border-[#DFD3BD] rounded-full">
             {(['全部', '堂食', '自提'] as const).map((mode) => (
               <button
@@ -388,160 +809,276 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
         </div>
       </div>
 
+      {overdueOnly && (
+        <div
+          data-testid="overdue-focus-banner"
+          className="px-4 py-2 rounded-t-[6px] rounded-b-none bg-[#FDF1F0] border border-[#B53226]/40 flex flex-wrap items-center justify-between gap-2 text-xs"
+        >
+          <div className="flex items-center gap-2 text-[#8A2218]">
+            <AlertTriangle className="w-3.5 h-3.5 text-[#B53226] shrink-0" />
+            <span>
+              已聚焦 <strong>{activeStoreName}</strong> 当前超时订单（
+              <strong className="font-mono-num">{filteredOrders.length}</strong> 单）
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => onOverdueOnlyChange?.(false)}
+            className="craft-press px-2.5 py-1 rounded-full bg-[#FCFBF8] border border-[#B53226]/35 text-[#B53226] font-serif-sc font-bold hover:bg-[#B53226] hover:text-[#FAF7F2] transition"
+          >
+            查看本店全部订单
+          </button>
+        </div>
+      )}
+
       {/* Main split: Order cards matching customer app + Receipt inspector */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
         <section className="xl:col-span-8 space-y-2.5">
           {filteredOrders.length === 0 ? (
             <div className="rounded-t-[6px] bg-[#FCFBF8] border border-[#E5DCCB] p-12 text-center">
-              <p className="text-sm text-[#786D61]">暂无订单</p>
+              <p className="text-sm text-[#786D61]">
+                {overdueOnly ? `${activeStoreName}当前暂无已超时的炒制中订单` : '暂无订单'}
+              </p>
               <button
                 type="button"
                 onClick={() => {
                   setStatusFilter('全部');
                   setDiningFilter('全部');
                   setQuery('');
+                  onOverdueOnlyChange?.(false);
                 }}
                 className="mt-3 px-4 py-1.5 text-xs font-medium text-[var(--brand-primary)] border border-[#E2D9C8] rounded-full"
               >
-                重置筛选
+                {overdueOnly ? '查看全部订单' : '重置筛选'}
               </button>
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {filteredOrders.map((order) => {
-                const isSelected = selectedOrder?.id === order.id;
-                const nextStatus = getNextOrderStatus(order.status);
-                const actionLabel = getOrderActionLabel(order.status);
-                const isCooking = order.status === '炒制中';
+            <>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {windowedOrders.map((order) => {
+                  const isSelected = selectedOrder?.id === order.id;
+                  const isHighlighted = highlightedOrderIds.includes(order.id);
+                  const nextStatus = getNextOrderStatus(order.status);
+                  const actionLabel = getOrderActionLabel(order.status);
+                  const isCooking = order.status === '炒制中';
+                  const cooking = isCooking ? (cookingProgressById.get(order.id) ?? null) : null;
+                  const isOverdue = Boolean(cooking?.isOverdue);
+                  const isWarning = cooking?.urgency === 'warning';
 
-                return (
-                  <article
-                    key={order.id}
-                    className={`rounded-t-[6px] rounded-b-none bg-[#FCFBF8] border p-4 space-y-2.5 shadow-xs relative overflow-hidden transition ${
-                      isSelected
-                        ? 'border-[#B68B4C] ring-1 ring-[#B68B4C]/30'
-                        : 'border-[#E5DCCB] hover:border-[#B68B4C]/60'
-                    }`}
-                  >
-                    <img
-                      src="/assets/patterns/fangsheng-line.png"
-                      alt=""
-                      className="pointer-events-none select-none absolute -right-4 -bottom-4 w-24 opacity-[0.08]"
-                    />
-
-                    {/* Top row: Dining tag + Table & Store + Status */}
-                    <div className="relative z-10 space-y-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setSelectedOrderId(order.id)}
-                          className="flex items-center gap-1.5 min-w-0 text-left group"
-                        >
-                          <span className="shrink-0 px-1.5 py-0.5 rounded text-[10px] font-serif-sc font-bold border border-[#2E7D5B]/50 text-[#2E7D5B] bg-[#E7F3EC]">
-                            {order.diningType}
-                          </span>
-                          <span className="font-serif-sc font-bold text-sm text-[#1A1715] group-hover:text-[var(--brand-primary)] truncate">
-                            {order.tableOrCode} · {order.storeName}
-                          </span>
-                        </button>
-                        <span className={`text-xs shrink-0 ${STATUS_COLOR[order.status]}`}>
-                          {order.status}
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between text-[11px] text-[#8E8173]">
-                        <span className="font-mono-num">{order.id} · {order.createdAt}</span>
-                        <span>{order.guestName}</span>
-                      </div>
-                    </div>
-
-                    {/* Middle row: Dish thumbnails + Total */}
-                    <button
-                      type="button"
-                      onClick={() => setSelectedOrderId(order.id)}
-                      className="relative z-10 w-full flex items-center justify-between gap-3 py-1 text-left"
+                  return (
+                    <article
+                      key={order.id}
+                      data-testid={`order-card-${order.id}`}
+                      data-highlighted={isHighlighted ? 'true' : undefined}
+                      className={`yb-order-item-contain rounded-t-[6px] rounded-b-none border p-4 space-y-2.5 shadow-xs relative overflow-hidden transition ${
+                        isHighlighted
+                          ? 'yb-order-highlight bg-[#FDF1F0] border-[#B53226] ring-2 ring-[#B53226]/55'
+                          : isOverdue
+                            ? 'bg-[#FDF4F3] border-[#B53226] ring-1 ring-[#B53226]/35'
+                            : isWarning
+                              ? 'bg-[#FEF7E8] border-[#B45309] ring-1 ring-[#B45309]/25'
+                              : isSelected
+                                ? 'bg-[#FCFBF8] border-[#B68B4C] ring-1 ring-[#B68B4C]/30'
+                                : 'bg-[#FCFBF8] border-[#E5DCCB] hover:border-[#B68B4C]/60'
+                      }`}
                     >
-                      <div className="flex items-center gap-2 overflow-x-auto min-w-0">
-                        {order.items.slice(0, 3).map((it, idx) => (
-                          <div
-                            key={`${order.id}-${idx}`}
-                            className="flex flex-col items-center gap-1 w-14 shrink-0"
+
+                      {/* Top row: Dining tag + Table & Store + Status */}
+                      <div className="relative z-10 space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedOrderId(order.id)}
+                            className="flex items-center gap-1.5 min-w-0 text-left group"
                           >
-                            <img
-                              src={it.photo}
-                              alt={it.name}
-                              referrerPolicy="no-referrer"
-                              className="w-13 h-13 rounded-t-[5px] rounded-b-none object-cover border border-[#E2D6C1]"
-                            />
-                            <span className="text-[10px] text-[#5C5145] truncate w-full text-center font-serif-sc">
-                              {it.name}
+                            <span className="shrink-0 px-1.5 py-0.5 rounded text-[10px] font-serif-sc font-bold border border-[#2E7D5B]/50 text-[#2E7D5B] bg-[#E7F3EC]">
+                              {order.diningType}
                             </span>
-                          </div>
-                        ))}
-                      </div>
-                      <div className="text-right shrink-0">
-                        <div className="font-mono-num font-bold text-base text-[var(--brand-primary)]">
-                          ¥{order.total}
+                            {isHighlighted && (
+                              <span className="shrink-0 px-1.5 py-0.5 rounded-full bg-[#B53226] text-[#FAF7F2] text-[10px] font-serif-sc font-bold">
+                                告警聚焦
+                              </span>
+                            )}
+                            {order.urgeCount && order.urgeCount > 0 ? (
+                              <span
+                                data-testid={`order-urge-badge-${order.id}`}
+                                className="shrink-0 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-[#FEF3C7] border border-[#B45309]/45 text-[#92400E] text-[10px] font-serif-sc font-bold"
+                              >
+                                <BellRing className="w-2.5 h-2.5 text-[#B45309]" strokeWidth={2.2} />
+                                已催菜 ×{order.urgeCount}
+                              </span>
+                            ) : null}
+                            <span className="font-serif-sc font-bold text-sm text-[#1A1715] group-hover:text-[var(--brand-primary)] truncate">
+                              {order.tableOrCode} · {order.storeName}
+                            </span>
+                          </button>
+                          <span className={`text-xs shrink-0 ${STATUS_COLOR[order.status]}`}>
+                            {order.status}
+                          </span>
                         </div>
-                        <div className="text-[10px] text-[#8E8173]">
-                          共 {order.items.reduce((sum, it) => sum + it.qty, 0)} 份
+                        <div className="flex items-center justify-between text-[11px] text-[#8E8173]">
+                          <span className="font-mono-num">{order.id} · {order.createdAt}</span>
+                          <span>{order.guestName}</span>
                         </div>
                       </div>
-                    </button>
 
-                    {order.note && (
-                      <div className="relative z-10 text-[11px] text-[var(--brand-primary)] truncate">
-                        备注：{order.note}
-                      </div>
-                    )}
-
-                    {/* Bottom Action Row */}
-                    <div className="relative z-10 pt-2 border-t border-[#E5DCCB]/80 flex items-center justify-between gap-2">
+                      {/* Middle row: Dish thumbnails + Total */}
                       <button
                         type="button"
                         onClick={() => setSelectedOrderId(order.id)}
-                        className="text-xs text-[#6E6050] hover:text-[#1A1715]"
+                        className="relative z-10 w-full flex items-center justify-between gap-3 py-1 text-left"
                       >
-                        详情
+                        <div className="flex items-center gap-2 overflow-x-auto min-w-0">
+                          {order.items.slice(0, 3).map((it, idx) => (
+                            <div
+                              key={`${order.id}-${idx}`}
+                              className="flex flex-col items-center gap-1 w-14 shrink-0"
+                            >
+                              <img
+                                src={it.photo}
+                                alt={it.name}
+                                width={52}
+                                height={52}
+                                loading="lazy"
+                                decoding="async"
+                                referrerPolicy="no-referrer"
+                                className="w-13 h-13 rounded-t-[5px] rounded-b-none object-cover border border-[#E2D6C1]"
+                              />
+                              <span className="text-[10px] text-[#5C5145] truncate w-full text-center font-serif-sc">
+                                {it.name}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                        <div className="text-right shrink-0">
+                          <div className="font-mono-num font-bold text-base text-[var(--brand-primary)]">
+                            ¥{order.total}
+                          </div>
+                          <div className="text-[10px] text-[#8E8173]">
+                            共 {order.items.reduce((sum, it) => sum + it.qty, 0)} 份
+                          </div>
+                        </div>
                       </button>
 
-                      <div className="flex items-center gap-2">
-                        {(order.status === '待接单' || order.status === '炒制中') && (
-                          <button
-                            type="button"
-                            aria-label={`撤单 ${order.id}`}
-                            onClick={() => onAdvanceOrder(order.id, '已取消')}
-                            className="craft-press px-2.5 py-1 text-xs text-[#6E6050] border border-[#DFD3BD] rounded-full hover:text-[var(--brand-primary)] hover:border-[var(--brand-primary)]"
-                          >
-                            撤单
-                          </button>
-                        )}
+                      {order.note && (
+                        <div className="relative z-10 text-[11px] text-[var(--brand-primary)] truncate">
+                          备注：{order.note}
+                        </div>
+                      )}
 
-                        {isCooking ? (
-                          <button
-                            type="button"
-                            aria-label={`完成出菜 ${order.id}`}
-                            onClick={() => onAdvanceOrder(order.id, '待取餐')}
-                            className="craft-press inline-flex items-center gap-1 px-3.5 py-1.5 text-xs font-serif-sc font-bold rounded-full yb-btn-vermilion shadow-xs whitespace-nowrap"
+                      {/* Cooking Estimated Completion Progress Bar */}
+                      {isCooking && cooking && (
+                        <div className="relative z-10 pt-1 space-y-1">
+                          <div className="flex items-center justify-between gap-2 text-[11px]">
+                            <span className="inline-flex items-center gap-1 text-[#6E6050] font-mono-num">
+                              <Clock className="w-3 h-3 shrink-0 text-[#8E8173]" strokeWidth={1.8} />
+                              已炒 {cooking.elapsedMinutes}/{cooking.estimatedMinutes}m
+                            </span>
+                            {cooking.isOverdue ? (
+                              <span className="px-1.5 py-0.5 rounded-full bg-[#B53226] text-[#FAF7F2] text-[10px] font-serif-sc font-bold">
+                                已超时 +{cooking.overdueMinutes}m
+                              </span>
+                            ) : cooking.urgency === 'warning' ? (
+                              <span className="px-1.5 py-0.5 rounded-full bg-[#B45309] text-[#FAF7F2] text-[10px] font-serif-sc font-bold">
+                                临近超时 余 {cooking.remainingMinutes}m
+                              </span>
+                            ) : (
+                              <span className="font-mono-num text-[#B45309] font-medium">
+                                预计余 {cooking.remainingMinutes}m
+                              </span>
+                            )}
+                          </div>
+                          <div
+                            role="progressbar"
+                            aria-label={`${order.tableOrCode} 炒制进度`}
+                            aria-valuemin={0}
+                            aria-valuemax={100}
+                            aria-valuenow={cooking.progressPct}
+                            className={`h-1.5 w-full rounded-full overflow-hidden ${
+                              cooking.isOverdue ? 'bg-[#F6D5D2]' : 'bg-[#EFE8D8]'
+                            }`}
                           >
-                            <CheckCircle2 className="w-3.5 h-3.5" strokeWidth={2} />
-                            完成出菜
-                          </button>
-                        ) : nextStatus && actionLabel ? (
-                          <button
-                            type="button"
-                            aria-label={`${actionLabel} ${order.id}`}
-                            onClick={() => onAdvanceOrder(order.id, nextStatus)}
-                            className="craft-press px-3.5 py-1.5 text-xs font-serif-sc font-bold rounded-full yb-btn-vermilion shadow-xs whitespace-nowrap"
-                          >
-                            {actionLabel}
-                          </button>
-                        ) : null}
+                            <div
+                              style={{ transform: `scaleX(${Math.max(0, Math.min(100, cooking.progressPct)) / 100})` }}
+                              className={`h-full w-full origin-left rounded-full transition-transform duration-300 will-change-transform ${
+                                cooking.isOverdue ? 'bg-[#B53226]' : 'bg-[#B45309]'
+                              }`}
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Bottom Action Row */}
+                      <div className="relative z-10 pt-2 border-t border-[#E5DCCB]/80 flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedOrderId(order.id)}
+                          className="text-xs text-[#6E6050] hover:text-[#1A1715]"
+                        >
+                          详情
+                        </button>
+
+                        <div className="flex items-center gap-2">
+                          {(order.status === '待接单' || order.status === '炒制中') && (
+                            <button
+                              type="button"
+                              aria-label={`撤单 ${order.id}`}
+                              onClick={() => onAdvanceOrder(order.id, '已取消')}
+                              className="craft-press px-2.5 py-1 text-xs text-[#6E6050] border border-[#DFD3BD] rounded-full hover:text-[var(--brand-primary)] hover:border-[var(--brand-primary)]"
+                            >
+                              撤单
+                            </button>
+                          )}
+
+                          {isCooking ? (
+                            <button
+                              type="button"
+                              aria-label={`完成出菜 ${order.id}`}
+                              onClick={() => onAdvanceOrder(order.id, '待取餐')}
+                              className="craft-press inline-flex items-center gap-1 px-3.5 py-1.5 text-xs font-serif-sc font-bold rounded-full yb-btn-vermilion shadow-xs whitespace-nowrap"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" strokeWidth={2} />
+                              完成出菜
+                            </button>
+                          ) : nextStatus && actionLabel ? (
+                            <button
+                              type="button"
+                              aria-label={`${actionLabel} ${order.id}`}
+                              onClick={() => onAdvanceOrder(order.id, nextStatus)}
+                              className="craft-press px-3.5 py-1.5 text-xs font-serif-sc font-bold rounded-full yb-btn-vermilion shadow-xs whitespace-nowrap"
+                            >
+                              {actionLabel}
+                            </button>
+                          ) : null}
+                        </div>
                       </div>
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
+                    </article>
+                  );
+                })}
+              </div>
+              {filteredOrders.length > visibleOrderLimit && (
+                <div className="pt-2 flex items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    data-testid="expand-more-orders-btn"
+                    onClick={() =>
+                      setVisibleOrderLimit((prev) => prev + ORDER_WINDOW_BATCH_SIZE)
+                    }
+                    className="craft-press px-4 py-1.5 text-xs font-serif-sc font-bold rounded-full bg-[#EFE8D8] border border-[#DFD3BD] text-[#4C3F31] hover:bg-[#1A1715] hover:text-[#FAF7F2] transition"
+                  >
+                    加载更多订单（已显 {windowedOrders.length} / {filteredOrders.length} 单）
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="expand-all-orders-btn"
+                    onClick={() => setVisibleOrderLimit(filteredOrders.length)}
+                    className="craft-press px-3 py-1.5 text-xs font-serif-sc font-bold rounded-full bg-[#FCFBF8] border border-[#E5DCCB] text-[#6E6050] hover:text-[#1A1715] transition"
+                  >
+                    展开全部
+                  </button>
+                </div>
+              )}
+            </>
           )}
         </section>
 
@@ -571,6 +1108,22 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
                     备注：{selectedOrder.note}
                   </p>
                 )}
+                {selectedOrder.urgeCount && selectedOrder.urgeCount > 0 ? (
+                  <div
+                    data-testid="inspector-urge-status"
+                    className="pt-2 border-t border-[#E5DCCB] flex items-center justify-between text-xs text-[#92400E]"
+                  >
+                    <span className="inline-flex items-center gap-1 font-serif-sc font-bold">
+                      <BellRing className="w-3.5 h-3.5 text-[#B45309]" strokeWidth={2} />
+                      后厨催菜提醒已下发（累计 {selectedOrder.urgeCount} 次）
+                    </span>
+                    {selectedOrder.lastUrgedAt && (
+                      <span className="font-mono-num text-[11px] text-[#786D61]">
+                        最近 {selectedOrder.lastUrgedAt.slice(-5)}
+                      </span>
+                    )}
+                  </div>
+                ) : null}
                 {(() => {
                   const inspectorNext = getNextOrderStatus(selectedOrder.status);
                   const inspectorLabel = getOrderActionLabel(selectedOrder.status);
@@ -602,6 +1155,10 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
                       <img
                         src={item.photo}
                         alt={item.name}
+                        width={44}
+                        height={44}
+                        loading="lazy"
+                        decoding="async"
                         referrerPolicy="no-referrer"
                         className="w-11 h-11 rounded-t-[5px] rounded-b-none object-cover shrink-0 border border-[#E2D6C1]"
                       />
@@ -808,142 +1365,6 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
           </div>
         </div>
       )}
-
-      {/* Floating Store Efficiency & Peak Alert Panel */}
-      <aside
-        aria-label="门店人效与高峰预警"
-        className="fixed bottom-[72px] md:bottom-5 right-4 md:right-6 z-40"
-      >
-        {!efficiencyPanelOpen ? (
-          <button
-            type="button"
-            onClick={() => setEfficiencyPanelOpen(true)}
-            aria-expanded="false"
-            className="craft-press inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-[#1A1715]/95 backdrop-blur-md text-[#FAF7F2] border border-[#C9A86A]/45 shadow-lg text-xs font-serif-sc font-bold"
-          >
-            <Clock className="w-3.5 h-3.5 text-[#E2C285]" strokeWidth={1.8} />
-            <span>人效分析 · 均值 {efficiency.overallAvgMinutes}m</span>
-            {efficiency.peakAlertLevel !== 'normal' && (
-              <span className="px-1.5 py-0.5 rounded-full bg-[#B53226] text-[10px] text-[#FAF7F2]">
-                {efficiency.peakWindow.slice(0, 5)} 高峰
-              </span>
-            )}
-            <ChevronUp className="w-3.5 h-3.5 text-[#C9A86A]" />
-          </button>
-        ) : (
-          <div className="w-[336px] max-w-[calc(100vw-24px)] rounded-t-[8px] rounded-b-[6px] bg-[#FAF6EE]/96 backdrop-blur-md border border-[#DFD3BD] shadow-2xl overflow-hidden">
-            {/* Dark-Lacquer Header */}
-            <div className="px-3.5 py-2.5 bg-[#1A1715] text-[#FAF7F2] flex items-center justify-between gap-2 border-b border-[#C9A86A]/30">
-              <div className="flex items-center gap-2 min-w-0">
-                <Clock className="w-3.5 h-3.5 text-[#E2C285] shrink-0" strokeWidth={1.8} />
-                <span className="font-serif-sc text-xs font-bold truncate">
-                  人效分析 · 平均处理时间
-                </span>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <span className="font-mono-num text-[11px] text-[#E2C285]">
-                  均 {efficiency.overallAvgMinutes} 分钟
-                </span>
-                <button
-                  type="button"
-                  aria-label="收起人效分析面板"
-                  aria-expanded="true"
-                  onClick={() => setEfficiencyPanelOpen(false)}
-                  className="w-5 h-5 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-[#E2C285] transition"
-                >
-                  <ChevronDown className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </div>
-
-            {/* Peak Period Warning Strip */}
-            <div
-              className={`px-3.5 py-2 border-b text-[11px] flex items-start gap-2 ${
-                efficiency.peakAlertLevel === 'high'
-                  ? 'bg-[#B53226]/10 border-[#B53226]/25 text-[#8A2218]'
-                  : efficiency.peakAlertLevel === 'watch'
-                    ? 'bg-[#B45309]/10 border-[#B45309]/25 text-[#92400E]'
-                    : 'bg-[#E7F3EC] border-[#2E7D5B]/25 text-[#2E7D5B]'
-              }`}
-            >
-              <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" strokeWidth={1.9} />
-              <div className="min-w-0 leading-relaxed">
-                <span className="font-serif-sc font-bold mr-1">
-                  {efficiency.peakAlertLevel === 'high'
-                    ? '高峰段预警'
-                    : efficiency.peakAlertLevel === 'watch'
-                      ? '高峰临近'
-                      : '节奏平稳'}
-                </span>
-                <span>{efficiency.alertMessage}</span>
-              </div>
-            </div>
-
-            {/* Per-store Avg Process Time Rows */}
-            <div className="p-2.5 space-y-1.5">
-              {efficiency.stores.map((row) => {
-                const isSelectedStore = storeFilter === row.storeId;
-                const barWidth = Math.min(100, Math.round((row.avgProcessMinutes / 24) * 100));
-                const barColor =
-                  row.alertLevel === 'high'
-                    ? 'bg-[#B53226]'
-                    : row.alertLevel === 'watch'
-                      ? 'bg-[#B45309]'
-                      : 'bg-[#2E7D5B]';
-                const textColor =
-                  row.alertLevel === 'high'
-                    ? 'text-[var(--brand-primary)]'
-                    : row.alertLevel === 'watch'
-                      ? 'text-[#B45309]'
-                      : 'text-[#2E7D5B]';
-
-                return (
-                  <div
-                    key={row.storeId}
-                    className={`px-2.5 py-1.5 rounded-[5px] border transition ${
-                      isSelectedStore
-                        ? 'bg-[#FBF6EA] border-[#B68B4C]'
-                        : 'bg-[#FCFBF8] border-[#E8DFCE]'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2 text-xs">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span className="font-serif-sc font-bold text-[#1A1715] truncate">
-                          {row.shortName}
-                        </span>
-                        {row.activeCount > 0 && (
-                          <span className="text-[10px] px-1 py-0.2 rounded bg-[#EFE8D8] text-[#6E6050] shrink-0">
-                            {row.activeCount} 在厨
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-2 shrink-0">
-                        <span className="text-[10px] text-[#8E8173]">
-                          {row.peakWindow.slice(0, 5)} 高峰
-                        </span>
-                        <span className={`font-mono-num font-bold ${textColor} w-10 text-right`}>
-                          {row.avgProcessMinutes}m
-                        </span>
-                      </div>
-                    </div>
-                    <div className="mt-1 flex items-center gap-2">
-                      <div className="flex-1 h-1 rounded-full bg-[#EFE8D8] overflow-hidden">
-                        <div
-                          style={{ width: `${barWidth}%` }}
-                          className={`h-full rounded-full ${barColor} transition-all duration-300`}
-                        />
-                      </div>
-                      <span className="text-[10px] text-[#786D61] shrink-0">
-                        {row.suggestion}
-                      </span>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
-      </aside>
     </div>
   );
-};
+});

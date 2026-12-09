@@ -70,7 +70,9 @@ export function ensureCustomerAssetsHydrated(rootDir: string): void {
         continue;
       }
 
-      const destPath = path.join(rootDir, rawName);
+      const assetsBaseDir = path.resolve(rootDir, 'public', 'assets');
+      const destPath = path.resolve(rootDir, rawName);
+      if (!destPath.startsWith(assetsBaseDir + path.sep)) continue;
       fs.mkdirSync(path.dirname(destPath), { recursive: true });
       fs.writeFileSync(destPath, content);
     }

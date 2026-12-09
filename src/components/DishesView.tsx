@@ -1,16 +1,29 @@
-import React, { useEffect, useId, useMemo, useState } from 'react';
-import { Coffee, Crown, Flame, LayoutGrid, Plus, Search, Soup, X } from 'lucide-react';
+import React, { useDeferredValue, useEffect, useMemo, useState } from 'react';
+import { Coffee, Crown, Flame, LayoutGrid, Plus, RotateCcw, Search, Soup, X } from 'lucide-react';
 import { CATEGORY_LABELS, computeDishSalesTrends } from '../lib/adminLogic';
 import type { AdminDish, AdminOrder, DishCategory, StoreId, StoreProfile } from '../types/admin';
+
+import type { DishSalesTrend } from '../lib/adminLogic';
 
 interface DishesViewProps {
   stores: StoreProfile[];
   dishes: AdminDish[];
   orders: AdminOrder[];
+  precomputedSalesTrends?: Record<string, DishSalesTrend>;
   storeFilter: StoreId | 'all';
   onSelectStore: (storeId: StoreId | 'all') => void;
   onUpdateDish: (id: string, patch: Partial<AdminDish>) => Promise<void>;
-  onBatchUpdateAvailability: (ids: string[], available: boolean) => Promise<void>;
+  onBatchUpdateAvailability: (
+    ids: string[],
+    available: boolean,
+  ) => Promise<{
+    updatedCount: number;
+    skippedCount: number;
+    previousStates: { id: string; available: boolean }[];
+  }>;
+  onRestoreBatchAvailability: (
+    restoreStates: { id: string; available: boolean }[],
+  ) => Promise<void>;
   onCreateDish: (payload: {
     storeId: StoreId;
     category: DishCategory;
@@ -47,12 +60,14 @@ const PHOTO_PRESETS = [
   { label: '松茸鸡汤', path: '/assets/dishes/hsl-25.jpg' },
 ];
 
-const Sparkline: React.FC<{ values: number[]; positive: boolean; label: string }> = ({
+const SPARKLINE_POS_GRAD_ID = 'hsl-spark-grad-pos';
+const SPARKLINE_NEG_GRAD_ID = 'hsl-spark-grad-neg';
+
+const Sparkline: React.FC<{ values: number[]; positive: boolean; label: string }> = React.memo(({
   values,
   positive,
   label,
 }) => {
-  const gradId = useId();
   const width = 88;
   const height = 26;
   const padX = 3;
@@ -77,6 +92,7 @@ const Sparkline: React.FC<{ values: number[]; positive: boolean; label: string }
       : '';
   const last = points[points.length - 1];
   const stroke = positive ? '#B53226' : '#2E7D5B';
+  const gradId = positive ? SPARKLINE_POS_GRAD_ID : SPARKLINE_NEG_GRAD_ID;
 
   return (
     <svg
@@ -87,12 +103,6 @@ const Sparkline: React.FC<{ values: number[]; positive: boolean; label: string }
       aria-label={label}
       className="shrink-0 overflow-visible"
     >
-      <defs>
-        <linearGradient id={gradId} x1="0" x2="0" y1="0" y2="1">
-          <stop offset="0%" stopColor={stroke} stopOpacity="0.22" />
-          <stop offset="100%" stopColor={stroke} stopOpacity="0.02" />
-        </linearGradient>
-      </defs>
       {areaPath && <path d={areaPath} fill={`url(#${gradId})`} />}
       <polyline
         fill="none"
@@ -105,26 +115,31 @@ const Sparkline: React.FC<{ values: number[]; positive: boolean; label: string }
       {last && <circle cx={last.x} cy={last.y} r="2.2" fill={stroke} />}
     </svg>
   );
-};
+});
 
-export const DishesView: React.FC<DishesViewProps> = ({
+export const DishesView: React.FC<DishesViewProps> = React.memo(({
   stores,
   dishes,
   orders,
+  precomputedSalesTrends,
   storeFilter,
   onSelectStore,
   onUpdateDish,
   onBatchUpdateAvailability,
+  onRestoreBatchAvailability,
   onCreateDish,
 }) => {
   const [categoryFilter, setCategoryFilter] = useState<'all' | DishCategory>('all');
   const [stockFilter, setStockFilter] = useState<'all' | 'available' | 'soldout'>('all');
   const [query, setQuery] = useState('');
+  const deferredQuery = useDeferredValue(query);
   const [selectedDishId, setSelectedDishId] = useState<string | null>(dishes[0]?.id ?? null);
   const [inspectorMode, setInspectorMode] = useState<'edit' | 'bilingual'>('edit');
   const [checkedIds, setCheckedIds] = useState<string[]>([]);
   const [batchBusy, setBatchBusy] = useState(false);
   const [batchError, setBatchError] = useState('');
+  const [confirmSoldOutAll, setConfirmSoldOutAll] = useState(false);
+  const [undoStates, setUndoStates] = useState<{ id: string; available: boolean }[] | null>(null);
 
   // Edit form fields
   const [editPrice, setEditPrice] = useState('');
@@ -153,7 +168,7 @@ export const DishesView: React.FC<DishesViewProps> = ({
   const [adding, setAdding] = useState(false);
 
   const filteredDishes = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = deferredQuery.trim().toLowerCase();
     return dishes.filter((d) => {
       if (storeFilter !== 'all' && d.storeId !== storeFilter) return false;
       if (categoryFilter !== 'all' && d.category !== categoryFilter) return false;
@@ -166,7 +181,7 @@ export const DishesView: React.FC<DishesViewProps> = ({
         d.tag.toLowerCase().includes(q)
       );
     });
-  }, [dishes, storeFilter, categoryFilter, stockFilter, query]);
+  }, [dishes, storeFilter, categoryFilter, stockFilter, deferredQuery]);
 
   const selectedDish =
     filteredDishes.find((d) => d.id === selectedDishId) ?? filteredDishes[0] ?? null;
@@ -179,7 +194,14 @@ export const DishesView: React.FC<DishesViewProps> = ({
   useEffect(() => {
     setCheckedIds([]);
     setBatchError('');
+    setConfirmSoldOutAll(false);
   }, [storeFilter]);
+
+  useEffect(() => {
+    if (!undoStates) return;
+    const timer = window.setTimeout(() => setUndoStates(null), 6000);
+    return () => window.clearTimeout(timer);
+  }, [undoStates]);
 
   useEffect(() => {
     const validIds = new Set(dishes.map((d) => d.id));
@@ -191,6 +213,7 @@ export const DishesView: React.FC<DishesViewProps> = ({
 
   const toggleCheck = (id: string) => {
     setBatchError('');
+    setConfirmSoldOutAll(false);
     setCheckedIds((prev) =>
       prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
     );
@@ -198,6 +221,7 @@ export const DishesView: React.FC<DishesViewProps> = ({
 
   const toggleSelectAllVisible = () => {
     setBatchError('');
+    setConfirmSoldOutAll(false);
     if (allVisibleChecked) {
       const visibleSet = new Set(visibleIds);
       setCheckedIds((prev) => prev.filter((id) => !visibleSet.has(id)));
@@ -206,15 +230,47 @@ export const DishesView: React.FC<DishesViewProps> = ({
     }
   };
 
-  const handleBatchAction = async (available: boolean) => {
+  const handleBatchAction = async (available: boolean, forceConfirm = false) => {
     if (checkedIds.length === 0 || batchBusy) return;
+    if (!available && !forceConfirm) {
+      const scopedAvailable = dishes.filter(
+        (d) => d.available && (storeFilter === 'all' || d.storeId === storeFilter),
+      );
+      const checkedAvailableCount = scopedAvailable.filter((d) => checkedSet.has(d.id)).length;
+      if (
+        checkedAvailableCount >= 4 &&
+        scopedAvailable.length > 0 &&
+        checkedAvailableCount / scopedAvailable.length >= 0.5
+      ) {
+        setConfirmSoldOutAll(true);
+        return;
+      }
+    }
+
+    setConfirmSoldOutAll(false);
     setBatchError('');
     try {
       setBatchBusy(true);
-      await onBatchUpdateAvailability(checkedIds, available);
+      const result = await onBatchUpdateAvailability(checkedIds, available);
       setCheckedIds([]);
+      if (result.previousStates.length > 0) {
+        setUndoStates(result.previousStates);
+      }
     } catch (err) {
       setBatchError(err instanceof Error ? err.message : '批量更新失败');
+    } finally {
+      setBatchBusy(false);
+    }
+  };
+
+  const handleUndoBatch = async () => {
+    if (!undoStates || undoStates.length === 0 || batchBusy) return;
+    try {
+      setBatchBusy(true);
+      await onRestoreBatchAvailability(undoStates);
+      setUndoStates(null);
+    } catch (err) {
+      setBatchError(err instanceof Error ? err.message : '撤销失败');
     } finally {
       setBatchBusy(false);
     }
@@ -321,7 +377,19 @@ export const DishesView: React.FC<DishesViewProps> = ({
     } as Record<'all' | DishCategory, number>;
   }, [dishes, storeFilter]);
 
-  const salesTrends = useMemo(() => computeDishSalesTrends(dishes, orders), [dishes, orders]);
+  const salesTrends = useMemo(
+    () => precomputedSalesTrends ?? computeDishSalesTrends(dishes, orders, storeFilter),
+    [precomputedSalesTrends, dishes, orders, storeFilter],
+  );
+
+  const dishCountByStore = useMemo(() => {
+    const counts = new Map<StoreId, number>();
+    for (let i = 0; i < dishes.length; i++) {
+      const sid = dishes[i].storeId;
+      counts.set(sid, (counts.get(sid) ?? 0) + 1);
+    }
+    return counts;
+  }, [dishes]);
 
   return (
     <div className="space-y-4">
@@ -354,7 +422,7 @@ export const DishesView: React.FC<DishesViewProps> = ({
               >
                 {s.shortName}{' '}
                 <span className="font-mono-num opacity-80">
-                  {dishes.filter((d) => d.storeId === s.id).length}
+                  {dishCountByStore.get(s.id) ?? 0}
                 </span>
               </button>
             ))}
@@ -493,16 +561,52 @@ export const DishesView: React.FC<DishesViewProps> = ({
               </div>
             </div>
 
+            {undoStates && undoStates.length > 0 && checkedIds.length === 0 && (
+              <div
+                role="region"
+                aria-label="撤销批量修改"
+                className="sticky top-0 z-20 mb-3 px-3 py-2 rounded-[6px] bg-[#1A1715] text-[#FAF7F2] border border-[#C9A86A]/45 shadow-xs flex items-center justify-between gap-2 text-xs"
+              >
+                <span className="font-serif-sc">
+                  已修改 <strong className="font-mono-num text-[#E2C285]">{undoStates.length}</strong> 道菜品状态
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={batchBusy}
+                    onClick={handleUndoBatch}
+                    className="craft-press inline-flex items-center gap-1 h-7 px-3 rounded-full bg-[#B53226] text-[#FAF7F2] font-serif-sc font-bold hover:bg-[#9E2A20] transition"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    撤销刚才操作
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setUndoStates(null)}
+                    className="text-[#C9A86A] px-1.5"
+                    aria-label="关闭撤销条"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
+
             {checkedIds.length > 0 && (
               <div
                 role="region"
                 aria-label="批量操作栏"
-                className="sticky top-0 z-20 mb-3 px-3 py-2 rounded-[6px] bg-[#FAF6EE]/95 backdrop-blur-xs border border-[#DFD3BD] shadow-xs flex flex-wrap items-center justify-between gap-2"
+                className="sticky top-0 z-20 mb-3 px-3 py-2 rounded-[6px] bg-[#FAF6EE] border border-[#DFD3BD] shadow-xs flex flex-wrap items-center justify-between gap-2"
               >
                 <div className="flex items-center gap-2 text-xs text-[#4C3F31]">
                   <span className="font-serif-sc font-bold">
                     已选 <span className="font-mono-num text-[var(--brand-primary)]">{checkedIds.length}</span> 道
                   </span>
+                  {confirmSoldOutAll && (
+                    <span className="text-[var(--brand-primary)] font-medium">
+                      将估清半数以上在售菜品，请确认
+                    </span>
+                  )}
                   {batchError && (
                     <span role="alert" className="text-[var(--status-danger)] font-medium">
                       {batchError}
@@ -510,33 +614,57 @@ export const DishesView: React.FC<DishesViewProps> = ({
                   )}
                 </div>
                 <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    disabled={batchBusy}
-                    onClick={() => handleBatchAction(false)}
-                    className="craft-press h-7 px-3 rounded-full text-xs font-serif-sc font-bold yb-btn-vermilion disabled:opacity-60 whitespace-nowrap"
-                  >
-                    批量估清
-                  </button>
-                  <button
-                    type="button"
-                    disabled={batchBusy}
-                    onClick={() => handleBatchAction(true)}
-                    className="craft-press h-7 px-3 rounded-full text-xs font-serif-sc font-bold bg-[#E7F3EC] text-[#2E7D5B] border border-[#2E7D5B]/40 hover:bg-[#D8EDE1] disabled:opacity-60 whitespace-nowrap transition"
-                  >
-                    批量恢复
-                  </button>
-                  <button
-                    type="button"
-                    disabled={batchBusy}
-                    onClick={() => {
-                      setCheckedIds([]);
-                      setBatchError('');
-                    }}
-                    className="craft-press h-7 px-2.5 rounded-full text-xs text-[#6E6050] hover:text-[#1A1715] border border-[#DFD3BD] bg-[#FCFBF8] whitespace-nowrap transition"
-                  >
-                    取消
-                  </button>
+                  {confirmSoldOutAll ? (
+                    <>
+                      <button
+                        type="button"
+                        disabled={batchBusy}
+                        onClick={() => handleBatchAction(false, true)}
+                        className="craft-press h-7 px-3 rounded-full text-xs font-serif-sc font-bold yb-btn-vermilion disabled:opacity-60 whitespace-nowrap"
+                      >
+                        确认批量估清
+                      </button>
+                      <button
+                        type="button"
+                        disabled={batchBusy}
+                        onClick={() => setConfirmSoldOutAll(false)}
+                        className="craft-press h-7 px-2.5 rounded-full text-xs text-[#6E6050] border border-[#DFD3BD] bg-[#FCFBF8] whitespace-nowrap"
+                      >
+                        返回
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        disabled={batchBusy}
+                        onClick={() => handleBatchAction(false)}
+                        className="craft-press h-7 px-3 rounded-full text-xs font-serif-sc font-bold yb-btn-vermilion disabled:opacity-60 whitespace-nowrap"
+                      >
+                        批量估清
+                      </button>
+                      <button
+                        type="button"
+                        disabled={batchBusy}
+                        onClick={() => handleBatchAction(true)}
+                        className="craft-press h-7 px-3 rounded-full text-xs font-serif-sc font-bold bg-[#E7F3EC] text-[#2E7D5B] border border-[#2E7D5B]/40 hover:bg-[#D8EDE1] disabled:opacity-60 whitespace-nowrap transition"
+                      >
+                        批量恢复
+                      </button>
+                      <button
+                        type="button"
+                        disabled={batchBusy}
+                        onClick={() => {
+                          setCheckedIds([]);
+                          setBatchError('');
+                          setConfirmSoldOutAll(false);
+                        }}
+                        className="craft-press h-7 px-2.5 rounded-full text-xs text-[#6E6050] hover:text-[#1A1715] border border-[#DFD3BD] bg-[#FCFBF8] whitespace-nowrap transition"
+                      >
+                        取消
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
             )}
@@ -545,6 +673,19 @@ export const DishesView: React.FC<DishesViewProps> = ({
               <div className="py-16 text-center text-sm text-[#8E8173]">暂无菜品</div>
             ) : (
               <div className="space-y-2">
+                {/* Shared SVG gradient defs (2 defs total instead of 73 per-card defs) */}
+                <svg width="0" height="0" className="absolute pointer-events-none" aria-hidden="true">
+                  <defs>
+                    <linearGradient id={SPARKLINE_POS_GRAD_ID} x1="0" x2="0" y1="0" y2="1">
+                      <stop offset="0%" stopColor="#B53226" stopOpacity="0.22" />
+                      <stop offset="100%" stopColor="#B53226" stopOpacity="0.02" />
+                    </linearGradient>
+                    <linearGradient id={SPARKLINE_NEG_GRAD_ID} x1="0" x2="0" y1="0" y2="1">
+                      <stop offset="0%" stopColor="#2E7D5B" stopOpacity="0.22" />
+                      <stop offset="100%" stopColor="#2E7D5B" stopOpacity="0.02" />
+                    </linearGradient>
+                  </defs>
+                </svg>
                 {filteredDishes.map((dish, idx) => {
                   const isSelected = selectedDish?.id === dish.id;
                   const isChecked = checkedSet.has(dish.id);
@@ -552,6 +693,7 @@ export const DishesView: React.FC<DishesViewProps> = ({
                     dishId: dish.id,
                     todayTotal: 0,
                     crossStoreTotal: 0,
+                    showCrossStore: false,
                     hourlySeries: [0, 0, 0, 0, 0, 0],
                     deltaPct: 0,
                   };
@@ -560,7 +702,7 @@ export const DishesView: React.FC<DishesViewProps> = ({
                   return (
                     <div
                       key={dish.id}
-                      className={`p-2.5 rounded-t-[6px] rounded-b-none border transition shadow-xs flex flex-wrap sm:flex-nowrap gap-2.5 items-center relative overflow-hidden ${
+                      className={`yb-list-item-contain p-2.5 rounded-t-[6px] rounded-b-none border transition shadow-xs flex flex-wrap sm:flex-nowrap gap-2.5 items-center relative overflow-hidden ${
                         isChecked
                           ? 'bg-[#FBF6EA] border-[#B53226]/50 ring-1 ring-[#B53226]/20'
                           : isSelected
@@ -568,11 +710,6 @@ export const DishesView: React.FC<DishesViewProps> = ({
                             : 'bg-[#FCFBF8] border-[#E6DEC9] hover:border-[#B68B4C]/70'
                       }`}
                     >
-                      <img
-                        src="/assets/ink-enso.png"
-                        alt=""
-                        className="pointer-events-none select-none absolute -right-4 -bottom-4 w-16 opacity-[0.06]"
-                      />
                       <label className="relative z-10 shrink-0 flex items-center justify-center p-1 cursor-pointer">
                         <input
                           type="checkbox"
@@ -592,9 +729,12 @@ export const DishesView: React.FC<DishesViewProps> = ({
                           <img
                             src={dish.photo}
                             alt={dish.name}
+                            width={56}
+                            height={56}
                             referrerPolicy="no-referrer"
+                            decoding="async"
                             className="w-full h-full object-cover"
-                            loading={idx < 12 ? 'eager' : 'lazy'}
+                            loading={idx < 8 ? 'eager' : 'lazy'}
                           />
                         </div>
                         <div className="flex-1 min-w-0 space-y-0.5">
@@ -635,12 +775,18 @@ export const DishesView: React.FC<DishesViewProps> = ({
                           </div>
                           <div
                             className={`text-[10px] font-mono-num ${
-                              trendPositive ? 'text-[var(--brand-primary)]' : 'text-[#2E7D5B]'
+                              trend.todayTotal === 0
+                                ? 'text-[#8E8173]'
+                                : trendPositive
+                                  ? 'text-[var(--brand-primary)]'
+                                  : 'text-[#2E7D5B]'
                             }`}
                           >
-                            {trend.crossStoreTotal > trend.todayTotal
-                              ? `全店 ${trend.crossStoreTotal}`
-                              : `${trend.deltaPct >= 0 ? '+' : ''}${trend.deltaPct}%`}
+                            {trend.todayTotal === 0
+                              ? '暂无点单'
+                              : trend.showCrossStore && trend.crossStoreTotal > trend.todayTotal
+                                ? `全店 ${trend.crossStoreTotal}`
+                                : `${trend.deltaPct >= 0 ? '+' : ''}${trend.deltaPct}%`}
                           </div>
                         </div>
                       </div>
@@ -1033,4 +1179,4 @@ export const DishesView: React.FC<DishesViewProps> = ({
       )}
     </div>
   );
-};
+});
