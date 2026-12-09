@@ -19,6 +19,7 @@ import {
   estimateOrderCriticalPathMinutes,
   generateSignageFromSpeech,
   restoreDishAvailabilityBatch,
+  retainOrdersAfterInsert,
 } from './src/lib/adminLogic.ts';
 import {
   addYuanExact,
@@ -71,7 +72,6 @@ const PORT = Number(process.env.PORT || 3000);
 const IS_PROD = process.env.NODE_ENV === 'production';
 
 // All-day bounded collection limits to prevent unbounded memory/disk growth over 24/7 operation
-const MAX_ORDERS_RETAINED = 2000;
 const MAX_SIGNAGE_BOARDS = 80;
 const MAX_MEMBER_LOGS = 100;
 const MAX_STAFF_DISPATCHES = 50;
@@ -304,24 +304,6 @@ function sendRawFastResponse(
   }
   res.writeHead(200, headers);
   res.end(opts.isHead ? undefined : opts.body);
-}
-
-/**
- * Keeps active/pending kitchen orders intact while bounding total retained orders across long shifts.
- */
-function capOrdersList(orders: AdminOrder[]): AdminOrder[] {
-  if (orders.length <= MAX_ORDERS_RETAINED) return orders;
-  const active: AdminOrder[] = [];
-  const terminal: AdminOrder[] = [];
-  for (const o of orders) {
-    if (o.status === '待接单' || o.status === '炒制中' || o.status === '待取餐') {
-      active.push(o);
-    } else {
-      terminal.push(o);
-    }
-  }
-  const allowedTerminal = Math.max(0, MAX_ORDERS_RETAINED - active.length);
-  return [...active, ...terminal.slice(0, allowedTerminal)];
 }
 
 async function startServer() {
@@ -864,9 +846,10 @@ async function startServer() {
     };
     draftOrder.prepMinutes = estimateOrderCriticalPathMinutes(draftOrder, db.dishes);
 
-    const nextOrders = capOrdersList([draftOrder, ...db.orders]);
-    persistDb({ ...db, orders: nextOrders }, { orderUpsert: draftOrder });
-    res.status(201).json({ order: draftOrder, totalCents, revision: getDbRevision() });
+    const retained = retainOrdersAfterInsert([draftOrder, ...db.orders]);
+    const removed = retained.evictedOrderIds.length ? { evictedOrderIds: retained.evictedOrderIds } : {};
+    persistDb({ ...db, orders: retained.orders }, { orderUpsert: draftOrder, ...removed });
+    res.status(201).json({ order: draftOrder, totalCents, revision: getDbRevision(), ...removed });
   });
 
   app.patch('/api/v1/orders/:id/status', (req, res) => {
