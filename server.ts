@@ -1,4 +1,3 @@
-import { formatOrderCode } from './src/server/orderCode.ts';
 import express from 'express';
 import type { Request, Response, NextFunction } from 'express';
 import fs from 'node:fs';
@@ -48,6 +47,7 @@ import {
   type PrecompressedEncoding,
 } from './src/server/storeDb.ts';
 import { ensureCustomerAssetsHydrated } from './src/server/hydrateAssets.ts';
+import { formatOrderCode } from './src/server/orderCode.ts';
 
 const brotliCompressAsync = promisify(zlib.brotliCompress);
 const gzipAsync = promisify(zlib.gzip);
