@@ -1,6 +1,7 @@
 import express from 'express';
 import type { Request, Response, NextFunction } from 'express';
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -1406,8 +1407,10 @@ async function startServer() {
       cachedHtmlBr = null;
       cachedHtmlGzipPromise = null;
       cachedHtmlBrPromise = null;
-      cachedHtmlEtag = `W/"html-rev-${rev}"`;
-      cachedHtmlRev = rev;
+      const digest = createHash('sha256').update(cachedHtmlIdentity).digest('base64url');
+      cachedHtmlEtag = `W/"html-${digest}"`;
+      // Rendering the first page can load the persisted revision.
+      cachedHtmlRev = getDbRevision();
     }
     return { rev: cachedHtmlRev, etag: cachedHtmlEtag, identity: cachedHtmlIdentity };
   }
