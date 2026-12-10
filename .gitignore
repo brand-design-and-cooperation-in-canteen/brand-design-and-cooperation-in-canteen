@@ -1,0 +1,18 @@
+# JavaScript dependencies and build output
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Python environments and interpreter caches
+.venv/
+__pycache__/
+*.py[cod]
+
+# Local configuration and generated delivery packages
+.env
+.env.local
+.env.*.local
+/release/
+
+# Store runtime database and temporary checkpoints
+/.data/
