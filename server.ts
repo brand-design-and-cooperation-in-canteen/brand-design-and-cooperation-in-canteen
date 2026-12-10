@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { prepareCustomerOrder, readCustomerOrder } from './src/server/customerOrders.ts';
 import { storeBusinessDay } from './src/lib/storeTime.ts';
 import express from 'express';
 import type { Request, Response, NextFunction } from 'express';
@@ -409,6 +411,18 @@ async function startServer() {
     globalSseHeartbeat.unref();
   }
 
+  app.get('/api/customer/menu', (req, res) => {
+    const storeId = req.query.storeId;
+    if (typeof storeId !== 'string' || !VALID_STORES.has(storeId as StoreId)) {
+      res.status(400).json({ error: '请选择有效门店' });
+      return;
+    }
+    const dishes = getDb().dishes.filter(dish => dish.storeId === storeId)
+      .map(({ id, storeId, name, price, available, category, desc, photo, tag }) =>
+        ({ id, storeId, name, price, available, category, desc, photo, tag }));
+    res.set('Cache-Control', 'no-cache').json({ dishes });
+  });
+
   // Delta-push SSE stream (eliminates N x full-DB refetch thundering herd + 1-shot frame serialization)
   app.get('/api/v1/events', (req, res) => {
     if (activeSseClients.size >= MAX_SSE_CLIENTS) {
@@ -791,7 +805,9 @@ async function startServer() {
 
   // Orders & KDS dispatch (reads served via native HTTP fast-path)
 
-  app.post('/api/v1/orders', (req, res) => {
+  app.get('/api/customer/orders/:id', readCustomerOrder);
+  app.post('/api/customer/orders', prepareCustomerOrder);
+  app.post(['/api/v1/orders', '/api/customer/orders'], (req, res) => {
     const db = getDb();
     const body = req.body ?? {};
     const storeId = body.storeId as StoreId;
@@ -849,8 +865,9 @@ async function startServer() {
     const total = fromCents(totalCents);
     const placedAt = new Date();
     const nowIso = placedAt.toISOString();
+    const customer = res.locals.customerOrder;
     const draftOrder: AdminOrder = {
-      id: formatOrderCode(placedAt, getDbRevision() + 1),
+      id: customer ? 'HSL-C-' + randomUUID() : formatOrderCode(placedAt, getDbRevision() + 1),
       storeId,
       storeName: store.name,
       tableOrCode,
@@ -863,7 +880,7 @@ async function startServer() {
       savedAmount,
       total,
       paidByBalance: Boolean(body.paidByBalance),
-      earnedPoints: Math.round(total),
+      earnedPoints: customer ? 0 : Math.round(total),
       note: clampText(body.note, 160) || undefined,
       items: sanitizedItems,
     };
@@ -874,8 +891,9 @@ async function startServer() {
     const response = { order: draftOrder, totalCents, revision: getDbRevision() + 1, ...removed };
     const identity = res.locals.orderRequest;
     const receipt = identity ? { ...identity, expiresAt: Date.now() + ORDER_RETRY_WINDOW_MS, response } : undefined;
-    persistDb(retained.snapshot, { orderUpsert: draftOrder, ...removed }, receipt);
-    res.status(201).json(response);
+    const claim = customer ? { ...customer, orderId: draftOrder.id } : undefined;
+    persistDb(retained.snapshot, { orderUpsert: draftOrder, ...removed }, receipt, claim);
+    res.status(201).json(customer ? { order: draftOrder } : response);
   });
 
   app.patch('/api/v1/orders/:id/status', (req, res) => {
@@ -1506,6 +1524,8 @@ async function startServer() {
     const qIdx = rawUrl.indexOf('?');
     const pathname = qIdx === -1 ? rawUrl : rawUrl.slice(0, qIdx);
     const isHead = method === 'HEAD';
+
+    if (pathname.startsWith('/api/customer/')) return false;
 
     // 1. Hot in-memory read API endpoints (zero Express overhead + async Singleflight compression)
     if (pathname.startsWith('/api/v1/')) {

@@ -35,6 +35,22 @@ interface OrderReceipt {
   response: { order: AdminOrder; totalCents: number; revision: number };
 }
 
+interface CustomerClaim {
+  keyHash: string;
+  bodyHash: string;
+  orderId: string;
+}
+
+const customerClaims = new Map<string, CustomerClaim>();
+
+export function getClaimedCustomerOrder(keyHash: string) {
+  const db = ensureLoaded();
+  const claim = customerClaims.get(keyHash);
+  if (!claim) return undefined;
+  const order = db.orders[findByIdIndex(db.orders, claim.orderId)];
+  return order ? { order, bodyHash: claim.bodyHash } : undefined;
+}
+
 const orderReceipts = new Map<string, OrderReceipt>();
 export const ORDER_RETRY_WINDOW_MS = 10 * 60_000;
 
@@ -305,31 +321,37 @@ function readOptionalFile(file: string): Buffer | undefined {
 
 function replaceSnapshot(snapshot: AdminSnapshot): void {
   const temporary = path.join(DATA_DIR, `heshiliu-db.${randomUUID()}.tmp`);
+  const retainedIds = new Set(snapshot.orders.map(order => order.id));
+  const retainedClaims = [...customerClaims.values()].filter(claim => retainedIds.has(claim.orderId));
   const fd = fs.openSync(temporary, 'wx', 0o600);
   try {
     try {
       pruneOrderReceipts();
       const json = serializeSnapshotFast(snapshot, snapshot.revision!);
       const privateReceipts = JSON.stringify([...orderReceipts.values()]);
-      fs.writeFileSync(fd, json.slice(0, -1) + ',"orderReceipts":' + privateReceipts + '}');
+      fs.writeFileSync(fd, json.slice(0, -1) + ',"orderReceipts":' + privateReceipts +
+        ',"customerClaims":' + JSON.stringify(retainedClaims) + '}');
       fs.fsyncSync(fd);
     } finally {
       fs.closeSync(fd);
     }
     fs.renameSync(temporary, DB_FILE);
+    for (const [key, claim] of customerClaims) {
+      if (!retainedIds.has(claim.orderId)) customerClaims.delete(key);
+    }
   } finally {
     fs.rmSync(temporary, { force: true });
   }
 }
 
-function appendWal(rev: number, serverNow: string, patch: SnapshotDeltaPatch, receipt?: OrderReceipt): void {
+function appendWal(rev: number, serverNow: string, patch: SnapshotDeltaPatch, receipt?: OrderReceipt, claim?: CustomerClaim): void {
   // The order is already in the public delta. Store its replay metadata once beside that delta.
   let retry;
   if (receipt) {
     const { order, ...response } = receipt.response;
     retry = { ...receipt, response };
   }
-  const line = Buffer.from(JSON.stringify({ rev, serverNow, patch, retry }) + '\n');
+  const line = Buffer.from(JSON.stringify({ rev, serverNow, patch, retry, claim }) + '\n');
   const fd = fs.openSync(WAL_FILE, fs.constants.O_RDWR | fs.constants.O_CREAT, 0o600);
   try {
     if (walRepairOffset !== undefined) {
@@ -411,6 +433,10 @@ function replayWal(base: AdminSnapshot, raw: Buffer): AdminSnapshot {
     if (record.rev <= base.revision!) continue;
     if (record.rev !== snapshot.revision! + 1) throw new Error('Unexpected WAL revision');
     snapshot = applySnapshotDeltaPatch(snapshot, record.patch, record.rev, record.serverNow);
+    if (record.claim) {
+      if (record.claim.orderId !== record.patch.orderUpsert?.id) throw new Error('Customer claim and order do not match');
+      customerClaims.set(record.claim.keyHash, record.claim);
+    }
     if (record.retry && record.retry.expiresAt > Date.now()) {
       if (!record.patch.orderUpsert) throw new Error('Order receipt is missing its committed order');
       const receipt = { ...record.retry, response: { ...record.retry.response, order: record.patch.orderUpsert } };
@@ -427,8 +453,10 @@ function ensureLoaded(): AdminSnapshot {
   const raw = readOptionalFile(DB_FILE);
   const wal = readOptionalFile(WAL_FILE);
   if (!raw && wal?.length) throw new Error('Cannot replay WAL without a base snapshot');
-  const stored: AdminSnapshot & { orderReceipts?: OrderReceipt[] } = raw ? JSON.parse(raw.toString('utf8')) : createInitialSnapshot();
-  const { orderReceipts: receipts = [], ...parsed } = stored;
+  const stored: AdminSnapshot & { orderReceipts?: OrderReceipt[]; customerClaims?: CustomerClaim[] } = raw ? JSON.parse(raw.toString('utf8')) : createInitialSnapshot();
+  const { orderReceipts: receipts = [], customerClaims: claims = [], ...parsed } = stored;
+  customerClaims.clear();
+  for (const claim of claims) customerClaims.set(claim.keyHash, claim);
   orderReceipts.clear();
   for (const receipt of receipts) {
     if (receipt.expiresAt > Date.now()) orderReceipts.set(receipt.keyHash, receipt);
@@ -483,14 +511,15 @@ function ensureLoaded(): AdminSnapshot {
   return loaded;
 }
 
-export function persistDb(next: AdminSnapshot, patch?: SnapshotDeltaPatch, receipt?: OrderReceipt): void {
+export function persistDb(next: AdminSnapshot, patch?: SnapshotDeltaPatch, receipt?: OrderReceipt, claim?: CustomerClaim): void {
   ensureLoaded();
   const prevRevision = currentRevision;
   const revision = prevRevision + 1;
   const serverNow = new Date().toISOString();
   const stamped = { ...next, revision, serverNow };
   if (patch && !patch.fullReset) {
-    appendWal(revision, serverNow, patch, receipt);
+    appendWal(revision, serverNow, patch, receipt, claim);
+    if (claim) customerClaims.set(claim.keyHash, claim);
     if (receipt) orderReceipts.set(receipt.keyHash, receipt);
     walEntriesSinceCompaction++;
     if (walEntriesSinceCompaction >= WAL_COMPACT_THRESHOLD) scheduleDiskCompaction();
