@@ -252,6 +252,49 @@ export function CustomerTerminal() {
   const canUseBalance = member.balance >= finalPayTotal && finalPayTotal > 0
   const estimatedPoints = storeCart.length > 0 ? Math.max(10, Math.round(finalPayTotal * memberTier.multiplier)) : 0
 
+  const pointsPreview = `可得 +${estimatedPoints} 盐晶`
+
+  const demoCartNote = <>{totalSaved > 0 ? `已省 ¥${totalSaved} · ` : ""}{pointsPreview}</>
+  const memberControls = storeCart.length > 0 && (
+    <>
+      <div className="flex items-center justify-between text-[#6E6050]">
+        <span>{memberTier.name}（{memberTier.discountLabel}）</span>
+        <span className="font-mono text-[#B53226]">
+          {cartTotal > discountedTotal ? `-¥${cartTotal - discountedTotal}` : "已享积分"}
+        </span>
+      </div>
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[#6E6050] shrink-0">礼券抵扣</span>
+        <select
+          value={activeCoupon?.id ?? ""}
+          onChange={(e) => setSelectedCouponId(e.target.value || null)}
+          className="max-w-[175px] h-6 px-2 rounded bg-white border border-[#DFD3BD] text-[10px] text-[#1A1715] focus:outline-none focus:border-[#B53226]"
+        >
+          <option value="">
+            {eligibleCoupons.length > 0 ? `可选 ${eligibleCoupons.length} 张礼券` : "暂无可用礼券"}
+          </option>
+          {eligibleCoupons.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.amountLabel} · {c.title}
+            </option>
+          ))}
+        </select>
+      </div>
+      <label className="flex items-center justify-between gap-2 pt-0.5 cursor-pointer">
+        <span className="text-[#6E6050]">
+          盐引余额支付（余 ¥{Number.isInteger(member.balance) ? member.balance : member.balance.toFixed(1)}）
+        </span>
+        <input
+          type="checkbox"
+          checked={useBalancePay && canUseBalance}
+          disabled={!canUseBalance}
+          onChange={(e) => setUseBalancePay(e.target.checked)}
+          className="accent-[#B53226]"
+        />
+      </label>
+    </>
+  )
+
   const handleSelectStore = (id: string) => {
     setStoreId(id)
     const nextFirst = dynamicCategories.find((c) => config.dishes.some((d) => d.storeId === id && !d.hidden && d.category === c.key))
@@ -746,52 +789,18 @@ export function CustomerTerminal() {
                 </div>
 
                 <div className="p-4 border-t border-[#E5DCCB] bg-[#FAF6EE] space-y-2.5">
-                  {storeCart.length > 0 && (
+                  {memberControls && (
                     <div className="space-y-1.5 text-[11px] pb-2 border-b border-[#EFE8D8]">
-                      <div className="flex items-center justify-between text-[#6E6050]">
-                        <span>{memberTier.name}（{memberTier.discountLabel}）</span>
-                        <span className="font-mono text-[#B53226]">
-                          {cartTotal > discountedTotal ? `-¥${cartTotal - discountedTotal}` : "已享积分"}
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[#6E6050] shrink-0">礼券抵扣</span>
-                        <select
-                          value={activeCoupon?.id ?? ""}
-                          onChange={(e) => setSelectedCouponId(e.target.value || null)}
-                          className="max-w-[175px] h-6 px-2 rounded bg-white border border-[#DFD3BD] text-[10px] text-[#1A1715] focus:outline-none focus:border-[#B53226]"
-                        >
-                          <option value="">
-                            {eligibleCoupons.length > 0 ? `可选 ${eligibleCoupons.length} 张礼券` : "暂无可用礼券"}
-                          </option>
-                          {eligibleCoupons.map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.amountLabel} · {c.title}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <label className="flex items-center justify-between gap-2 pt-0.5 cursor-pointer">
-                        <span className="text-[#6E6050]">
-                          盐引余额支付（余 ¥{Number.isInteger(member.balance) ? member.balance : member.balance.toFixed(1)}）
-                        </span>
-                        <input
-                          type="checkbox"
-                          checked={useBalancePay && canUseBalance}
-                          disabled={!canUseBalance}
-                          onChange={(e) => setUseBalancePay(e.target.checked)}
-                          className="accent-[#B53226]"
-                        />
-                      </label>
+                      {memberControls}
                     </div>
                   )}
 
                   <div className="flex items-center justify-between">
                     <div>
-                      <span className="text-xs font-serif text-[#6E6050]">会员实付</span>
+                      <span className="text-xs font-serif text-[#6E6050]">实付</span>
                       {storeCart.length > 0 && (
                         <div className="text-[10px] text-[#8E6D3B]">
-                          {totalSaved > 0 ? `已省 ¥${totalSaved} · ` : ""}可得 +{estimatedPoints} 盐晶
+                          {demoCartNote}
                         </div>
                       )}
                     </div>
@@ -1077,43 +1086,9 @@ export function CustomerTerminal() {
                   ))
                 )}
               </div>
-              {storeCart.length > 0 && (
+              {memberControls && (
                 <div className="pt-2 border-t border-[#EFE8D8] space-y-1.5 text-[11px] relative z-10">
-                  <div className="flex items-center justify-between text-[#6E6050]">
-                    <span>{memberTier.name}（{memberTier.discountLabel}）</span>
-                    <span className="font-mono text-[#B53226]">
-                      {cartTotal > discountedTotal ? `-¥${cartTotal - discountedTotal}` : "已享积分"}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[#6E6050]">礼券抵扣</span>
-                    <select
-                      value={activeCoupon?.id ?? ""}
-                      onChange={(e) => setSelectedCouponId(e.target.value || null)}
-                      className="max-w-[200px] h-6 px-2 rounded bg-white border border-[#DFD3BD] text-[10px] text-[#1A1715]"
-                    >
-                      <option value="">
-                        {eligibleCoupons.length > 0 ? `可选 ${eligibleCoupons.length} 张礼券` : "暂无可用礼券"}
-                      </option>
-                      {eligibleCoupons.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.amountLabel} · {c.title}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <label className="flex items-center justify-between gap-2 cursor-pointer">
-                    <span className="text-[#6E6050]">
-                      盐引余额支付（余 ¥{Number.isInteger(member.balance) ? member.balance : member.balance.toFixed(1)}）
-                    </span>
-                    <input
-                      type="checkbox"
-                      checked={useBalancePay && canUseBalance}
-                      disabled={!canUseBalance}
-                      onChange={(e) => setUseBalancePay(e.target.checked)}
-                      className="accent-[#B53226]"
-                    />
-                  </label>
+                  {memberControls}
                 </div>
               )}
               <div className="pt-2 border-t border-[#E5DCCB] flex items-center justify-between relative z-10">
@@ -1123,7 +1098,7 @@ export function CustomerTerminal() {
                   </div>
                   {storeCart.length > 0 && (
                     <div className="text-[10px] text-[#8E6D3B]">
-                      {totalSaved > 0 ? `已省 ¥${totalSaved} · ` : ""}可得 +{estimatedPoints} 盐晶
+                      {demoCartNote}
                     </div>
                   )}
                 </div>
