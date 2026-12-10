@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { promisify } from 'node:util';
@@ -65,6 +66,8 @@ interface SerializedEndpointEntry {
   brPromise: Promise<Buffer> | null;
 }
 
+// Each process starts its domain counters at one, including after restoring a newer snapshot.
+const readCacheEpoch = randomUUID();
 const domainRevs = {
   bootstrap: 1,
   overview: 1,
@@ -788,7 +791,7 @@ export async function getSerializedOverviewViewAsync(
   const inc = ensureIncrementalState(loaded);
   const clampedThreshold = clampOverloadThresholdPct(overloadThresholdPct);
   const cacheKey = `overview:${storeFilter}:${clampedThreshold}`;
-  const etag = `W/"ov-${domainRevs.overview}-${storeFilter}-${clampedThreshold}"`;
+  const etag = `W/"ov-${readCacheEpoch}-${domainRevs.overview}-${storeFilter}-${clampedThreshold}"`;
 
   const entry = getOrBuildEndpointEntry(cacheKey, domainRevs.overview, etag, () => {
     const metrics = projectIncrementalOverviewMetrics(inc, storeFilter);
@@ -847,7 +850,7 @@ export async function getSerializedReadEndpointAsync(
       break;
   }
 
-  const etag = `W/"drev-${domainRev}-${cacheKey}"`;
+  const etag = `W/"drev-${readCacheEpoch}-${domainRev}-${cacheKey}"`;
   const entry = getOrBuildEndpointEntry(cacheKey, domainRev, etag, () => {
     switch (kind) {
       case 'stores':
@@ -899,7 +902,7 @@ export function getSerializedReadEndpoint(
             : kind === 'export-yanhu'
               ? domainRevs.yanhu
               : domainRevs.dishes;
-  const etag = `W/"drev-${domainRev}-${cacheKey}"`;
+  const etag = `W/"drev-${readCacheEpoch}-${domainRev}-${cacheKey}"`;
   const entry = getOrBuildEndpointEntry(cacheKey, domainRev, etag, () => {
     switch (kind) {
       case 'stores':
