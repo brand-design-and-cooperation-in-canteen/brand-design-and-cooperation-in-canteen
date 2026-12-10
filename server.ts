@@ -1,6 +1,8 @@
+import { storeBusinessDay } from './src/lib/storeTime.ts';
 import express from 'express';
 import type { Request, Response, NextFunction } from 'express';
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -1393,6 +1395,7 @@ async function startServer() {
     app.use(vite.middlewares);
   }
 
+  let cachedHtmlBusinessDay = '';
   let cachedHtmlRev = -1;
   let cachedHtmlEtag = '';
   let cachedHtmlIdentity: Buffer = Buffer.alloc(0);
@@ -1403,18 +1406,22 @@ async function startServer() {
 
   function ensureHtmlCacheCurrent(): { rev: number; etag: string; identity: Buffer } {
     const rev = getDbRevision();
-    if (cachedHtmlRev !== rev && htmlTemplate) {
-      const ssrShell = htmlTemplate.betweenRootAndBodyEnd ? getSsrShellHtml() : '';
+    const businessDay = storeBusinessDay();
+    if ((cachedHtmlRev !== rev || cachedHtmlBusinessDay !== businessDay) && htmlTemplate) {
+      const ssrShell = htmlTemplate.betweenRootAndBodyEnd ? getSsrShellHtml(businessDay) : '';
       const fullHtml =
         `${htmlTemplate.beforeRoot}${ssrShell}${htmlTemplate.betweenRootAndBodyEnd}` +
         `${getBootstrapInlineScript()}${htmlTemplate.afterBodyEnd}`;
       cachedHtmlIdentity = Buffer.from(fullHtml, 'utf-8');
+      cachedHtmlBusinessDay = businessDay;
       cachedHtmlGzip = null;
       cachedHtmlBr = null;
       cachedHtmlGzipPromise = null;
       cachedHtmlBrPromise = null;
-      cachedHtmlEtag = `W/"html-rev-${rev}"`;
-      cachedHtmlRev = rev;
+      const digest = createHash('sha256').update(cachedHtmlIdentity).digest('base64url');
+      cachedHtmlEtag = `W/"html-${digest}"`;
+      // Rendering the first page can load the persisted revision.
+      cachedHtmlRev = getDbRevision();
     }
     return { rev: cachedHtmlRev, etag: cachedHtmlEtag, identity: cachedHtmlIdentity };
   }
@@ -1425,7 +1432,7 @@ async function startServer() {
     isHead: boolean,
   ): boolean {
     if (!htmlTemplate) return false;
-    const { rev, etag, identity } = ensureHtmlCacheCurrent();
+    const { etag, identity } = ensureHtmlCacheCurrent();
     const enc = negotiateAcceptEncoding(req.headers['accept-encoding']);
 
     // Fast synchronous hit if already compressed or identity
@@ -1449,13 +1456,17 @@ async function startServer() {
         ? (cachedHtmlBrPromise ??= brotliCompressAsync(identity, {
             params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 1 },
           }).then((buf) => {
-            if (cachedHtmlRev === rev) cachedHtmlBr = buf;
-            cachedHtmlBrPromise = null;
+            if (cachedHtmlIdentity === identity) {
+              cachedHtmlBr = buf;
+              cachedHtmlBrPromise = null;
+            }
             return buf;
           }))
         : (cachedHtmlGzipPromise ??= gzipAsync(identity, { level: 1 }).then((buf) => {
-            if (cachedHtmlRev === rev) cachedHtmlGzip = buf;
-            cachedHtmlGzipPromise = null;
+            if (cachedHtmlIdentity === identity) {
+              cachedHtmlGzip = buf;
+              cachedHtmlGzipPromise = null;
+            }
             return buf;
           }));
 

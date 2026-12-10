@@ -34,6 +34,7 @@ import {
   computeOverviewMetrics,
   computeStoreHeatmap,
   computeStoreSummaries,
+  selectReportingDays,
   computeStoreThroughputComparison,
   computeStoreThroughputTrend,
   computeThroughputForecast,
@@ -77,6 +78,7 @@ interface OverviewViewProps {
   stores: StoreProfile[];
   dishes: AdminDish[];
   orders: AdminOrder[];
+  businessDay: string;
   yesterdayOrders?: AdminOrder[];
   precomputedHeatmapRows?: StoreHeatmapRow[];
   precomputedOverviewMetrics?: OverviewMetrics;
@@ -314,6 +316,7 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
   stores,
   dishes,
   orders,
+  businessDay,
   yesterdayOrders = EMPTY_ORDERS,
   precomputedHeatmapRows,
   precomputedOverviewMetrics,
@@ -377,12 +380,12 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
   );
   const metrics = useMemo(
     () =>
-      precomputedOverviewMetrics ?? computeOverviewMetrics(dishes, orders, members, storeFilter),
-    [precomputedOverviewMetrics, dishes, orders, members, storeFilter],
+      precomputedOverviewMetrics ?? computeOverviewMetrics(dishes, orders, members, storeFilter, businessDay),
+    [precomputedOverviewMetrics, dishes, orders, members, storeFilter, businessDay],
   );
   const storeRows = useMemo(
-    () => precomputedStoreSummaries ?? computeStoreSummaries(stores, dishes, orders),
-    [precomputedStoreSummaries, stores, dishes, orders],
+    () => precomputedStoreSummaries ?? computeStoreSummaries(stores, dishes, orders, businessDay),
+    [precomputedStoreSummaries, stores, dishes, orders, businessDay],
   );
   const heatmapRows = useMemo(
     () => precomputedHeatmapRows ?? computeStoreHeatmap(stores, orders, overloadThresholdPct),
@@ -392,20 +395,24 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
     () => heatmapRows.filter((r) => r.busyLevel === 'overload'),
     [heatmapRows],
   );
+  const reporting = useMemo(
+    () => selectReportingDays(orders, yesterdayOrders, businessDay),
+    [orders, yesterdayOrders, businessDay],
+  );
   const throughputTrend = useMemo(
-    () => computeStoreThroughputTrend(stores, orders, storeFilter, trendMetric),
-    [stores, orders, storeFilter, trendMetric],
+    () => computeStoreThroughputTrend(stores, reporting.todayOrders, storeFilter, trendMetric),
+    [stores, reporting.todayOrders, storeFilter, trendMetric],
   );
   const throughputComparison = useMemo(() => {
     if (!compareMode) return null;
     return computeStoreThroughputComparison(
       stores,
-      orders,
-      yesterdayOrders,
+      reporting.todayOrders,
+      reporting.yesterdayOrders,
       storeFilter,
       trendMetric,
     );
-  }, [compareMode, stores, orders, yesterdayOrders, storeFilter, trendMetric]);
+  }, [compareMode, stores, reporting, storeFilter, trendMetric]);
   const throughputForecast = useMemo(
     () =>
       computeThroughputForecast(

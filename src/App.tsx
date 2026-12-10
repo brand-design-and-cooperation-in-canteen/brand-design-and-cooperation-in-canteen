@@ -1,3 +1,4 @@
+import { storeBusinessDay } from './lib/storeTime.ts';
 import React, {
   lazy,
   startTransition,
@@ -920,17 +921,35 @@ export function App() {
     return computeStoreHeatmap(snapshot.stores, snapshot.orders, overloadThresholdPct);
   }, [snapshot, overloadThresholdPct, analyticsEpoch]);
 
+  const [businessDay, setBusinessDay] = useState(storeBusinessDay);
+  useEffect(() => {
+    let timer: number;
+    const updateDay = () => {
+      window.clearTimeout(timer);
+      const day = storeBusinessDay();
+      setBusinessDay(day);
+      const midnight = Date.parse(day + 'T00:00:00+08:00') + 86_400_000;
+      timer = window.setTimeout(updateDay, Math.max(1, midnight - Date.now()));
+    };
+    updateDay();
+    document.addEventListener('visibilitychange', updateDay);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', updateDay);
+    };
+  }, []);
+
   const precomputedOverviewMetrics = useMemo(() => {
     if (!snapshot || !incrementalRef.current) return undefined;
     void analyticsEpoch;
-    return projectIncrementalOverviewMetrics(incrementalRef.current, storeFilter);
-  }, [snapshot, storeFilter, analyticsEpoch]);
+    return projectIncrementalOverviewMetrics(incrementalRef.current, storeFilter, businessDay);
+  }, [snapshot, storeFilter, analyticsEpoch, businessDay]);
 
   const precomputedStoreSummaries = useMemo(() => {
     if (!snapshot || !incrementalRef.current) return undefined;
     void analyticsEpoch;
-    return projectIncrementalStoreSummaries(incrementalRef.current, snapshot.stores);
-  }, [snapshot, analyticsEpoch]);
+    return projectIncrementalStoreSummaries(incrementalRef.current, snapshot.stores, businessDay);
+  }, [snapshot, analyticsEpoch, businessDay]);
 
   const precomputedDishSalesTrends = useMemo(() => {
     if (!snapshot || !incrementalRef.current || activeTab !== 'dishes') return undefined;
@@ -1570,6 +1589,7 @@ export function App() {
               {activeTab === 'overview' && (
                 <div className="yb-view-enter">
                   <OverviewView
+                    businessDay={businessDay}
                     stores={snapshot.stores}
                     dishes={snapshot.dishes}
                     orders={snapshot.orders}

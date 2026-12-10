@@ -201,7 +201,9 @@ describe('IncrementalAnalyticsState & server projections exact equivalence', () 
     }
   });
 
-  it('serves compact async overview view projection and XSS-safe SSR shell', async () => {
+  it('serves compact async overview view projection and XSS-safe SSR shell', async (t) => {
+    const before = Date.parse('2026-12-06T23:59:59+08:00');
+    t.mock.timers.enable({ apis: ['Date'], now: before });
     resetDb();
     const overviewBr = await getSerializedOverviewViewAsync('all', 80, 'br');
     assert.equal(overviewBr.encoding, 'br');
@@ -219,5 +221,16 @@ describe('IncrementalAnalyticsState & server projections exact equivalence', () 
     assert.ok(ssrHtml.includes('今日实收'));
     assert.ok(ssrHtml.includes('在厨待出菜'));
     assert.equal(ssrHtml.includes('<script'), false);
+    assert.ok(ssrHtml.includes('¥' + decoded.metrics.totalRevenue.toLocaleString('zh-CN')));
+    assert.ok(decoded.metrics.validOrderCount > 0);
+    t.mock.timers.setTime(before + 1000);
+    const after = await getSerializedOverviewViewAsync('all', 80, 'identity');
+    const next = JSON.parse(after.body.toString('utf8'));
+    assert.equal(after.revision, overviewBr.revision);
+    assert.notEqual(after.etag, overviewBr.etag);
+    assert.deepEqual([next.metrics.totalRevenue, next.metrics.validOrderCount, next.metrics.avgOrderValue], [0, 0, 0]);
+    assert.ok(getSsrShellHtml().includes('¥0</div>'));
+    assert.ok(next.metrics.pendingKitchenCount > 0);
+
   });
 });

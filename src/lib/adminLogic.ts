@@ -1,3 +1,5 @@
+import { fromCents, toCents } from './money.ts';
+import { orderStoreTime, storeBusinessDay } from './storeTime.ts';
 import type {
   AdminDish,
   AdminOrder,
@@ -160,6 +162,7 @@ function getMemberCatalogIndex(members: MemberRecord[]): MemberCatalogIndex {
 }
 
 interface ParsedOrderMeta {
+  storeDay: string;
   isCancelled: boolean;
   hour: number;
   clampedHourIdx12: number; // 0..11 mapping hours 11..22
@@ -197,7 +200,8 @@ function getParsedOrderMeta(o: AdminOrder): ParsedOrderMeta {
   if (cached) return cached;
 
   const isCancelled = o.status === '已取消';
-  const hour = parseOrderHourFast(o.createdAt);
+  const salesTime = orderStoreTime(o.createdAt, o.createdAtIso);
+  const hour = parseOrderHourFast(salesTime);
   const clampedHour = hour < 11 ? 11 : hour > 22 ? 22 : hour;
   let rawPortionSum = 0;
   let clampedPortionSum = 0;
@@ -212,6 +216,7 @@ function getParsedOrderMeta(o: AdminOrder): ParsedOrderMeta {
     hour,
     clampedHourIdx12: clampedHour - 11,
     bucketIdx8: mapHourToThroughputBucketIdxFast(hour),
+    storeDay: salesTime.slice(0, 10),
     slotIdx6: mapHourToSalesSlotIdxFast(hour),
     rawPortionSum,
     clampedPortionSum,
@@ -228,6 +233,7 @@ interface RollupItemSlotEntry {
 }
 
 interface StoreOrderRollup {
+  dailyReceipts: Map<string, { count: number; cents: number }>;
   orderCount: number;
   activeCount: number; // 待接单 | 炒制中
   waitPickupCount: number; // 待取餐
@@ -269,6 +275,7 @@ function createEmptyStoreOrderRollup(): StoreOrderRollup {
     dishQtyByKey: new Map(),
     dishQtyByName: new Map(),
     dishQtyByHourAndName: new Map(),
+    dailyReceipts: new Map(),
     itemSlotSales: new Map(),
   };
 }
@@ -307,6 +314,7 @@ function cloneStoreOrderRollupFull(src: StoreOrderRollup): StoreOrderRollup {
     dishQtyByKey: new Map(src.dishQtyByKey),
     dishQtyByName: new Map(src.dishQtyByName),
     dishQtyByHourAndName,
+    dailyReceipts: new Map(src.dailyReceipts),
     itemSlotSales,
   };
 }
@@ -338,6 +346,14 @@ function accumulateOrderIntoRollup(
   sign: 1 | -1,
 ): void {
   if (meta.isCancelled) return;
+  const previous = rollup.dailyReceipts.get(meta.storeDay);
+  const count = (previous?.count ?? 0) + sign;
+  if (count === 0) {
+    rollup.dailyReceipts.delete(meta.storeDay);
+  } else {
+    const cents = (previous?.cents ?? 0) + sign * toCents(meta.totalNum);
+    rollup.dailyReceipts.set(meta.storeDay, { count, cents });
+  }
   rollup.orderCount += sign;
   rollup.portionCount += sign * meta.rawPortionSum;
   rollup.revenue += sign * meta.totalNum;
@@ -739,6 +755,7 @@ const heatmapMemoRoot = new WeakMap<object, unknown>();
 const overviewMetricsMemoRoot = new WeakMap<object, unknown>();
 const dishSalesMemoRoot = new WeakMap<object, unknown>();
 const throughputTrendMemoRoot = new WeakMap<object, unknown>();
+const reportingDaysMemoRoot = new WeakMap<object, unknown>();
 const throughputCompareMemoRoot = new WeakMap<object, unknown>();
 const throughputForecastMemoRoot = new WeakMap<object, unknown>();
 const aiStockingPlanMemoRoot = new WeakMap<object, unknown>();
@@ -2170,11 +2187,32 @@ export interface OverviewMetrics {
   activeSaltPassCount: number;
 }
 
+function overviewOrderTotals(
+  rollups: Map<StoreId, StoreOrderRollup>,
+  storeFilter: StoreId | 'all',
+  businessDay: string,
+) {
+  let validOrderCount = 0;
+  let revenueCents = 0;
+  let pendingKitchenCount = 0;
+  for (const [storeId, rollup] of rollups) {
+    if (storeFilter !== 'all' && storeFilter !== storeId) continue;
+    const receipts = rollup.dailyReceipts.get(businessDay);
+    validOrderCount += receipts?.count ?? 0;
+    revenueCents += receipts?.cents ?? 0;
+    pendingKitchenCount += rollup.activeCount;
+  }
+  const totalRevenue = fromCents(revenueCents);
+  const avgOrderValue = validOrderCount ? Math.round(revenueCents / validOrderCount / 10) / 10 : 0;
+  return { totalRevenue, avgOrderValue, validOrderCount, pendingKitchenCount };
+}
+
 export function computeOverviewMetrics(
   dishes: AdminDish[],
   orders: AdminOrder[],
   members: MemberRecord[],
   storeFilter: StoreId | 'all',
+  businessDay = storeBusinessDay(),
 ): OverviewMetrics {
   const dishIdx = getDishCatalogIndex(dishes);
   const orderIdx = getOrderIndex(orders);
@@ -2182,31 +2220,13 @@ export function computeOverviewMetrics(
   return getOrComputeWeakMemo(
     overviewMetricsMemoRoot,
     [dishIdx, orderIdx.wipToken, memberIdx],
-    storeFilter,
+    `${businessDay}:${storeFilter}`,
     () => {
 
       const totalDishCount =
         storeFilter === 'all' ? dishIdx.totalCount : dishIdx.countByStore.get(storeFilter) ?? 0;
       const soldOutDishCount =
         storeFilter === 'all' ? dishIdx.soldOutCount : dishIdx.soldOutByStore.get(storeFilter) ?? 0;
-
-      let validOrderCount = 0;
-      let totalRevenue = 0;
-      let pendingKitchenCount = 0;
-      if (storeFilter === 'all') {
-        for (const rollup of orderIdx.rollupsByStore.values()) {
-          validOrderCount += rollup.orderCount;
-          totalRevenue += rollup.revenue;
-          pendingKitchenCount += rollup.activeCount;
-        }
-      } else {
-        const rollup = orderIdx.rollupsByStore.get(storeFilter);
-        if (rollup) {
-          validOrderCount = rollup.orderCount;
-          totalRevenue = rollup.revenue;
-          pendingKitchenCount = rollup.activeCount;
-        }
-      }
 
       const memberBucket =
         storeFilter === 'all' ? memberIdx.all : memberIdx.byStore.get(storeFilter);
@@ -2215,11 +2235,7 @@ export function computeOverviewMetrics(
       const activeSaltPassCount = memberBucket ? memberBucket.activeSaltPassCount : 0;
 
       return {
-        totalRevenue: Math.round(totalRevenue * 100) / 100,
-        validOrderCount,
-        pendingKitchenCount,
-        avgOrderValue:
-          validOrderCount > 0 ? Math.round((totalRevenue / validOrderCount) * 10) / 10 : 0,
+        ...overviewOrderTotals(orderIdx.rollupsByStore, storeFilter, businessDay),
         totalDishCount,
         soldOutDishCount,
         memberCount,
@@ -2583,6 +2599,32 @@ export interface StoreThroughputComparisonResult {
   yesterdayPeakTime: string;
   yesterdayPeakValue: number;
   surgeSummary: string;
+}
+
+// The live feed may retain yesterday's tickets. Prefer its latest version when an
+// archived ticket has the same ID, including tickets cancelled since archiving.
+export function selectReportingDays(orders: AdminOrder[], archive: AdminOrder[], businessDay: string) {
+  return getOrComputeWeakMemo(
+    reportingDaysMemoRoot,
+    [getOrderIndex(orders).trafficToken, getOrderIndex(archive).trafficToken],
+    businessDay,
+    () => {
+      const yesterday = new Date(Date.parse(businessDay + 'T00:00:00Z') - 86_400_000).toISOString().slice(0, 10);
+      const todayOrders: AdminOrder[] = [];
+      const yesterdayOrders: AdminOrder[] = [];
+      const seen = new Set<string>();
+      for (const source of [orders, archive]) {
+        for (const order of source) {
+          if (seen.has(order.id)) continue;
+          seen.add(order.id);
+          const day = getParsedOrderMeta(order).storeDay;
+          if (source === orders && day === businessDay) todayOrders.push(order);
+          if (day === yesterday) yesterdayOrders.push(order);
+        }
+      }
+      return { todayOrders, yesterdayOrders };
+    },
+  );
 }
 
 export function computeStoreThroughputComparison(
@@ -3818,13 +3860,14 @@ export function computeStoreSummaries(
   stores: StoreProfile[],
   dishes: AdminDish[],
   orders: AdminOrder[],
+  businessDay = storeBusinessDay(),
 ): StoreSummaryRow[] {
   const dishIdx = getDishCatalogIndex(dishes);
   const orderIdx = getOrderIndex(orders);
   return getOrComputeWeakMemo(
     storeSummariesMemoRoot,
     [stores, dishIdx, orderIdx.wipToken],
-    'all',
+    businessDay,
     () => {
       return stores.map((store) => {
         const rollup = orderIdx.rollupsByStore.get(store.id);
@@ -3834,7 +3877,7 @@ export function computeStoreSummaries(
           soldOutCount: dishIdx.soldOutByStore.get(store.id) ?? 0,
           activeOrders: rollup ? rollup.activeCount + rollup.waitPickupCount : 0,
           completedOrders: rollup ? rollup.completedCount - rollup.waitPickupCount : 0,
-          revenue: rollup ? Math.round(rollup.revenue * 100) / 100 : 0,
+          revenue: fromCents(rollup?.dailyReceipts.get(businessDay)?.cents ?? 0),
         };
       });
     },
@@ -4630,6 +4673,7 @@ export function applyDeltaToIncrementalAnalytics(
 export function projectIncrementalOverviewMetrics(
   state: IncrementalAnalyticsState,
   storeFilter: StoreId | 'all',
+  businessDay = storeBusinessDay(),
 ): OverviewMetrics {
   let totalDishCount = 0;
   let soldOutDishCount = 0;
@@ -4639,24 +4683,6 @@ export function projectIncrementalOverviewMetrics(
   } else {
     totalDishCount = state.dishTotalByStore.get(storeFilter) ?? 0;
     soldOutDishCount = state.dishSoldOutByStore.get(storeFilter) ?? 0;
-  }
-
-  let validOrderCount = 0;
-  let totalRevenue = 0;
-  let pendingKitchenCount = 0;
-  if (storeFilter === 'all') {
-    for (const rollup of state.todayRollupByStore.values()) {
-      validOrderCount += rollup.orderCount;
-      totalRevenue += rollup.revenue;
-      pendingKitchenCount += rollup.activeCount;
-    }
-  } else {
-    const rollup = state.todayRollupByStore.get(storeFilter);
-    if (rollup) {
-      validOrderCount = rollup.orderCount;
-      totalRevenue = rollup.revenue;
-      pendingKitchenCount = rollup.activeCount;
-    }
   }
 
   let memberCount = 0;
@@ -4678,11 +4704,7 @@ export function projectIncrementalOverviewMetrics(
   }
 
   return {
-    totalRevenue: Math.round(totalRevenue * 100) / 100,
-    validOrderCount,
-    pendingKitchenCount,
-    avgOrderValue:
-      validOrderCount > 0 ? Math.round((totalRevenue / validOrderCount) * 10) / 10 : 0,
+    ...overviewOrderTotals(state.todayRollupByStore, storeFilter, businessDay),
     totalDishCount,
     soldOutDishCount,
     memberCount,
@@ -4746,6 +4768,7 @@ export function projectIncrementalStoreHeatmap(
 export function projectIncrementalStoreSummaries(
   state: IncrementalAnalyticsState,
   stores: StoreProfile[],
+  businessDay = storeBusinessDay(),
 ): StoreSummaryRow[] {
   return stores.map((store) => {
     const rollup = state.todayRollupByStore.get(store.id);
@@ -4755,7 +4778,7 @@ export function projectIncrementalStoreSummaries(
       soldOutCount: state.dishSoldOutByStore.get(store.id) ?? 0,
       activeOrders: rollup ? rollup.activeCount + rollup.waitPickupCount : 0,
       completedOrders: rollup ? rollup.completedCount - rollup.waitPickupCount : 0,
-      revenue: rollup ? Math.round(rollup.revenue * 100) / 100 : 0,
+      revenue: fromCents(rollup?.dailyReceipts.get(businessDay)?.cents ?? 0),
     };
   });
 }
