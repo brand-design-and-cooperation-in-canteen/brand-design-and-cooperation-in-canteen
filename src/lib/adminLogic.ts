@@ -226,6 +226,7 @@ function getParsedOrderMeta(o: AdminOrder): ParsedOrderMeta {
 }
 
 interface RollupItemSlotEntry {
+  storeDay: string;
   dishId?: string;
   name: string;
   slots: number[];
@@ -299,7 +300,7 @@ function cloneStoreOrderRollupFull(src: StoreOrderRollup): StoreOrderRollup {
   }
   const itemSlotSales = new Map<string, RollupItemSlotEntry>();
   for (const [k, v] of src.itemSlotSales.entries()) {
-    itemSlotSales.set(k, { dishId: v.dishId, name: v.name, slots: [...v.slots] });
+    itemSlotSales.set(k, { ...v, slots: [...v.slots] });
   }
   return {
     ...src,
@@ -374,11 +375,11 @@ function accumulateOrderIntoRollup(
       hourMap.set(item.name, (hourMap.get(item.name) ?? 0) + qty);
     }
 
-    const slotKey = `${item.dishId ?? ''}\0${item.name}`;
+    const slotKey = `${meta.storeDay}\0${item.dishId ?? ''}\0${item.name}`;
     let slotEntry = rollup.itemSlotSales.get(slotKey);
     if (!slotEntry) {
       if (sign < 0) continue;
-      slotEntry = { dishId: item.dishId, name: item.name, slots: [0, 0, 0, 0, 0, 0] };
+      slotEntry = { storeDay: meta.storeDay, dishId: item.dishId, name: item.name, slots: [0, 0, 0, 0, 0, 0] };
       rollup.itemSlotSales.set(slotKey, slotEntry);
     }
     slotEntry.slots[meta.slotIdx6] += qty;
@@ -429,6 +430,7 @@ function hasSameOrderWipSignature(a: AdminOrder, b: AdminOrder): boolean {
     a.status === b.status &&
     a.total === b.total &&
     a.createdAt === b.createdAt &&
+    a.createdAtIso === b.createdAtIso &&
     a.items === b.items &&
     a.prepMinutes === b.prepMinutes
   );
@@ -442,6 +444,7 @@ function isPureNonCancelledWipTransition(a: AdminOrder, b: AdminOrder): boolean 
     b.status !== '已取消' &&
     a.total === b.total &&
     a.createdAt === b.createdAt &&
+    a.createdAtIso === b.createdAtIso &&
     a.items === b.items
   );
 }
@@ -2333,13 +2336,14 @@ export function computeDishSalesTrends(
   dishes: AdminDish[],
   orders: AdminOrder[],
   storeFilter: StoreId | 'all' = 'all',
+  businessDay = storeBusinessDay(),
 ): Record<string, DishSalesTrend> {
   const dishIdx = getDishCatalogIndex(dishes);
   const orderIdx = getOrderIndex(orders);
   return getOrComputeWeakMemo(
     dishSalesMemoRoot,
     [dishIdx, orderIdx.trafficToken],
-    storeFilter,
+    `${storeFilter}:${businessDay}`,
     () => {
       const scopedDishes =
         storeFilter === 'all' ? dishes : dishIdx.byStore.get(storeFilter) ?? [];
@@ -2348,8 +2352,9 @@ export function computeDishSalesTrends(
 
       const accumulateFromStoreRollup = (storeId: StoreId, rollup: StoreOrderRollup) => {
         for (const entry of rollup.itemSlotSales.values()) {
+          if (entry.storeDay !== businessDay) continue;
           let matchedDish = entry.dishId ? dishIdx.byId.get(entry.dishId) : undefined;
-          if (matchedDish && storeFilter !== 'all' && matchedDish.storeId !== storeFilter) {
+          if (matchedDish && matchedDish.storeId !== storeId) {
             matchedDish = undefined;
           }
           if (!matchedDish) {
@@ -4282,6 +4287,7 @@ export interface IncrementalAnalyticsState {
   dishByStoreAndName: Map<string, AdminDish>;
   dishTotalByStore: Map<StoreId, number>;
   dishSoldOutByStore: Map<StoreId, number>;
+  dishSalesDay: string;
   dishSalesById: Map<string, number[]>;
   dishCrossStoreTotalByName: Map<string, number>;
   memberById: Map<string, MemberRecord>;
@@ -4310,7 +4316,7 @@ function applyOrderDishSalesContribution(
   meta: ParsedOrderMeta,
   sign: 1 | -1,
 ): void {
-  if (meta.isCancelled) return;
+  if (meta.isCancelled || meta.storeDay !== state.dishSalesDay) return;
   const items = order.items;
   for (let j = 0; j < items.length; j++) {
     const item = items[j];
@@ -4333,6 +4339,7 @@ function applyOrderDishSalesContribution(
 
 export function createIncrementalAnalyticsState(
   snapshot: Pick<AdminSnapshot, 'stores' | 'dishes' | 'orders' | 'yesterdayOrders' | 'members'>,
+  businessDay = storeBusinessDay(),
 ): IncrementalAnalyticsState {
   const state: IncrementalAnalyticsState = {
     analyticsEpoch: 0,
@@ -4343,6 +4350,7 @@ export function createIncrementalAnalyticsState(
     dishByStoreAndName: new Map(),
     dishTotalByStore: new Map(),
     dishSoldOutByStore: new Map(),
+    dishSalesDay: businessDay,
     dishSalesById: new Map(),
     dishCrossStoreTotalByName: new Map(),
     memberById: new Map(),
@@ -4734,7 +4742,16 @@ export function projectIncrementalDishSalesTrends(
   state: IncrementalAnalyticsState,
   dishes: AdminDish[],
   storeFilter: StoreId | 'all' = 'all',
+  businessDay = storeBusinessDay(),
 ): Record<string, DishSalesTrend> {
+  if (state.dishSalesDay !== businessDay) {
+    state.dishSalesDay = businessDay;
+    state.dishSalesById.clear();
+    state.dishCrossStoreTotalByName.clear();
+    for (const order of state.todayOrdersById.values()) {
+      applyOrderDishSalesContribution(state, order, getParsedOrderMeta(order), 1);
+    }
+  }
   const result: Record<string, DishSalesTrend> = {};
   for (let i = 0; i < dishes.length; i++) {
     const dish = dishes[i];

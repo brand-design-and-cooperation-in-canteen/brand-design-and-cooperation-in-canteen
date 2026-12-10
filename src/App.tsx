@@ -260,9 +260,10 @@ export function App() {
   const snapshotRef = useRef<AdminSnapshot | null>(initialBootstrap);
   snapshotRef.current = snapshot;
   // Wired O(1) Incremental Analytics Engine (replaces O(N) full scans across Overview & Dishes)
-  const incrementalRef = useRef<IncrementalAnalyticsState | null>(
-    initialBootstrap ? createIncrementalAnalyticsState(initialBootstrap) : null,
-  );
+  const incrementalRef = useRef<IncrementalAnalyticsState | null>(null);
+  if (initialBootstrap && incrementalRef.current === null) {
+    incrementalRef.current = createIncrementalAnalyticsState(initialBootstrap);
+  }
   const [analyticsEpoch, setAnalyticsEpoch] = useState<number>(0);
 
   const [loading, setLoading] = useState(() => !initialBootstrap);
@@ -949,8 +950,8 @@ export function App() {
   const precomputedDishSalesTrends = useMemo(() => {
     if (!snapshot || !incrementalRef.current || activeTab !== 'dishes') return undefined;
     void analyticsEpoch;
-    return projectIncrementalDishSalesTrends(incrementalRef.current, snapshot.dishes, storeFilter);
-  }, [snapshot, storeFilter, analyticsEpoch, activeTab]);
+    return projectIncrementalDishSalesTrends(incrementalRef.current, snapshot.dishes, storeFilter, businessDay);
+  }, [snapshot, storeFilter, analyticsEpoch, activeTab, businessDay]);
 
   const dishCountByStore = useMemo(() => {
     const counts = new Map<StoreId, number>();
@@ -1643,6 +1644,7 @@ export function App() {
                     stores={snapshot.stores}
                     dishes={snapshot.dishes}
                     orders={snapshot.orders}
+                    businessDay={businessDay}
                     precomputedSalesTrends={precomputedDishSalesTrends}
                     storeFilter={storeFilter}
                     onSelectStore={handleSelectStore}

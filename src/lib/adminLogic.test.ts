@@ -425,16 +425,36 @@ test('dish sales trend sparkline reflects real orders only and enforces store is
       ],
     },
   ];
-  const zeroTrends = computeDishSalesTrends(sampleDishes, [], 'all');
+  const firstDay = '2026-12-07';
+  const nextDay = '2026-12-08';
+  const midnight = {
+    ...sampleOrders[0], id: 'midnight', createdAt: '2026-12-07 11:00',
+    createdAtIso: '2026-12-07T16:00:00.000Z',
+  };
+  const orders = [
+    ...sampleOrders,
+    { ...sampleOrders[0], id: 'old', createdAt: '2026-12-06 23:59' },
+    { ...sampleOrders[0], id: 'cancelled', status: '已取消' as const },
+    midnight,
+  ];
+  const inc = createIncrementalAnalyticsState({ ...getDb(), dishes: sampleDishes, orders }, firstDay);
+  const zeroTrends = computeDishSalesTrends(sampleDishes, [], 'all', firstDay);
   assert.equal(zeroTrends['zigong-yan-01'].todayTotal, 0);
 
-  const allTrends = computeDishSalesTrends(sampleDishes, sampleOrders, 'all');
+  const allTrends = computeDishSalesTrends(sampleDishes, orders, 'all', firstDay);
+  assert.deepEqual(projectIncrementalDishSalesTrends(inc, sampleDishes, 'all', firstDay), allTrends);
   assert.equal(allTrends['zigong-yan-01'].hourlySeries[3], 2);
   assert.equal(allTrends['zigong-yan-01'].todayTotal, 2);
   assert.equal(allTrends['zigong-yan-01'].showCrossStore, true);
   assert.equal(allTrends['zigong-yan-01'].crossStoreTotal, 3);
 
-  const isolatedTrends = computeDishSalesTrends(sampleDishes, sampleOrders, 'zigong-yan');
+  const next = computeDishSalesTrends(sampleDishes, orders, 'all', nextDay);
+  assert.deepEqual(projectIncrementalDishSalesTrends(inc, sampleDishes, 'all', nextDay), next);
+  assert.deepEqual(next['zigong-yan-01'].hourlySeries, [2, 0, 0, 0, 0, 0]);
+  assert.equal(next['zigong-yan-01'].crossStoreTotal, 2);
+  applyDeltaToIncrementalAnalytics(inc, { orderUpsert: { ...midnight, status: '已取消' } });
+  assert.equal(projectIncrementalDishSalesTrends(inc, sampleDishes, 'all', nextDay)['zigong-yan-01'].todayTotal, 0);
+  const isolatedTrends = computeDishSalesTrends(sampleDishes, orders, 'zigong-yan', firstDay);
   assert.equal(isolatedTrends['zigong-yan-01'].showCrossStore, false);
   assert.equal(isolatedTrends['zigong-yan-01'].crossStoreTotal, 2);
   assert.equal(isolatedTrends['wenjiang-shiliujing-01'], undefined);
@@ -2178,7 +2198,7 @@ test('IncrementalAnalyticsState stays strictly equivalent to full recomputation 
     members: [...initialSnap.members],
   };
 
-  const incState = createIncrementalAnalyticsState(snap);
+  const incState = createIncrementalAnalyticsState(snap, '2026-12-08');
 
   // Deterministic PRNG for reproducible fuzz sequence
   let seed = 42197;
@@ -2277,8 +2297,8 @@ test('IncrementalAnalyticsState stays strictly equivalent to full recomputation 
         `Mismatch in overview metrics at step ${step}, scope ${scope}`,
       );
       assert.deepEqual(
-        projectIncrementalDishSalesTrends(incState, snap.dishes, scope),
-        computeDishSalesTrends(snap.dishes, snap.orders, scope),
+        projectIncrementalDishSalesTrends(incState, snap.dishes, scope, '2026-12-08'),
+        computeDishSalesTrends(snap.dishes, snap.orders, scope, '2026-12-08'),
         `Mismatch in dish sales trends at step ${step}, scope ${scope}`,
       );
     }

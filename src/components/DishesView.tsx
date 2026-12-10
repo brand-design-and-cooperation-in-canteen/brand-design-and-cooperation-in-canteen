@@ -9,6 +9,7 @@ interface DishesViewProps {
   stores: StoreProfile[];
   dishes: AdminDish[];
   orders: AdminOrder[];
+  businessDay: string;
   precomputedSalesTrends?: Record<string, DishSalesTrend>;
   storeFilter: StoreId | 'all';
   onSelectStore: (storeId: StoreId | 'all') => void;
@@ -121,6 +122,7 @@ export const DishesView: React.FC<DishesViewProps> = React.memo(({
   stores,
   dishes,
   orders,
+  businessDay,
   precomputedSalesTrends,
   storeFilter,
   onSelectStore,
@@ -378,8 +380,8 @@ export const DishesView: React.FC<DishesViewProps> = React.memo(({
   }, [dishes, storeFilter]);
 
   const salesTrends = useMemo(
-    () => precomputedSalesTrends ?? computeDishSalesTrends(dishes, orders, storeFilter),
-    [precomputedSalesTrends, dishes, orders, storeFilter],
+    () => precomputedSalesTrends ?? computeDishSalesTrends(dishes, orders, storeFilter, businessDay),
+    [precomputedSalesTrends, dishes, orders, storeFilter, businessDay],
   );
 
   const dishCountByStore = useMemo(() => {
