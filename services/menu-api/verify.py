@@ -81,6 +81,20 @@ def verify(url):
     second = call("POST", "/orders", single, guest)
     assert second["total_cents"] == 9000
     assert call("DELETE", f"/orders/{second['id']}", token=guest)["status"] == "cancelled"
+    # A newly placed order must not displace the next page of an existing traversal.
+    first_page = call("GET", "/orders?limit=1", token=guest)
+    cursor = first_page[-1]["id"]
+    assert cursor == second["id"]
+    third = call("POST", "/orders", dict(single, request_id=str(uuid.uuid4())), guest)
+    assert third["id"] > cursor
+    page = call("GET", f"/orders?limit=1&before_id={cursor}", token=guest)
+    assert [o["id"] for o in page] == [order_id]
+    assert call("GET", f"/orders?before_id={order_id}", token=guest) == []
+    assert call("GET", f"/orders?before_id={cursor}", token=other) == []
+    assert call("GET", f"/orders?before_id={cursor}", token=admin) == page
+    assert call("GET", "/orders?limit=1&offset=1", token=guest)[0]["id"] == cursor
+    call("GET", f"/orders?before_id={cursor}&offset=1", token=guest, expected=422)
+    call("GET", "/orders?before_id=0", token=guest, expected=422)
     call("DELETE", "/users/me", token=other, expected=204)
     call("GET", "/users/me", token=other, expected=401)
     print("通过：Swagger、账号权限、分类筛选、上下架、重复提交、订单归属、计价快照、整单回滚、确认与取消")

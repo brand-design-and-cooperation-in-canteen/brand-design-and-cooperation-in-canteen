@@ -46,6 +46,8 @@
 | 下单、我的订单 | `POST /orders`、`GET /orders`、`GET/DELETE /orders/{order_id}` | 下单只交请求编号、菜品 ID 和数量；删除是取消待确认订单 |
 | 店长接单 | `GET /orders`、`POST /orders/{order_id}/confirm` | 管理员可查看全店订单并确认。顾客只可查看、取消自己的订单 |
 
+订单列表按订单 ID 降序返回。连续翻页时先请求 `GET /orders?limit=30`，再把本页最后一条订单的 `id` 作为下一页的 `before_id`。收到空页或不足 30 条时结束，下拉刷新从首页重新读取。接口继续支持 `offset` 跳页；`before_id` 与非零 `offset` 同传会返回 422。
+
 订单状态依次为待确认 `placed` → 已确认 `confirmed`，或待确认 → 已取消 `cancelled`。接口返回 401 时重新登录，403 时提示权限不足，404 时提示记录不可见，409 时显示 `detail` 提示并刷新数据，422 时检查 `detail` 数组里的字段。订单和价格变更同时发生时，本地 SQLite 还可能返回 503，可按响应中的 `Retry-After` 等待后重试。
 
 在线规范为 `/openapi.json`，由接口代码自动生成。随包的 **openapi.json** 是本次交付快照，可以导入 Apifox 或 Postman。修改接口后，在项目目录用 PowerShell 执行以下命令更新快照。

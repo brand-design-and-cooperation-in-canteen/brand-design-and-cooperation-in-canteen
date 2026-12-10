@@ -1022,6 +1022,26 @@
               "default": 0,
               "title": "Offset"
             }
+          },
+          {
+            "name": "before_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 2147483647,
+                  "exclusiveMinimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "续读上一页最后一条订单之前的记录，与非零 offset 互斥",
+              "title": "Before Id"
+            },
+            "description": "续读上一页最后一条订单之前的记录，与非零 offset 互斥"
           }
         ],
         "responses": {

@@ -265,8 +265,17 @@ def visible_orders(user):
 @app.get("/orders", tags=["订单"], summary="读取订单列表，顾客仅查看本人订单",
          response_model=list[OrderView], responses=AUTH)
 def list_orders(user: Member, db: DB, limit: Annotated[int, Query(ge=1, le=100)] = 30,
-                offset: Annotated[int, Query(ge=0)] = 0):
-    return db.scalars(visible_orders(user).order_by(Order.id.desc()).limit(limit).offset(offset)).all()
+                offset: Annotated[int, Query(ge=0)] = 0,
+                before_id: Annotated[int | None, Query(gt=0, le=2_147_483_647,
+                    description="续读上一页最后一条订单之前的记录，与非零 offset 互斥")] = None):
+    query = visible_orders(user)
+    if before_id is not None:
+        if offset:
+            raise HTTPException(422, "before_id 与非零 offset 不能同时使用")
+        query = query.where(Order.id < before_id)
+    elif offset:
+        query = query.offset(offset)
+    return db.scalars(query.order_by(Order.id.desc()).limit(limit)).all()
 
 
 @app.get("/orders/{order_id}", tags=["订单"], summary="查看订单及成交价明细",
