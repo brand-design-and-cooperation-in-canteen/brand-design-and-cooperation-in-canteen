@@ -250,6 +250,7 @@ export interface SnapshotDeltaPatch {
   dishesUpsert?: AdminDish[];
   dishDeleteId?: string;
   orderUpsert?: AdminOrder;
+  evictedOrderIds?: string[];
   ordersUpsert?: AdminOrder[];
   memberUpsert?: MemberRecord;
   signageUpsert?: SignageBoard;

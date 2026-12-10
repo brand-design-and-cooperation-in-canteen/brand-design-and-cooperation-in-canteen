@@ -4154,6 +4154,29 @@ export function computeForecastSlotDispatchPlan(
   );
 }
 
+const MAX_ORDERS_RETAINED = 2000;
+
+/**
+ * Keeps active/pending kitchen orders intact while bounding total retained orders across long shifts.
+ */
+export function retainOrdersAfterInsert(orders: AdminOrder[]): { orders: AdminOrder[]; evictedOrderIds: string[] } {
+  if (orders.length <= MAX_ORDERS_RETAINED) return { orders, evictedOrderIds: [] };
+  const active: AdminOrder[] = [];
+  const terminal: AdminOrder[] = [];
+  for (const o of orders) {
+    if (o.status === '待接单' || o.status === '炒制中' || o.status === '待取餐') {
+      active.push(o);
+    } else {
+      terminal.push(o);
+    }
+  }
+  const allowedTerminal = Math.max(0, MAX_ORDERS_RETAINED - active.length);
+  return {
+    orders: [...active, ...terminal.slice(0, allowedTerminal)],
+    evictedOrderIds: terminal.slice(allowedTerminal).map(order => order.id),
+  };
+}
+
 function upsertById<T extends { id: string }>(list: T[], item: T): T[] {
   let replaced = false;
   const next = list.map((existing) => {
@@ -4220,7 +4243,10 @@ export function applySnapshotDeltaPatch(
   }
   if (patch.orderUpsert) {
     ensureCopy();
-    next.orders = upsertById(next.orders, patch.orderUpsert);
+    const updated = upsertById(next.orders, patch.orderUpsert);
+    // Old WAL records only carry the upsert. Reapply the original active-first
+    // retention order on insert; ordinary status updates never trigger eviction.
+    next.orders = updated.length > next.orders.length ? retainOrdersAfterInsert(updated).orders : updated;
   }
   if (patch.ordersUpsert && patch.ordersUpsert.length > 0) {
     ensureCopy();
@@ -4499,6 +4525,14 @@ export function applyDeltaToIncrementalAnalytics(
     }
   }
 
+  const subtractOrder = (order: AdminOrder) => {
+    const meta = getParsedOrderMeta(order);
+    if (meta.isCancelled) return;
+    const rollup = state.todayRollupByStore.get(order.storeId);
+    if (rollup) accumulateOrderIntoRollup(rollup, order, meta, -1);
+    applyOrderDishSalesContribution(state, order, meta, -1);
+  };
+
   const upsertOrderInIncrementalState = (nextOrder: AdminOrder) => {
     const prevOrder = state.todayOrdersById.get(nextOrder.id);
     if (prevOrder && hasSameOrderWipSignature(prevOrder, nextOrder)) {
@@ -4519,16 +4553,7 @@ export function applyDeltaToIncrementalAnalytics(
       analyticsChanged = true;
       return;
     }
-    if (prevOrder) {
-      const prevMeta = getParsedOrderMeta(prevOrder);
-      if (!prevMeta.isCancelled) {
-        const prevRollup = state.todayRollupByStore.get(prevOrder.storeId);
-        if (prevRollup) {
-          accumulateOrderIntoRollup(prevRollup, prevOrder, prevMeta, -1);
-        }
-        applyOrderDishSalesContribution(state, prevOrder, prevMeta, -1);
-      }
-    }
+    if (prevOrder) subtractOrder(prevOrder);
     state.todayOrdersById.set(nextOrder.id, nextOrder);
     const nextMeta = getParsedOrderMeta(nextOrder);
     if (!nextMeta.isCancelled) {
@@ -4549,6 +4574,15 @@ export function applyDeltaToIncrementalAnalytics(
   if (patch.ordersUpsert && patch.ordersUpsert.length > 0) {
     for (let i = 0; i < patch.ordersUpsert.length; i++) {
       upsertOrderInIncrementalState(patch.ordersUpsert[i]);
+    }
+  }
+
+  for (const id of patch.evictedOrderIds ?? []) {
+    const evicted = state.todayOrdersById.get(id);
+    if (evicted) {
+      subtractOrder(evicted);
+      state.todayOrdersById.delete(id);
+      analyticsChanged = true;
     }
   }
 

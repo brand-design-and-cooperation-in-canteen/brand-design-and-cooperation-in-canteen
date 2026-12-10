@@ -182,7 +182,7 @@ export const adminApi = {
     paidByBalance?: boolean;
     items: { dishId?: string; name: string; photo: string; spec: string; price: number; qty: number }[];
   }) =>
-    requestJson<{ order: AdminOrder; revision?: number }>('/api/v1/orders', {
+    requestJson<{ order: AdminOrder; revision?: number; evictedOrderIds?: string[] }>('/api/v1/orders', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
