@@ -42,7 +42,9 @@ import {
   getEmergencyCenterRows,
   isValidVoicePresetId,
   projectIncrementalDishSalesTrends,
+  projectIncrementalOrderStatusDistribution,
   projectIncrementalOverviewMetrics,
+  projectIncrementalStoreEfficiencyInsights,
   projectIncrementalStoreHeatmap,
   projectIncrementalStoreSummaries,
   resolveSpeechSynthesisConfig,
@@ -68,6 +70,7 @@ import type {
   AdminSnapshot,
   BrandThemeSpec,
   OrderStatus,
+  OverviewPrecomputedBundle,
   RestockOrderRecord,
   SaltPlanId,
   SnapshotDeltaPatch,
@@ -264,25 +267,38 @@ function getInitialBootstrapSnapshot(): AdminSnapshot | null {
     }
   }
   if (boot && Array.isArray(boot.stores)) {
-    const normalized: AdminSnapshot =
-      'activeOrders' in boot && !('orders' in boot)
-        ? {
-            stores: boot.stores,
-            dishes: Array.isArray(boot.dishes) ? boot.dishes : [],
-            orders: Array.isArray(boot.activeOrders) ? boot.activeOrders : [],
-            members: boot.members,
-            signageBoards: boot.signageBoards,
-            collabTasks: boot.collabTasks,
-            restockOrders: boot.restockOrders,
-            staffDispatches: boot.staffDispatches,
-            themeSpec: boot.themeSpec,
-            serverNow: boot.serverNow,
-            revision: boot.revision,
-          }
-        : (boot as AdminSnapshot);
+    const isThin = 'activeOrders' in boot && !('orders' in boot);
+    if (isThin) {
+      const thinBoot = boot as ThinAdminBootstrap;
+      initialThinMeta = {
+        dishesDeferred: Boolean(thinBoot.dishesDeferred),
+        precomputedAll: thinBoot.precomputedAll ?? null,
+        ordersTotalCount: thinBoot.ordersTotalCount ?? thinBoot.activeOrders.length,
+        ordersHasMore: Boolean(thinBoot.ordersHasMore),
+        ordersNextCursor: thinBoot.ordersNextCursor ?? null,
+      };
+    } else {
+      initialThinMeta = null;
+    }
+    const normalized: AdminSnapshot = isThin
+      ? {
+          stores: (boot as ThinAdminBootstrap).stores,
+          dishes: Array.isArray((boot as ThinAdminBootstrap).dishes) ? (boot as ThinAdminBootstrap).dishes : [],
+          orders: Array.isArray((boot as ThinAdminBootstrap).activeOrders) ? (boot as ThinAdminBootstrap).activeOrders : [],
+          members: (boot as ThinAdminBootstrap).members,
+          signageBoards: (boot as ThinAdminBootstrap).signageBoards,
+          collabTasks: (boot as ThinAdminBootstrap).collabTasks,
+          restockOrders: (boot as ThinAdminBootstrap).restockOrders,
+          staffDispatches: (boot as ThinAdminBootstrap).staffDispatches,
+          themeSpec: (boot as ThinAdminBootstrap).themeSpec,
+          serverNow: (boot as ThinAdminBootstrap).serverNow,
+          revision: (boot as ThinAdminBootstrap).revision,
+        }
+      : (boot as AdminSnapshot);
     initialHydratedSnapshot = Array.isArray(normalized.dishes) ? normalized : null;
   } else {
     initialHydratedSnapshot = null;
+    initialThinMeta = null;
   }
   if (initialHydratedSnapshot && typeof document !== 'undefined' && initialHydratedSnapshot.themeSpec) {
     applyBrandThemeToDom(initialHydratedSnapshot.themeSpec);
@@ -322,6 +338,14 @@ function playChimeFallback() {
   }
 }
 
+let initialThinMeta: {
+  dishesDeferred: boolean;
+  precomputedAll: OverviewPrecomputedBundle | null;
+  ordersTotalCount: number;
+  ordersHasMore: boolean;
+  ordersNextCursor: string | null;
+} | null = null;
+
 export function App() {
   const initialBootstrap = useMemo(() => getInitialBootstrapSnapshot(), []);
   const [snapshot, setSnapshot] = useState<AdminSnapshot | null>(initialBootstrap);
@@ -342,6 +366,22 @@ export function App() {
   storeFilterRef.current = storeFilter;
   const [storeSheetOpen, setStoreSheetOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [overviewBundle, setOverviewBundle] = useState<OverviewPrecomputedBundle | null>(
+    () => initialThinMeta?.precomputedAll ?? null,
+  );
+  const [trendMetric, setTrendMetric] = useState<'portions' | 'orders'>('portions');
+  const [ordersPageMeta, setOrdersPageMeta] = useState<{
+    totalCount: number;
+    hasMore: boolean;
+    nextCursor: string | null;
+  }>(() => ({
+    totalCount: initialThinMeta?.ordersTotalCount ?? initialBootstrap?.orders.length ?? 0,
+    hasMore: initialThinMeta?.ordersHasMore ?? false,
+    nextCursor: initialThinMeta?.ordersNextCursor ?? null,
+  }));
+  const dishesLoadedRef = useRef<boolean>(
+    Boolean(initialBootstrap && initialBootstrap.dishes.length > 0 && !initialThinMeta?.dishesDeferred),
+  );
   const [serverOffsetMs, setServerOffsetMs] = useState(() => {
     if (!initialBootstrap?.serverNow) return 0;
     const parsed = Date.parse(initialBootstrap.serverNow);
@@ -1157,8 +1197,112 @@ export function App() {
       ? '全部门店'
       : snapshot?.stores.find((s) => s.id === storeFilter)?.shortName ?? '全部门店';
 
-  // O(1) incremental projections powered by IncrementalAnalyticsState
+  // Hydrate deferred dishes catalog on thin bootstrap
+  useEffect(() => {
+    if (!snapshot || dishesLoadedRef.current) return;
+    let cancelled = false;
+    dishesLoadedRef.current = true;
+    adminApi
+      .getDishesCatalog()
+      .then((res) => {
+        if (cancelled || !Array.isArray(res.dishes)) return;
+        setSnapshot((prev) => {
+          if (!prev) return prev;
+          const next = { ...prev, dishes: res.dishes };
+          incrementalRef.current = createIncrementalAnalyticsState(next);
+          return next;
+        });
+        setAnalyticsEpoch((e) => e + 1);
+      })
+      .catch(() => {
+        dishesLoadedRef.current = false;
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [snapshot]);
+
+  const handleRequestFullOverviewBundle = useCallback(() => {
+    adminApi
+      .getOverviewView(storeFilter, overloadThresholdPct, trendMetric)
+      .then((bundle) => {
+        setOverviewBundle(bundle);
+      })
+      .catch(() => {});
+  }, [storeFilter, overloadThresholdPct, trendMetric]);
+
+  useEffect(() => {
+    if (!snapshot) return;
+    let cancelled = false;
+    adminApi
+      .getOverviewView(storeFilter, overloadThresholdPct, trendMetric)
+      .then((bundle) => {
+        if (!cancelled) setOverviewBundle(bundle);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [snapshot?.revision, storeFilter, overloadThresholdPct, trendMetric]);
+
+  const handleLoadMoreOrders = useCallback(async () => {
+    if (!ordersPageMeta.hasMore || !ordersPageMeta.nextCursor) return;
+    const page = await adminApi.getOrdersPage({
+      storeId: storeFilter,
+      limit: 30,
+      cursor: ordersPageMeta.nextCursor,
+    });
+    setOrdersPageMeta({
+      totalCount: page.totalCount,
+      hasMore: page.hasMore,
+      nextCursor: page.nextCursor,
+    });
+    setSnapshot((prev) => {
+      if (!prev) return prev;
+      const seen = new Set(prev.orders.map((o) => o.id));
+      const merged = [...prev.orders, ...page.items.filter((o) => !seen.has(o.id))];
+      return { ...prev, orders: merged };
+    });
+  }, [ordersPageMeta.hasMore, ordersPageMeta.nextCursor, storeFilter]);
+
+  const handleOrdersFiltersChange = useCallback(
+    (filters: { status?: OrderStatus | '全部' | 'all' | 'active'; diningType?: '堂食' | '自提' | '全部' | 'all'; q?: string }) => {
+      const apiStatus = filters.status === '全部' ? 'all' : filters.status;
+      const apiDiningType = filters.diningType === '全部' ? 'all' : filters.diningType;
+      void adminApi
+        .getOrdersPage({
+          storeId: storeFilter,
+          status: apiStatus,
+          diningType: apiDiningType,
+          q: filters.q,
+          limit: 30,
+        })
+        .then((page) => {
+          setOrdersPageMeta({
+            totalCount: page.totalCount,
+            hasMore: page.hasMore,
+            nextCursor: page.nextCursor,
+          });
+          if (page.items.length > 0) {
+            setSnapshot((prev) => {
+              if (!prev) return prev;
+              const byId = new Map(prev.orders.map((o) => [o.id, o]));
+              for (const item of page.items) byId.set(item.id, item);
+              return { ...prev, orders: Array.from(byId.values()) };
+            });
+          }
+        })
+        .catch(() => {});
+    },
+    [storeFilter],
+  );
+
+  // O(1) incremental projections powered by IncrementalAnalyticsState & server precomputed bundle
+  const matchingOverviewBundle =
+    overviewBundle && overviewBundle.storeFilter === storeFilter ? overviewBundle : null;
+
   const heatmapRows = useMemo(() => {
+    if (matchingOverviewBundle?.heatmapRows) return matchingOverviewBundle.heatmapRows;
     if (!snapshot) return [];
     void analyticsEpoch;
     const inc = incrementalRef.current;
@@ -1166,7 +1310,7 @@ export function App() {
       return projectIncrementalStoreHeatmap(inc, snapshot.stores, overloadThresholdPct);
     }
     return computeStoreHeatmap(snapshot.stores, snapshot.orders, overloadThresholdPct);
-  }, [snapshot, overloadThresholdPct, analyticsEpoch]);
+  }, [matchingOverviewBundle, snapshot, overloadThresholdPct, analyticsEpoch]);
 
   const overloadedStores = useMemo(
     () => heatmapRows.filter((r) => r.busyLevel === 'overload'),
@@ -1174,16 +1318,32 @@ export function App() {
   );
 
   const precomputedOverviewMetrics = useMemo(() => {
+    if (matchingOverviewBundle?.overviewMetrics) return matchingOverviewBundle.overviewMetrics;
     if (!snapshot || !incrementalRef.current) return undefined;
     void analyticsEpoch;
     return projectIncrementalOverviewMetrics(incrementalRef.current, storeFilter);
-  }, [snapshot, storeFilter, analyticsEpoch]);
+  }, [matchingOverviewBundle, snapshot, storeFilter, analyticsEpoch]);
 
   const precomputedStoreSummaries = useMemo(() => {
+    if (matchingOverviewBundle?.storeSummaries) return matchingOverviewBundle.storeSummaries;
     if (!snapshot || !incrementalRef.current) return undefined;
     void analyticsEpoch;
     return projectIncrementalStoreSummaries(incrementalRef.current, snapshot.stores);
-  }, [snapshot, analyticsEpoch]);
+  }, [matchingOverviewBundle, snapshot, analyticsEpoch]);
+
+  const precomputedOrderDistribution = useMemo(() => {
+    if (matchingOverviewBundle?.orderDistribution) return matchingOverviewBundle.orderDistribution;
+    if (!snapshot || !incrementalRef.current) return undefined;
+    void analyticsEpoch;
+    return projectIncrementalOrderStatusDistribution(incrementalRef.current, storeFilter);
+  }, [matchingOverviewBundle, snapshot, storeFilter, analyticsEpoch]);
+
+  const precomputedStoreEfficiency = useMemo(() => {
+    if (matchingOverviewBundle?.storeEfficiency) return matchingOverviewBundle.storeEfficiency;
+    if (!snapshot || !incrementalRef.current) return undefined;
+    void analyticsEpoch;
+    return projectIncrementalStoreEfficiencyInsights(incrementalRef.current, snapshot.stores, storeFilter);
+  }, [matchingOverviewBundle, snapshot, storeFilter, analyticsEpoch]);
 
   const precomputedDishSalesTrends = useMemo(() => {
     if (!snapshot || !incrementalRef.current || activeTab !== 'dishes') return undefined;
@@ -1626,8 +1786,9 @@ export function App() {
           handleCloseEmergencyModal();
         } else if (storeSheetOpen) {
           setStoreSheetOpen(false);
+        } else {
+          window.dispatchEvent(new CustomEvent('kds:escape'));
         }
-        window.dispatchEvent(new CustomEvent('kds:escape'));
         return;
       }
       if (
@@ -1663,6 +1824,7 @@ export function App() {
           target.tagName === 'SELECT' ||
           target.isContentEditable);
       if (isTyping || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (commandPaletteOpen || emergencyModalOpen || storeSheetOpen) return;
 
       if (TAB_KEYS[e.key]) {
         e.preventDefault();
@@ -2063,6 +2225,10 @@ export function App() {
                     precomputedHeatmapRows={heatmapRows}
                     precomputedOverviewMetrics={precomputedOverviewMetrics}
                     precomputedStoreSummaries={precomputedStoreSummaries}
+                    precomputedBundle={matchingOverviewBundle ?? undefined}
+                    trendMetric={trendMetric}
+                    onChangeTrendMetric={setTrendMetric}
+                    onRequestFullOverviewBundle={handleRequestFullOverviewBundle}
                     members={snapshot.members}
                     signageBoards={snapshot.signageBoards}
                     collabTasks={snapshot.collabTasks}
@@ -2099,6 +2265,12 @@ export function App() {
                     storeFilter={storeFilter}
                     serverOffsetMs={serverOffsetMs}
                     isActive
+                    precomputedDistribution={precomputedOrderDistribution}
+                    precomputedEfficiency={precomputedStoreEfficiency}
+                    ordersTotalCount={ordersPageMeta.totalCount}
+                    ordersHasMore={ordersPageMeta.hasMore}
+                    onLoadMoreOrders={handleLoadMoreOrders}
+                    onFiltersChange={handleOrdersFiltersChange}
                     overdueOnly={ordersOverdueOnly}
                     focusOverdueNonce={ordersFocusNonce}
                     onOverdueOnlyChange={setOrdersOverdueOnly}

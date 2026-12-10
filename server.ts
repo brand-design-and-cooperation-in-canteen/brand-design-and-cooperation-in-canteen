@@ -1398,6 +1398,10 @@ async function startServer() {
         typeof body.privateRooms === 'number' && Number.isFinite(body.privateRooms) && body.privateRooms >= 0 && body.privateRooms <= 200
           ? Math.round(body.privateRooms)
           : current.privateRooms,
+      kitchenCapacity:
+        typeof body.kitchenCapacity === 'number' && Number.isFinite(body.kitchenCapacity) && body.kitchenCapacity >= 1 && body.kitchenCapacity <= 200
+          ? Math.round(body.kitchenCapacity)
+          : current.kitchenCapacity,
       dineInOpen: typeof body.dineInOpen === 'boolean' ? body.dineInOpen : current.dineInOpen,
       pickupOpen: typeof body.pickupOpen === 'boolean' ? body.pickupOpen : current.pickupOpen,
     };
