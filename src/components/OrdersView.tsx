@@ -119,31 +119,31 @@ const ORDER_WINDOW_BATCH_SIZE = 30;
 const STATUS_BADGE_STYLE: Record<OrderStatus, string> = {
   待接单: 'yb-seal-badge text-[11px]',
   炒制中:
-    'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-serif-sc font-bold bg-[#FEF5E4] text-[#9A4B0C] border border-[#B45309]/35',
+    'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-serif-sc font-bold bg-[#FEF5E4] text-[#9A4B0C] border border-gold-deep/35',
   待取餐: 'yb-seal-jade text-[11px]',
   已完成:
-    'inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-serif-sc font-semibold bg-[#EFE8D8] text-[#6E6050] border border-[#DFD3BD]',
+    'inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-serif-sc font-semibold bg-xuan-sand text-ink-variant border border-xuan-hairline',
   已取消:
-    'inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-serif-sc bg-[#F3EDE1] text-[#9A8E80] border border-[#E5DCCB] line-through',
+    'inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-serif-sc bg-[#F3EDE1] text-ink-ghost border border-xuan-border line-through',
 };
 
 const STATUS_DARK_BADGE_STYLE: Record<OrderStatus, string> = {
   待接单:
-    'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-serif-sc font-bold bg-[#B53226]/90 text-[#FAF7F2] border border-[#F5B7B1]/30',
+    'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-serif-sc font-bold bg-vermilion/90 text-on-lacquer border border-vermilion-blush/30',
   炒制中:
-    'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-serif-sc font-bold bg-[#B45309]/90 text-[#FAF7F2] border border-[#FCD34D]/30',
+    'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-serif-sc font-bold bg-gold-deep/90 text-on-lacquer border border-gold-soft/30',
   待取餐:
-    'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-serif-sc font-bold bg-[#2E7D5B]/90 text-[#FAF7F2] border border-[#A7F3D0]/30',
+    'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-serif-sc font-bold bg-jade/90 text-on-lacquer border border-jade-soft/30',
   已完成:
-    'inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-serif-sc font-semibold bg-white/10 text-[#D4C5AE] border border-white/15',
+    'inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-serif-sc font-semibold bg-white/10 text-xuan-hairline border border-white/15',
   已取消:
-    'inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-serif-sc bg-white/5 text-[#9A8E80] border border-white/10 line-through',
+    'inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-serif-sc bg-white/5 text-ink-ghost border border-white/10 line-through',
 };
 
 const STATUS_ACCENT_BAR: Record<OrderStatus, string> = {
-  待接单: 'bg-gradient-to-r from-[#C83E30] to-[#B53226]',
-  炒制中: 'bg-gradient-to-r from-[#D97706] to-[#B45309]',
-  待取餐: 'bg-gradient-to-r from-[#36926B] to-[#2E7D5B]',
+  待接单: 'bg-gradient-to-r from-vermilion to-vermilion',
+  炒制中: 'bg-gradient-to-r from-gold to-gold-deep',
+  待取餐: 'bg-gradient-to-r from-[#36926B] to-jade',
   已完成: 'bg-[#C9BCAA]',
   已取消: 'bg-[#DFD6C7]',
 };
@@ -176,8 +176,11 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(orders[0]?.id ?? null);
   const [pendingCancelOrderId, setPendingCancelOrderId] = useState<string | null>(null);
   const prevSelectedOrderIdRef = useRef<string | null>(selectedOrderId);
-  const [efficiencyPanelOpen, setEfficiencyPanelOpen] = useState(true);
+  const [efficiencyPanelOpen, setEfficiencyPanelOpen] = useState(false);
+  const [compactKds, setCompactKds] = useState(true);
   const [showNewModal, setShowNewModal] = useState(false);
+  const [modalDishQuery, setModalDishQuery] = useState('');
+  const [modalDishCategory, setModalDishCategory] = useState<'all' | 'signature' | 'wok' | 'braise' | 'cold_dessert'>('all');
   const [highlightedOrderIds, setHighlightedOrderIds] = useState<string[]>([]);
   const [urgingBatch, setUrgingBatch] = useState(false);
   const [urgeFeedback, setUrgeFeedback] = useState<BatchUrgeFeedback | null>(null);
@@ -420,6 +423,21 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
     setShowNewModal(true);
   };
 
+  useEffect(() => {
+    const onNewOrder = () => {
+      handleOpenNewModal();
+    };
+    const onEsc = () => {
+      setShowNewModal(false);
+    };
+    window.addEventListener('kds:new-order', onNewOrder);
+    window.addEventListener('kds:escape', onEsc);
+    return () => {
+      window.removeEventListener('kds:new-order', onNewOrder);
+      window.removeEventListener('kds:escape', onEsc);
+    };
+  }, [handleOpenNewModal]);
+
   const handleSubmitOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError('');
@@ -427,10 +445,8 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
       setFormError('请填写桌号或取餐码');
       return;
     }
-    if (!newGuestName.trim()) {
-      setFormError('请填写顾客称呼');
-      return;
-    }
+    const resolvedGuestName =
+      newGuestName.trim() || (newDiningType === '堂食' ? '堂食散客' : '自提客');
     if (manualOrderDraft.items.length === 0) {
       setFormError('请至少选择一道菜品');
       return;
@@ -450,7 +466,7 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
         storeId: newStoreId,
         diningType: newDiningType,
         tableOrCode: newTableOrCode.trim(),
-        guestName: newGuestName.trim(),
+        guestName: resolvedGuestName,
         note: newNote.trim() || undefined,
         items,
       });
@@ -530,31 +546,31 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
         />
         <div className="relative z-10 flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-2.5">
-            <h1 className="font-serif-sc text-xl sm:text-2xl font-bold tracking-[0.06em] text-[#1A1715] headline-balance">
+            <h1 className="font-serif-sc text-xl sm:text-2xl font-bold tracking-[0.06em] text-lacquer headline-balance">
               订单列表
             </h1>
             <span className="yb-seal-gold text-[11px]">厨房调度中心</span>
           </div>
-          <span className="hidden md:inline-block h-4 w-px bg-[#DFD3BD]" />
-          <div className="inline-flex items-center gap-2 text-xs text-[#6E6050]">
+          <span className="hidden md:inline-block h-4 w-px bg-xuan-hairline" />
+          <div className="inline-flex items-center gap-2 text-xs text-ink-variant">
             <span
               className={`yb-live-dot ${
                 overdueCount > 0
-                  ? 'bg-[#B53226] text-[#B53226]'
+                  ? 'bg-vermilion text-vermilion'
                   : activeKitchenOrders > 0
-                    ? 'bg-[#B45309] text-[#B45309]'
-                    : 'bg-[#2E7D5B] text-[#2E7D5B]'
+                    ? 'bg-gold-deep text-gold-deep'
+                    : 'bg-jade text-jade'
               }`}
             />
-            <span className="font-serif-sc font-semibold text-[#4C3F31]">{activeStoreName}</span>
-            <span className="text-[#B6A896]">·</span>
+            <span className="font-serif-sc font-semibold text-ink-strong">{activeStoreName}</span>
+            <span className="text-on-lacquer-faint">·</span>
             <span>
               在厨{' '}
-              <strong className="font-mono-num tabular-nums text-[#1A1715]">
+              <strong className="font-mono-num tabular-nums text-lacquer">
                 {activeKitchenOrders}
               </strong>{' '}
               单 /{' '}
-              <strong className="font-mono-num tabular-nums text-[#1A1715]">
+              <strong className="font-mono-num tabular-nums text-lacquer">
                 {activeKitchenDishes}
               </strong>{' '}
               份
@@ -571,8 +587,8 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
             aria-label={`一键催菜（当前烹饪中 ${distribution.cooking} 单）`}
             className={`craft-press inline-flex items-center gap-1.5 px-4 py-2 text-xs font-serif-sc font-bold rounded-full border transition whitespace-nowrap shrink-0 ${
               distribution.cooking > 0
-                ? 'bg-gradient-to-r from-[#C26012] to-[#9E450A] hover:brightness-105 text-[#FAF7F2] border-[#E2C285]/35 shadow-[0_6px_16px_-6px_rgba(180,83,9,0.48)]'
-                : 'bg-[#EFE8D8] text-[#9A8E80] border-[#DFD3BD] cursor-not-allowed opacity-70'
+                ? 'bg-gradient-to-r from-[#C26012] to-[#9E450A] hover:brightness-105 text-on-lacquer border-gold-soft/35 shadow-[0_6px_16px_-6px_rgba(180,83,9,0.48)]'
+                : 'bg-xuan-sand text-ink-ghost border-xuan-hairline cursor-not-allowed opacity-70'
             }`}
           >
             <BellRing className="w-3.5 h-3.5" strokeWidth={2} />
@@ -598,17 +614,17 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
         <div
           data-testid="batch-urge-banner"
           role="status"
-          className="yb-card-xuan rounded-[12px] px-4 py-3 bg-[#FEF8EC] border-[#B45309]/40 border-l-[3px] border-l-[#B45309] flex flex-wrap items-center justify-between gap-2 text-xs"
+          className="yb-card-xuan rounded-[12px] px-4 py-3 bg-xuan-warm border-gold-deep/40 border-l-[3px] border-l-[#B45309] flex flex-wrap items-center justify-between gap-2 text-xs"
         >
-          <div className="flex flex-wrap items-center gap-2 text-[#8C3D0A]">
-            <BellRing className="w-3.5 h-3.5 text-[#B45309] shrink-0" strokeWidth={2} />
+          <div className="flex flex-wrap items-center gap-2 text-gold-deep">
+            <BellRing className="w-3.5 h-3.5 text-gold-deep shrink-0" strokeWidth={2} />
             <span>
               已于 <strong className="font-mono-num tabular-nums">{urgeFeedback.urgedAt.slice(-5)}</strong>{' '}
               向后厨批量发送催菜提醒：共{' '}
               <strong className="font-mono-num tabular-nums">{urgeFeedback.urgedCount}</strong> 单烹饪中订单（
               <strong className="font-mono-num tabular-nums">{urgeFeedback.totalUrgedDishes}</strong> 份在炒菜品）
             </span>
-            <span className="text-[11px] text-[#786D61] truncate max-w-md">
+            <span className="text-[11px] text-ink-muted truncate max-w-md">
               · {urgeFeedback.orderLabels.join('、')}
             </span>
           </div>
@@ -616,7 +632,7 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
             <button
               type="button"
               onClick={() => setStatusFilter('炒制中')}
-              className="craft-press px-3 py-1 rounded-full bg-[#FCFBF8] border border-[#B45309]/40 text-[#B45309] font-serif-sc font-bold hover:bg-[#B45309] hover:text-[#FAF7F2] transition"
+              className="craft-press px-3 py-1 rounded-full bg-xuan-paper border border-gold-deep/40 text-gold-deep font-serif-sc font-bold hover:bg-gold-deep hover:text-on-lacquer transition"
             >
               仅看炒制中 ({distribution.cooking})
             </button>
@@ -624,7 +640,7 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
               type="button"
               aria-label="关闭催菜回执"
               onClick={() => setUrgeFeedback(null)}
-              className="p-1 rounded-full text-[#8E8173] hover:text-[#1A1715] hover:bg-[#EFE8D8]"
+              className="p-1 rounded-full text-ink-faint hover:text-lacquer hover:bg-xuan-sand"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -632,17 +648,18 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
         </div>
       )}
 
-      {/* Kitchen Workload Status Distribution KPI Strip */}
+      {/* Kitchen Workload Status Distribution KPI Strip (shown when efficiencyPanelOpen) */}
+      {efficiencyPanelOpen && (
       <section
         aria-label="订单状态分布统计"
         className="yb-card-elevated overflow-hidden"
       >
-        <div className="px-4 py-2.5 bg-[#FAF6EE]/90 border-b border-[#E5DCCB] flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-xs font-serif-sc font-bold text-[#1A1715]">
+        <div className="px-4 py-2.5 bg-xuan-warm/90 border-b border-xuan-border flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-xs font-serif-sc font-bold text-lacquer">
             <Flame className="w-3.5 h-3.5 text-[var(--brand-primary)] shrink-0" strokeWidth={1.8} />
             <span>{activeStoreName} · 订单状态分布</span>
           </div>
-          <div className="flex items-center gap-3 text-xs text-[#6E6050]">
+          <div className="flex items-center gap-3 text-xs text-ink-variant">
             <span className="inline-flex items-center gap-1.5">
               <span>在厨待出</span>
               <strong className="font-mono-num tabular-nums text-[var(--brand-primary)] text-sm">
@@ -650,10 +667,10 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
               </strong>
               <span>单</span>
             </span>
-            <span className="h-3.5 w-px bg-[#DFD3BD]" />
+            <span className="h-3.5 w-px bg-xuan-hairline" />
             <span className="inline-flex items-center gap-1.5">
               <span>在厨菜量</span>
-              <strong className="font-mono-num tabular-nums text-[#1A1715] text-sm">
+              <strong className="font-mono-num tabular-nums text-lacquer text-sm">
                 {activeKitchenDishes}
               </strong>
               <span>份</span>
@@ -661,7 +678,7 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[#E8DFCE]">
+        <div className="grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-xuan-border">
           {(
             [
               {
@@ -669,27 +686,27 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
                 count: distribution.pendingAccept,
                 sub: `${distribution.pendingDishQty} 份待接`,
                 numClass: 'text-[var(--brand-primary)]',
-                dotClass: 'bg-[#B53226]',
-                topBarClass: 'bg-gradient-to-r from-[#C83E30] to-[#B53226]',
-                activeBg: 'bg-[#FDF5F3]',
+                dotClass: 'bg-vermilion',
+                topBarClass: 'bg-gradient-to-r from-vermilion to-vermilion',
+                activeBg: 'bg-vermilion-soft',
               },
               {
                 status: '炒制中' as const,
                 count: distribution.cooking,
                 sub: `${distribution.cookingDishQty} 份在炒`,
-                numClass: 'text-[#B45309]',
-                dotClass: 'bg-[#B45309]',
-                topBarClass: 'bg-gradient-to-r from-[#D97706] to-[#B45309]',
-                activeBg: 'bg-[#FEF8EC]',
+                numClass: 'text-gold-deep',
+                dotClass: 'bg-gold-deep',
+                topBarClass: 'bg-gradient-to-r from-gold to-gold-deep',
+                activeBg: 'bg-xuan-warm',
               },
               {
                 status: '待取餐' as const,
                 count: distribution.readyForPickup,
                 sub: `${distribution.readyDishQty} 份待取`,
-                numClass: 'text-[#2E7D5B]',
-                dotClass: 'bg-[#2E7D5B]',
-                topBarClass: 'bg-gradient-to-r from-[#36926B] to-[#2E7D5B]',
-                activeBg: 'bg-[#F0F8F3]',
+                numClass: 'text-jade',
+                dotClass: 'bg-jade',
+                topBarClass: 'bg-gradient-to-r from-[#36926B] to-jade',
+                activeBg: 'bg-jade-soft',
               },
               {
                 status: '已完成' as const,
@@ -698,10 +715,10 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
                   distribution.cancelled > 0
                     ? `已取消 ${distribution.cancelled} 单`
                     : `共 ${distribution.totalCount} 单`,
-                numClass: 'text-[#1A1715]',
-                dotClass: 'bg-[#8E8173]',
-                topBarClass: 'bg-[#B6A896]',
-                activeBg: 'bg-[#F7F2E7]',
+                numClass: 'text-lacquer',
+                dotClass: 'bg-ink-faint',
+                topBarClass: 'bg-on-lacquer-faint',
+                activeBg: 'bg-xuan-warm',
               },
             ] as const
           ).map((item) => {
@@ -712,8 +729,8 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
                 type="button"
                 onClick={() => setStatusFilter(active ? '全部' : item.status)}
                 aria-pressed={active}
-                className={`relative p-4 text-left transition-colors hover:bg-[#FAF6EE]/90 ${
-                  active ? `${item.activeBg} ring-1 ring-inset ring-[#B68B4C]/55` : 'bg-transparent'
+                className={`relative p-4 text-left transition-colors hover:bg-xuan-warm/90 ${
+                  active ? `${item.activeBg} ring-1 ring-inset ring-gold/55` : 'bg-transparent'
                 }`}
               >
                 <span
@@ -722,21 +739,21 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
                   }`}
                 />
                 <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-serif-sc font-bold text-[#4C3F31]">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-serif-sc font-bold text-ink-strong">
                     <span className={`w-2 h-2 rounded-full ${item.dotClass}`} />
                     {item.status}
                   </span>
-                  <span className="px-2 py-0.5 rounded-full bg-[#EFE8D8]/85 text-[10px] font-mono-num tabular-nums text-[#6E6050]">
+                  <span className="px-2 py-0.5 rounded-full bg-xuan-sand/85 text-[10px] font-mono-num tabular-nums text-ink-variant">
                     {item.sub}
                   </span>
                 </div>
                 <div className="mt-2 flex items-baseline justify-between gap-2">
                   <div className={`font-mono-num tabular-nums text-[28px] leading-none font-bold tracking-tight ${item.numClass}`}>
                     {item.count}
-                    <span className="ml-1 text-xs font-normal font-sans text-[#786D61]">单</span>
+                    <span className="ml-1 text-xs font-normal font-sans text-ink-muted">单</span>
                   </div>
                   {distribution.totalCount > 0 && (
-                    <span className="font-mono-num tabular-nums text-[11px] text-[#9A8E80]">
+                    <span className="font-mono-num tabular-nums text-[11px] text-ink-ghost">
                       {Math.round((item.count / distribution.totalCount) * 100)}%
                     </span>
                   )}
@@ -747,12 +764,12 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
         </div>
 
         {/* Proportional Distribution Strip */}
-        <div className="h-2 w-full bg-[#EFE8D8] flex gap-[1px] overflow-hidden">
+        <div className="h-2 w-full bg-xuan-sand flex gap-[1px] overflow-hidden">
           {distribution.totalCount > 0 && (
             <>
               <div
                 style={{ width: `${(distribution.pendingAccept / distribution.totalCount) * 100}%` }}
-                className="bg-[#B53226] transition-all duration-300"
+                className="bg-vermilion transition-all duration-300"
               />
               <div
                 style={{ width: `${(distribution.cooking / distribution.totalCount) * 100}%` }}
@@ -760,40 +777,42 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
               />
               <div
                 style={{ width: `${(distribution.readyForPickup / distribution.totalCount) * 100}%` }}
-                className="bg-[#2E7D5B] transition-all duration-300"
+                className="bg-jade transition-all duration-300"
               />
               <div
                 style={{ width: `${(distribution.completed / distribution.totalCount) * 100}%` }}
-                className="bg-[#A39686] transition-all duration-300"
+                className="bg-ink-ghost transition-all duration-300"
               />
             </>
           )}
         </div>
       </section>
+      )}
 
       {/* Obsidian-Lacquer Store Efficiency & Peak Alert Command Strip */}
+      {efficiencyPanelOpen && (
       <aside
         aria-label="门店人效与高峰预警"
         className="yb-card-lacquer overflow-hidden"
       >
         <div className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2.5 min-w-0">
-            <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-[#E2C285]/12 border border-[#E2C285]/30 shrink-0">
-              <Clock className="w-3.5 h-3.5 text-[#E2C285]" strokeWidth={1.8} />
+            <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-gold-soft/12 border border-gold-soft/30 shrink-0">
+              <Clock className="w-3.5 h-3.5 text-gold-soft" strokeWidth={1.8} />
             </span>
             <span className="font-serif-sc text-xs sm:text-[13px] font-bold tracking-[0.04em] yb-text-gold-foil">
               {storeFilter === 'all' ? '人效分析 · 均耗与预警' : `${activeStoreName} · 本店人效隔离分析`}
             </span>
-            <span className="px-2.5 py-0.5 rounded-full bg-white/[0.07] border border-[#E2C285]/25 font-mono-num tabular-nums text-[11px] text-[#E2C285]">
+            <span className="px-2.5 py-0.5 rounded-full bg-white/[0.07] border border-gold-soft/25 font-mono-num tabular-nums text-[11px] text-gold-soft">
               均值 {efficiency.overallAvgMinutes}m
             </span>
             <span
               className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-serif-sc font-bold ${
                 efficiency.peakAlertLevel === 'high'
-                  ? 'bg-[#B53226] text-[#FAF7F2] border border-[#F5B7B1]/30'
+                  ? 'bg-vermilion text-on-lacquer border border-vermilion-blush/30'
                   : efficiency.peakAlertLevel === 'watch'
-                    ? 'bg-[#B45309] text-[#FAF7F2] border border-[#FCD34D]/30'
-                    : 'bg-[#2E7D5B] text-[#FAF7F2] border border-[#A7F3D0]/30'
+                    ? 'bg-gold-deep text-on-lacquer border border-gold-soft/30'
+                    : 'bg-jade text-on-lacquer border border-jade-soft/30'
               }`}
             >
               {efficiency.peakWindow.slice(0, 5)} 高峰
@@ -805,7 +824,7 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
             aria-label={efficiencyPanelOpen ? '收起人效分析面板' : '展开人效分析面板'}
             aria-expanded={efficiencyPanelOpen}
             onClick={() => setEfficiencyPanelOpen((prev) => !prev)}
-            className="craft-press inline-flex items-center gap-1 px-3 py-1 rounded-full bg-white/[0.08] hover:bg-white/[0.15] border border-[#E2C285]/25 text-[11px] text-[#E2C285] transition"
+            className="craft-press inline-flex items-center gap-1 px-3 py-1 rounded-full bg-white/[0.08] hover:bg-white/[0.15] border border-gold-soft/25 text-[11px] text-gold-soft transition"
           >
             <span>{efficiencyPanelOpen ? '收起详情' : '展开详情'}</span>
             {efficiencyPanelOpen ? (
@@ -817,14 +836,14 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
         </div>
 
         {efficiencyPanelOpen && (
-          <div className="bg-[#FCFBF8] text-[#1A1715] border-t border-[#E2C285]/25 divide-y divide-[#E8DFCE]">
+          <div className="bg-xuan-paper text-lacquer border-t border-gold-soft/25 divide-y divide-xuan-border">
             <div
               className={`px-4 py-2.5 text-xs flex items-center gap-2 border-l-[3px] ${
                 efficiency.peakAlertLevel === 'high'
-                  ? 'bg-[#FDF2F0] text-[#8A2218] border-l-[#B53226]'
+                  ? 'bg-vermilion-soft text-vermilion-deep border-l-[#B53226]'
                   : efficiency.peakAlertLevel === 'watch'
-                    ? 'bg-[#FEF8EC] text-[#92400E] border-l-[#B45309]'
-                    : 'bg-[#EDF7F1] text-[#1E5B41] border-l-[#2E7D5B]'
+                    ? 'bg-xuan-warm text-[#92400E] border-l-[#B45309]'
+                    : 'bg-[#EDF7F1] text-jade-deep border-l-[#2E7D5B]'
               }`}
             >
               <AlertTriangle className="w-3.5 h-3.5 shrink-0" strokeWidth={1.9} />
@@ -841,76 +860,76 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
             </div>
 
             {storeFilter === 'all' ? (
-              <div className="p-3.5 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 bg-[#FAF6EE]/55">
+              <div className="p-3.5 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 bg-xuan-warm/55">
                 {efficiency.stores.map((row) => {
                   const barWidth = Math.min(100, Math.round((row.avgProcessMinutes / 24) * 100));
                   const barColor =
                     row.alertLevel === 'high'
-                      ? 'bg-gradient-to-r from-[#C83E30] to-[#B53226]'
+                      ? 'bg-gradient-to-r from-vermilion to-vermilion'
                       : row.alertLevel === 'watch'
-                        ? 'bg-gradient-to-r from-[#D97706] to-[#B45309]'
-                        : 'bg-gradient-to-r from-[#36926B] to-[#2E7D5B]';
+                        ? 'bg-gradient-to-r from-gold to-gold-deep'
+                        : 'bg-gradient-to-r from-[#36926B] to-jade';
                   const textColor =
                     row.alertLevel === 'high'
                       ? 'text-[var(--brand-primary)]'
                       : row.alertLevel === 'watch'
-                        ? 'text-[#B45309]'
-                        : 'text-[#2E7D5B]';
+                        ? 'text-gold-deep'
+                        : 'text-jade';
 
                   return (
                     <div
                       key={row.storeId}
                       title={`${row.shortName} · ${row.suggestion} · 高峰 ${row.peakWindow}`}
-                      className="yb-card-xuan rounded-[10px] px-3 py-2.5 bg-[#FCFBF8] hover:border-[#B68B4C]/55 transition-colors"
+                      className="yb-card-xuan rounded-[10px] px-3 py-2.5 bg-xuan-paper hover:border-gold/55 transition-colors"
                     >
                       <div className="flex items-center justify-between gap-1 text-xs">
-                        <span className="font-serif-sc font-bold text-[#1A1715] truncate">
+                        <span className="font-serif-sc font-bold text-lacquer truncate">
                           {row.shortName}
                         </span>
                         <span className={`font-mono-num tabular-nums font-bold ${textColor} shrink-0`}>
                           {row.avgProcessMinutes}m
                         </span>
                       </div>
-                      <div className="relative mt-2 h-1.5 rounded-full bg-[#EFE8D8] overflow-hidden">
+                      <div className="relative mt-2 h-1.5 rounded-full bg-xuan-sand overflow-hidden">
                         <div
                           style={{ transform: `scaleX(${Math.max(0, Math.min(100, barWidth)) / 100})` }}
                           className={`h-full w-full origin-left rounded-full ${barColor} transition-transform duration-300 will-change-transform`}
                         />
                       </div>
-                      <div className="mt-1.5 flex items-center justify-between text-[10px] text-[#786D61] font-mono-num tabular-nums">
+                      <div className="mt-1.5 flex items-center justify-between text-[10px] text-ink-muted font-mono-num tabular-nums">
                         <span>{row.peakWindow.slice(0, 5)} 高峰</span>
-                        <span className={row.activeCount > 0 ? 'text-[#4C3F31] font-semibold' : ''}>
+                        <span className={row.activeCount > 0 ? 'text-ink-strong font-semibold' : ''}>
                           {row.activeCount > 0 ? `${row.activeCount} 在厨` : '平稳'}
                         </span>
                       </div>
                     </div>
                   );
                 })}
-                <div className="rounded-[10px] px-3 py-2.5 border border-dashed border-[#B68B4C]/50 bg-[#FBF6EA]/75 flex flex-col justify-between">
+                <div className="rounded-[10px] px-3 py-2.5 border border-dashed border-gold/50 bg-xuan-warm/75 flex flex-col justify-between">
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-serif-sc font-bold text-[#5C4B38]">超标门店</span>
                     <span className="font-mono-num tabular-nums font-bold text-[var(--brand-primary)]">
                       {efficiency.overThresholdCount} 家
                     </span>
                   </div>
-                  <div className="text-[10px] text-[#786D61] font-mono-num tabular-nums mt-1.5">
+                  <div className="text-[10px] text-ink-muted font-mono-num tabular-nums mt-1.5">
                     警戒线 ≥15m · 峰值 {efficiency.peakWindow.slice(0, 5)}
                   </div>
                 </div>
               </div>
             ) : (
-              <div className="p-3.5 flex flex-wrap items-center gap-2.5 bg-[#FAF6EE]/55">
+              <div className="p-3.5 flex flex-wrap items-center gap-2.5 bg-xuan-warm/55">
                 {efficiency.stores[0] && (
-                  <div className="rounded-[10px] px-3.5 py-2.5 border border-[#B68B4C]/50 bg-[#FBF6EA] min-w-[190px] shadow-xs">
+                  <div className="rounded-[10px] px-3.5 py-2.5 border border-gold/50 bg-xuan-warm min-w-[190px] shadow-xs">
                     <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className="font-serif-sc font-bold text-[#1A1715]">
+                      <span className="font-serif-sc font-bold text-lacquer">
                         {efficiency.stores[0].shortName} 本店均耗
                       </span>
                       <span className="font-mono-num tabular-nums font-bold text-[var(--brand-primary)]">
                         {efficiency.stores[0].avgProcessMinutes}m
                       </span>
                     </div>
-                    <div className="text-[10px] text-[#786D61] mt-1">
+                    <div className="text-[10px] text-ink-muted mt-1">
                       在厨 {efficiency.stores[0].activeCount} 单 · {efficiency.stores[0].suggestion}
                     </div>
                   </div>
@@ -920,12 +939,12 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
                     key={bucket.hourLabel}
                     className="yb-card-xuan rounded-[10px] px-3 py-2 text-xs"
                   >
-                    <div className="font-mono-num tabular-nums text-[11px] text-[#6E6050]">
+                    <div className="font-mono-num tabular-nums text-[11px] text-ink-variant">
                       {bucket.hourLabel} 时段
                     </div>
-                    <div className="font-mono-num tabular-nums font-bold text-[#1A1715] mt-0.5">
+                    <div className="font-mono-num tabular-nums font-bold text-lacquer mt-0.5">
                       {bucket.avgMinutes}m{' '}
-                      <span className="font-normal text-[#8E8173]">({bucket.orderCount}单)</span>
+                      <span className="font-normal text-ink-faint">({bucket.orderCount}单)</span>
                     </div>
                   </div>
                 ))}
@@ -934,13 +953,14 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
           </div>
         )}
       </aside>
+      )}
 
-      {/* Filter & Search Command Bar */}
-      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+      {/* Filter & Search Command Bar — Single-Row ~52px KDS Bar */}
+      <div className="flex flex-wrap lg:flex-nowrap items-center justify-between gap-2 bg-xuan-paper border border-xuan-border rounded-[12px] px-3 py-2 shadow-[var(--shadow-xuan-sm)]">
         <div
           role="tablist"
           aria-label="订单状态筛选"
-          className="inline-flex flex-wrap sm:flex-nowrap items-center gap-1 p-1 bg-[#EFE8D8]/90 border border-[#DFD3BD] rounded-2xl sm:rounded-full shadow-[inset_0_1px_2px_rgba(26,23,21,0.06)] max-w-full overflow-x-auto self-start"
+          className="inline-flex items-center gap-1 p-0.5 bg-xuan-sand/90 border border-xuan-hairline rounded-full max-w-full overflow-x-auto"
         >
           {STATUS_TABS.map((tab) => {
             const active = statusFilter === tab;
@@ -956,16 +976,16 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
                     onOverdueOnlyChange?.(false);
                   }
                 }}
-                className={`px-3 py-1.5 text-xs font-serif-sc font-bold rounded-full whitespace-nowrap shrink-0 transition-all ${
+                className={`px-2.5 py-1 text-xs font-serif-sc font-bold rounded-full whitespace-nowrap shrink-0 transition-all ${
                   active
-                    ? 'bg-[#1A1715] text-[#FAF7F2] shadow-xs'
-                    : 'text-[#6E6050] hover:text-[#1A1715] hover:bg-[#FCFBF8]/60'
+                    ? 'bg-lacquer text-on-lacquer shadow-xs'
+                    : 'text-ink-variant hover:text-ink hover:bg-xuan-paper/60'
                 }`}
               >
                 {tab}{' '}
                 <span
                   className={`font-mono-num tabular-nums ml-0.5 ${
-                    active ? 'text-[#E2C285]' : 'opacity-75'
+                    active ? 'text-gold-soft' : 'opacity-75'
                   }`}
                 >
                   {countByStatus(tab)}
@@ -975,7 +995,7 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
           })}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             aria-pressed={overdueOnly}
@@ -986,52 +1006,58 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
               }
               onOverdueOnlyChange?.(next);
             }}
-            className={`craft-press inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-serif-sc font-bold border transition whitespace-nowrap ${
+            className={`craft-press inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-serif-sc font-bold border transition whitespace-nowrap ${
               overdueOnly
-                ? 'bg-[#B53226] text-[#FAF7F2] border-[#B53226] shadow-[0_4px_12px_-4px_rgba(181,50,38,0.45)]'
+                ? 'bg-vermilion text-on-lacquer border-vermilion'
                 : overdueCount > 0
-                  ? 'bg-[#FDF1F0] text-[#B53226] border-[#B53226]/40 hover:bg-[#FCE6E3]'
-                  : 'bg-[#EFE8D8] text-[#6E6050] border-[#DFD3BD]'
+                  ? 'bg-vermilion-soft text-vermilion border-vermilion/40 hover:bg-vermilion-blush'
+                  : 'bg-xuan-sand text-ink-variant border-xuan-hairline'
             }`}
           >
             {overdueCount > 0 && !overdueOnly ? (
-              <span className="yb-live-dot bg-[#B53226] text-[#B53226]" />
+              <span className="yb-live-dot bg-vermilion text-vermilion" />
             ) : (
-              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+              <AlertTriangle className="w-3 h-3 shrink-0" />
             )}
             <span>仅看超时</span>
             <span className="font-mono-num tabular-nums">{overdueCount}</span>
           </button>
 
-          <div className="flex items-center gap-1 p-1 bg-[#EFE8D8]/90 border border-[#DFD3BD] rounded-full shadow-[inset_0_1px_2px_rgba(26,23,21,0.06)]">
-            {(['全部', '堂食', '自提'] as const).map((mode) => (
-              <button
-                key={mode}
-                type="button"
-                onClick={() => setDiningFilter(mode)}
-                className={`px-3 py-1 text-xs font-serif-sc font-bold rounded-full whitespace-nowrap transition-all ${
-                  diningFilter === mode
-                    ? 'bg-[#1A1715] text-[#FAF7F2] shadow-xs'
-                    : 'text-[#6E6050] hover:text-[#1A1715]'
-                }`}
-              >
-                {mode}
-              </button>
-            ))}
-          </div>
+          <button
+            type="button"
+            onClick={() => setCompactKds((v) => !v)}
+            className="craft-press px-2.5 py-1 rounded-full text-xs font-serif-sc font-bold bg-xuan-sand text-ink-variant border border-xuan-hairline hover:text-ink whitespace-nowrap"
+            title="切换紧凑文本卡片 / 带图卡片"
+          >
+            {compactKds ? '带图' : '紧凑'}
+          </button>
 
-          <label className="relative flex items-center flex-1 sm:w-60 group">
+          <button
+            type="button"
+            aria-expanded={efficiencyPanelOpen}
+            onClick={() => setEfficiencyPanelOpen((prev) => !prev)}
+            className={`craft-press px-2.5 py-1 rounded-full text-xs font-serif-sc font-bold border whitespace-nowrap ${
+              efficiencyPanelOpen
+                ? 'bg-lacquer text-gold-soft border-lacquer'
+                : 'bg-xuan-sand text-ink-variant border-xuan-hairline hover:text-ink'
+            }`}
+          >
+            人效 {efficiency.overallAvgMinutes}m
+          </button>
+
+          <label className="relative flex items-center w-40 sm:w-44 group">
             <span className="sr-only">搜索单号、桌号、顾客或菜名</span>
             <Search
-              className="w-3.5 h-3.5 text-[#8E8173] group-focus-within:text-[#B68B4C] absolute left-3.5 pointer-events-none transition-colors"
+              className="w-3.5 h-3.5 text-ink-faint group-focus-within:text-gold absolute left-3 pointer-events-none transition-colors"
               strokeWidth={1.75}
             />
             <input
               type="search"
+              data-kds-search="true"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="搜单号 / 桌号 / 菜名"
-              className="w-full h-9 pl-9 pr-3 text-base sm:text-xs bg-[#FCFBF8] border border-[#DFD3BD] rounded-full text-[#1A1715] placeholder:text-[#9A8E80] shadow-[inset_0_1px_2px_rgba(26,23,21,0.04)] focus:outline-none focus:border-[#B68B4C] focus:ring-2 focus:ring-[#B68B4C]/20 transition"
+              placeholder="搜单号/桌号 (/)"
+              className="w-full h-8 pl-8 pr-2.5 text-xs bg-xuan border border-xuan-hairline rounded-full text-ink placeholder:text-ink-ghost focus:outline-none focus:border-gold transition"
             />
           </label>
         </div>
@@ -1040,10 +1066,10 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
       {overdueOnly && (
         <div
           data-testid="overdue-focus-banner"
-          className="yb-card-xuan rounded-[12px] px-4 py-2.5 bg-[#FDF2F0] border-[#B53226]/35 border-l-[3px] border-l-[#B53226] flex flex-wrap items-center justify-between gap-2 text-xs"
+          className="yb-card-xuan rounded-[12px] px-4 py-2.5 bg-vermilion-soft border-vermilion/35 border-l-[3px] border-l-[#B53226] flex flex-wrap items-center justify-between gap-2 text-xs"
         >
-          <div className="flex items-center gap-2 text-[#8A2218]">
-            <AlertTriangle className="w-3.5 h-3.5 text-[#B53226] shrink-0" />
+          <div className="flex items-center gap-2 text-vermilion-deep">
+            <AlertTriangle className="w-3.5 h-3.5 text-vermilion shrink-0" />
             <span>
               已聚焦 <strong>{activeStoreName}</strong> 当前超时订单（
               <strong className="font-mono-num tabular-nums">{filteredOrders.length}</strong> 单）
@@ -1052,7 +1078,7 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
           <button
             type="button"
             onClick={() => onOverdueOnlyChange?.(false)}
-            className="craft-press px-3 py-1 rounded-full bg-[#FCFBF8] border border-[#B53226]/35 text-[#B53226] font-serif-sc font-bold hover:bg-[#B53226] hover:text-[#FAF7F2] transition"
+            className="craft-press px-3 py-1 rounded-full bg-xuan-paper border border-vermilion/35 text-vermilion font-serif-sc font-bold hover:bg-vermilion hover:text-on-lacquer transition"
           >
             查看本店全部订单
           </button>
@@ -1060,14 +1086,14 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
       )}
 
       {/* Main Split: KDS Order Cards Grid + Luxury Receipt Inspector */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
-        <section className="xl:col-span-8 space-y-3">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+        <section className="lg:col-span-8 space-y-2.5">
           {filteredOrders.length === 0 ? (
             <div className="yb-card-elevated p-14 text-center space-y-3">
-              <div className="mx-auto w-11 h-11 rounded-full bg-[#EFE8D8] border border-[#DFD3BD] flex items-center justify-center text-[#8E8173]">
+              <div className="mx-auto w-11 h-11 rounded-full bg-xuan-sand border border-xuan-hairline flex items-center justify-center text-ink-faint">
                 <ReceiptText className="w-5 h-5" strokeWidth={1.6} />
               </div>
-              <p className="font-serif-sc text-sm text-[#6E6050]">
+              <p className="font-serif-sc text-sm text-ink-variant">
                 {overdueOnly ? `${activeStoreName}当前暂无已超时的炒制中订单` : '暂无符合条件的订单'}
               </p>
               <button
@@ -1078,7 +1104,7 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
                   setQuery('');
                   onOverdueOnlyChange?.(false);
                 }}
-                className="craft-press px-4 py-1.5 text-xs font-serif-sc font-bold text-[var(--brand-primary)] bg-[#FCFBF8] border border-[#DFD3BD] hover:border-[#B68B4C] rounded-full transition"
+                className="craft-press px-4 py-1.5 text-xs font-serif-sc font-bold text-[var(--brand-primary)] bg-xuan-paper border border-xuan-hairline hover:border-gold rounded-full transition"
               >
                 {overdueOnly ? '查看全部订单' : '重置筛选'}
               </button>
@@ -1099,7 +1125,7 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
                   const extraDishCount = Math.max(0, order.items.length - 3);
 
                   const topBarTone = isOverdue
-                    ? 'bg-gradient-to-r from-[#C83E30] to-[#B53226]'
+                    ? 'bg-gradient-to-r from-vermilion to-vermilion'
                     : STATUS_ACCENT_BAR[order.status];
 
                   return (
@@ -1109,13 +1135,13 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
                       data-highlighted={isHighlighted ? 'true' : undefined}
                       className={`yb-order-item-contain yb-card-elevated yb-card-interactive p-4 pt-4.5 space-y-3 relative overflow-hidden ${
                         isHighlighted
-                          ? 'yb-order-highlight !bg-[#FDF1F0] !border-[#B53226] ring-2 ring-[#B53226]/50'
+                          ? 'yb-order-highlight !bg-vermilion-soft !border-vermilion ring-2 ring-vermilion/50'
                           : isOverdue
-                            ? '!bg-[#FDF5F3] !border-[#B53226]/85 ring-1 ring-[#B53226]/25'
+                            ? '!bg-vermilion-soft !border-vermilion/85 ring-1 ring-vermilion/25'
                             : isWarning
-                              ? '!bg-[#FEF9EE] !border-[#B45309]/70 ring-1 ring-[#B45309]/20'
+                              ? '!bg-[#FEF9EE] !border-gold-deep/70 ring-1 ring-gold-deep/20'
                               : isSelected
-                                ? '!border-[#B68B4C] ring-1 ring-[#B68B4C]/35'
+                                ? '!border-gold ring-1 ring-gold/35'
                                 : ''
                       }`}
                     >
@@ -1133,27 +1159,27 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
                             <span
                               className={`shrink-0 px-2 py-0.5 rounded-[5px] text-[10px] font-serif-sc font-bold border ${
                                 order.diningType === '堂食'
-                                  ? 'border-[#2E7D5B]/35 text-[#1E5B41] bg-[#EAF5EE]'
-                                  : 'border-[#B68B4C]/45 text-[#7D5B29] bg-[#FBF4E4]'
+                                  ? 'border-jade/35 text-jade-deep bg-[#EAF5EE]'
+                                  : 'border-gold/45 text-gold-deep bg-[#FBF4E4]'
                               }`}
                             >
                               {order.diningType}
                             </span>
                             {isHighlighted && (
-                              <span className="shrink-0 px-1.5 py-0.5 rounded-full bg-[#B53226] text-[#FAF7F2] text-[10px] font-serif-sc font-bold">
+                              <span className="shrink-0 px-1.5 py-0.5 rounded-full bg-vermilion text-on-lacquer text-[10px] font-serif-sc font-bold">
                                 告警聚焦
                               </span>
                             )}
                             {order.urgeCount && order.urgeCount > 0 ? (
                               <span
                                 data-testid={`order-urge-badge-${order.id}`}
-                                className="shrink-0 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-[#FEF3C7] border border-[#B45309]/40 text-[#92400E] text-[10px] font-serif-sc font-bold"
+                                className="shrink-0 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-[#FEF3C7] border border-gold-deep/40 text-[#92400E] text-[10px] font-serif-sc font-bold"
                               >
-                                <BellRing className="w-2.5 h-2.5 text-[#B45309]" strokeWidth={2.2} />
+                                <BellRing className="w-2.5 h-2.5 text-gold-deep" strokeWidth={2.2} />
                                 已催菜 ×{order.urgeCount}
                               </span>
                             ) : null}
-                            <span className="font-serif-sc font-bold text-[15px] text-[#1A1715] group-hover:text-[var(--brand-primary)] transition-colors truncate">
+                            <span className="font-serif-sc font-bold text-[15px] text-lacquer group-hover:text-[var(--brand-primary)] transition-colors truncate">
                               {order.tableOrCode} · {order.storeName}
                             </span>
                           </button>
@@ -1167,8 +1193,8 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
                               <span
                                 className={`w-1.5 h-1.5 rounded-full ${
                                   order.status === '待接单' || isOverdue
-                                    ? 'bg-[#B53226]'
-                                    : 'bg-[#B45309]'
+                                    ? 'bg-vermilion'
+                                    : 'bg-gold-deep'
                                 }`}
                               />
                             )}
@@ -1176,11 +1202,11 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
                           </span>
                         </div>
 
-                        <div className="flex items-center justify-between text-[11px] text-[#786D61]">
+                        <div className="flex items-center justify-between text-[11px] text-ink-muted">
                           <span className="font-mono-num tabular-nums tracking-tight">
                             {order.id} · {order.createdAt}
                           </span>
-                          <span className="font-serif-sc text-[#5C5145]">{order.guestName}</span>
+                          <span className="font-serif-sc text-ink-soft">{order.guestName}</span>
                         </div>
                       </div>
 
@@ -1196,51 +1222,62 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
                               key={`${order.id}-${idx}`}
                               className="flex flex-col items-center gap-1 w-14 shrink-0"
                             >
-                              <div className="relative w-14 h-14 rounded-[8px] overflow-hidden craft-photo-frame bg-[#EFE8D8]">
-                                <img
-                                  src={it.photo}
-                                  alt={it.name}
-                                  width={56}
-                                  height={56}
-                                  loading="lazy"
-                                  decoding="async"
-                                  referrerPolicy="no-referrer"
-                                  className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
-                                />
-                                {it.qty > 1 && (
-                                  <span className="absolute bottom-0.5 right-0.5 px-1 py-0 rounded bg-[#1A1715]/80 text-[#FAF7F2] font-mono-num tabular-nums text-[9px] font-bold">
-                                    ×{it.qty}
+                              {compactKds ? (
+                                <span className="inline-flex items-center gap-1 px-2 py-1 rounded-[6px] bg-xuan-warm border border-xuan-hairline text-[11px] font-serif-sc text-ink whitespace-nowrap">
+                                  <span>{it.name}</span>
+                                  {it.qty > 1 && (
+                                    <span className="font-mono-num font-bold text-vermilion">×{it.qty}</span>
+                                  )}
+                                </span>
+                              ) : (
+                                <>
+                                  <div className="relative w-14 h-14 rounded-[8px] overflow-hidden craft-photo-frame bg-xuan-sand">
+                                    <img
+                                      src={it.photo}
+                                      alt={it.name}
+                                      width={56}
+                                      height={56}
+                                      loading="lazy"
+                                      decoding="async"
+                                      referrerPolicy="no-referrer"
+                                      className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+                                    />
+                                    {it.qty > 1 && (
+                                      <span className="absolute bottom-0.5 right-0.5 px-1 py-0 rounded bg-lacquer/80 text-on-lacquer font-mono-num tabular-nums text-[9px] font-bold">
+                                        ×{it.qty}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <span className="text-[10px] text-ink-soft truncate w-full text-center font-serif-sc">
+                                    {it.name}
                                   </span>
-                                )}
-                              </div>
-                              <span className="text-[10px] text-[#5C5145] truncate w-full text-center font-serif-sc">
-                                {it.name}
-                              </span>
+                                </>
+                              )}
                             </div>
                           ))}
                           {extraDishCount > 0 && (
                             <div className="flex flex-col items-center justify-center gap-1 w-11 shrink-0">
-                              <div className="w-11 h-14 rounded-[8px] border border-dashed border-[#D4C5AE] bg-[#FAF6EE] flex items-center justify-center font-mono-num tabular-nums text-xs font-bold text-[#6E6050]">
+                              <div className="w-11 h-14 rounded-[8px] border border-dashed border-xuan-hairline bg-xuan-warm flex items-center justify-center font-mono-num tabular-nums text-xs font-bold text-ink-variant">
                                 +{extraDishCount}
                               </div>
-                              <span className="text-[10px] text-[#8E8173]">更多</span>
+                              <span className="text-[10px] text-ink-faint">更多</span>
                             </div>
                           )}
                         </div>
 
-                        <div className="text-right shrink-0 pl-2 border-l border-[#E8DFCE]/70">
+                        <div className="text-right shrink-0 pl-2 border-l border-xuan-border/70">
                           <div className="font-mono-num tabular-nums font-bold text-lg leading-tight text-[var(--brand-primary)]">
                             <span className="text-xs mr-0.5 font-semibold">¥</span>
                             {order.total}
                           </div>
-                          <div className="mt-0.5 text-[10px] font-mono-num tabular-nums text-[#786D61]">
+                          <div className="mt-0.5 text-[10px] font-mono-num tabular-nums text-ink-muted">
                             共 {totalPortions} 份
                           </div>
                         </div>
                       </button>
 
                       {order.note && (
-                        <div className="relative z-10 px-2.5 py-1.5 rounded-[8px] bg-[#FDF5F3] border border-[#B53226]/20 text-[11px] text-[#8A2218] truncate">
+                        <div className="relative z-10 px-2.5 py-1.5 rounded-[8px] bg-vermilion-soft border border-vermilion/20 text-[11px] text-vermilion-deep truncate">
                           <span className="font-serif-sc font-bold mr-1">备注</span>
                           {order.note}
                         </div>
@@ -1251,23 +1288,23 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
                         <div
                           className={`relative z-10 rounded-[10px] px-3 py-2 space-y-1.5 border ${
                             cooking.isOverdue
-                              ? 'bg-[#FCECE9]/75 border-[#B53226]/30'
+                              ? 'bg-[#FCECE9]/75 border-vermilion/30'
                               : cooking.urgency === 'warning'
-                                ? 'bg-[#FEF6E4]/85 border-[#B45309]/30'
-                                : 'bg-[#FAF6EE] border-[#E8DFCE]'
+                                ? 'bg-[#FEF6E4]/85 border-gold-deep/30'
+                                : 'bg-xuan-warm border-xuan-border'
                           }`}
                         >
                           <div className="flex items-center justify-between gap-2 text-[11px]">
-                            <span className="inline-flex items-center gap-1 text-[#5C5145] font-mono-num tabular-nums font-semibold">
-                              <Clock className="w-3 h-3 shrink-0 text-[#8E8173]" strokeWidth={1.8} />
+                            <span className="inline-flex items-center gap-1 text-ink-soft font-mono-num tabular-nums font-semibold">
+                              <Clock className="w-3 h-3 shrink-0 text-ink-faint" strokeWidth={1.8} />
                               已炒 {cooking.elapsedMinutes}/{cooking.estimatedMinutes}m
                             </span>
                             {cooking.isOverdue ? (
-                              <span className="px-2 py-0.5 rounded-full bg-[#B53226] text-[#FAF7F2] text-[10px] font-serif-sc font-bold font-mono-num tabular-nums">
+                              <span className="px-2 py-0.5 rounded-full bg-vermilion text-on-lacquer text-[10px] font-serif-sc font-bold font-mono-num tabular-nums">
                                 已超时 +{cooking.overdueMinutes}m
                               </span>
                             ) : cooking.urgency === 'warning' ? (
-                              <span className="px-2 py-0.5 rounded-full bg-[#B45309] text-[#FAF7F2] text-[10px] font-serif-sc font-bold font-mono-num tabular-nums">
+                              <span className="px-2 py-0.5 rounded-full bg-gold-deep text-on-lacquer text-[10px] font-serif-sc font-bold font-mono-num tabular-nums">
                                 临近超时 余 {cooking.remainingMinutes}m
                               </span>
                             ) : (
@@ -1283,15 +1320,15 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
                             aria-valuemax={100}
                             aria-valuenow={cooking.progressPct}
                             className={`h-2 w-full rounded-full overflow-hidden ${
-                              cooking.isOverdue ? 'bg-[#F5D2CE]' : 'bg-[#EAE0CE]'
+                              cooking.isOverdue ? 'bg-[#F5D2CE]' : 'bg-xuan-border'
                             }`}
                           >
                             <div
                               style={{ transform: `scaleX(${Math.max(0, Math.min(100, cooking.progressPct)) / 100})` }}
                               className={`h-full w-full origin-left rounded-full transition-transform duration-300 will-change-transform ${
                                 cooking.isOverdue
-                                  ? 'bg-gradient-to-r from-[#C83E30] to-[#B53226]'
-                                  : 'bg-gradient-to-r from-[#D97706] to-[#B45309]'
+                                  ? 'bg-gradient-to-r from-vermilion to-vermilion'
+                                  : 'bg-gradient-to-r from-gold to-gold-deep'
                               }`}
                             />
                           </div>
@@ -1299,14 +1336,14 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
                       )}
 
                       {/* Bottom Action Row */}
-                      <div className="relative z-10 pt-2.5 border-t border-[#E8DFCE]/85 flex items-center justify-between gap-2">
+                      <div className="relative z-10 pt-2.5 border-t border-xuan-border/85 flex items-center justify-between gap-2">
                         <button
                           type="button"
                           onClick={() => setSelectedOrderId(order.id)}
                           className={`text-xs font-serif-sc font-semibold transition-colors ${
                             isSelected
-                              ? 'text-[#7D5B29]'
-                              : 'text-[#786D61] hover:text-[#1A1715]'
+                              ? 'text-gold-deep'
+                              : 'text-ink-muted hover:text-lacquer'
                           }`}
                         >
                           {isSelected ? '当前查看 · 详情' : '详情'}
@@ -1324,7 +1361,7 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
                                     setPendingCancelOrderId(null);
                                     void onAdvanceOrder(order.id, '已取消');
                                   }}
-                                  className="craft-press px-3 py-1 text-xs font-serif-sc font-bold text-[#FAF7F2] bg-[#B53226] hover:bg-[#9E261C] border border-[#9E261C] rounded-full shadow-[0_1px_4px_rgba(181,50,38,0.28)] transition whitespace-nowrap"
+                                  className="craft-press px-3 py-1 text-xs font-serif-sc font-bold text-on-lacquer bg-vermilion hover:bg-vermilion-deep border border-vermilion-deep rounded-full shadow-[0_1px_4px_rgba(181,50,38,0.28)] transition whitespace-nowrap"
                                 >
                                   确认撤单
                                 </button>
@@ -1332,7 +1369,7 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
                                   type="button"
                                   aria-label={`取消撤单 ${order.id}`}
                                   onClick={() => setPendingCancelOrderId(null)}
-                                  className="craft-press px-2.5 py-1 text-xs font-serif-sc text-[#6E6050] bg-[#FAF6EE] border border-[#DFD3BD] rounded-full hover:text-[#1A1715] hover:border-[#B68B4C]/60 transition whitespace-nowrap"
+                                  className="craft-press px-2.5 py-1 text-xs font-serif-sc text-ink-variant bg-xuan-warm border border-xuan-hairline rounded-full hover:text-lacquer hover:border-gold/60 transition whitespace-nowrap"
                                 >
                                   取消
                                 </button>
@@ -1342,7 +1379,7 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
                                 type="button"
                                 aria-label={`撤单 ${order.id}`}
                                 onClick={() => setPendingCancelOrderId(order.id)}
-                                className="craft-press px-3 py-1 text-xs font-serif-sc text-[#6E6050] bg-[#FAF6EE] border border-[#DFD3BD] rounded-full hover:text-[var(--brand-primary)] hover:border-[var(--brand-primary)]/50 transition"
+                                className="craft-press px-3 py-1 text-xs font-serif-sc text-ink-variant bg-xuan-warm border border-xuan-hairline rounded-full hover:text-[var(--brand-primary)] hover:border-[var(--brand-primary)]/50 transition"
                               >
                                 撤单
                               </button>
@@ -1386,7 +1423,7 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
                     data-testid="expand-more-orders-btn"
                     disabled={loadingMoreOrders}
                     onClick={handleLoadMoreClick}
-                    className="craft-press px-4 py-1.5 text-xs font-serif-sc font-bold rounded-full bg-[#EFE8D8] border border-[#DFD3BD] text-[#4C3F31] hover:bg-[#1A1715] hover:text-[#FAF7F2] disabled:opacity-60 transition"
+                    className="craft-press px-4 py-1.5 text-xs font-serif-sc font-bold rounded-full bg-xuan-sand border border-xuan-hairline text-ink-strong hover:bg-lacquer hover:text-on-lacquer disabled:opacity-60 transition"
                   >
                     {loadingMoreOrders
                       ? '加载更多订单中...'
@@ -1397,7 +1434,7 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
                       type="button"
                       data-testid="expand-all-orders-btn"
                       onClick={() => setVisibleOrderLimit(filteredOrders.length)}
-                      className="craft-press px-3.5 py-1.5 text-xs font-serif-sc font-bold rounded-full bg-[#FCFBF8] border border-[#DFD3BD] text-[#6E6050] hover:text-[#1A1715] hover:border-[#B68B4C] transition"
+                      className="craft-press px-3.5 py-1.5 text-xs font-serif-sc font-bold rounded-full bg-xuan-paper border border-xuan-hairline text-ink-variant hover:text-lacquer hover:border-gold transition"
                     >
                       展开全部
                     </button>
@@ -1409,20 +1446,20 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
         </section>
 
         {/* Right Receipt & Dispatch Inspector Drawer */}
-        <aside className="xl:col-span-4 xl:sticky xl:top-20 yb-card-elevated overflow-hidden">
+        <aside className="lg:col-span-4 lg:sticky lg:top-20 yb-card-elevated overflow-hidden">
           {selectedOrder ? (
             <>
               {/* Obsidian Lacquer Ticket Header */}
               <div className="yb-card-lacquer rounded-none border-0 p-5 space-y-2.5 relative overflow-hidden">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
-                    <div className="text-[10px] font-serif-sc tracking-[0.14em] text-[#D7B477]">
+                    <div className="text-[10px] font-serif-sc tracking-[0.14em] text-gold-light">
                       传菜调度单
                     </div>
-                    <h2 className="mt-0.5 font-serif-sc text-xl font-bold text-[#FAF7F2] tracking-[0.03em] truncate">
+                    <h2 className="mt-0.5 font-serif-sc text-xl font-bold text-on-lacquer tracking-[0.03em] truncate">
                       {selectedOrder.tableOrCode}
                     </h2>
-                    <div className="mt-1 text-xs text-[#E2C285] font-mono-num tabular-nums">
+                    <div className="mt-1 text-xs text-gold-soft font-mono-num tabular-nums">
                       {selectedOrder.id} · {selectedOrder.createdAt}
                     </div>
                   </div>
@@ -1431,25 +1468,25 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
                   </span>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 text-xs text-[#D4C5AE]">
+                <div className="flex flex-wrap items-center gap-2 text-xs text-xuan-hairline">
                   <span>{selectedOrder.storeName}</span>
                   <span className="opacity-45">·</span>
                   <span>{selectedOrder.diningType}</span>
                   <span className="opacity-45">·</span>
-                  <span className="text-[#FAF7F2] font-serif-sc">{selectedOrder.guestName}</span>
+                  <span className="text-on-lacquer font-serif-sc">{selectedOrder.guestName}</span>
                 </div>
 
                 {selectedOrderCooking && (
                   <div className="pt-2 space-y-1.5">
                     <div className="flex items-center justify-between text-[11px] font-mono-num tabular-nums">
-                      <span className="text-[#D4C5AE]">
+                      <span className="text-xuan-hairline">
                         灶台已炒 {selectedOrderCooking.elapsedMinutes}/{selectedOrderCooking.estimatedMinutes}m
                       </span>
                       <span
                         className={
                           selectedOrderCooking.isOverdue
                             ? 'text-[#FCA5A5] font-bold'
-                            : 'text-[#E2C285] font-semibold'
+                            : 'text-gold-soft font-semibold'
                         }
                       >
                         {selectedOrderCooking.isOverdue
@@ -1463,7 +1500,7 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
                           transform: `scaleX(${Math.max(0, Math.min(100, selectedOrderCooking.progressPct)) / 100})`,
                         }}
                         className={`h-full w-full origin-left rounded-full ${
-                          selectedOrderCooking.isOverdue ? 'bg-[#EF4444]' : 'bg-[#E2C285]'
+                          selectedOrderCooking.isOverdue ? 'bg-[#EF4444]' : 'bg-gold-soft'
                         }`}
                       />
                     </div>
@@ -1477,9 +1514,9 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
               {(selectedOrder.note ||
                 (selectedOrder.urgeCount && selectedOrder.urgeCount > 0) ||
                 getNextOrderStatus(selectedOrder.status)) && (
-                <div className="p-4 sm:px-5 space-y-3 bg-[#FAF6EE]/70 border-b border-[#E8DFCE]">
+                <div className="p-4 sm:px-5 space-y-3 bg-xuan-warm/70 border-b border-xuan-border">
                   {selectedOrder.note && (
-                    <p className="px-3 py-2 rounded-[9px] bg-[#FDF5F3] border border-[#B53226]/25 text-xs text-[#8A2218]">
+                    <p className="px-3 py-2 rounded-[9px] bg-vermilion-soft border border-vermilion/25 text-xs text-vermilion-deep">
                       <span className="font-serif-sc font-bold mr-1">备注：</span>
                       {selectedOrder.note}
                     </p>
@@ -1488,14 +1525,14 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
                   {selectedOrder.urgeCount && selectedOrder.urgeCount > 0 ? (
                     <div
                       data-testid="inspector-urge-status"
-                      className="px-3 py-2 rounded-[9px] bg-[#FEF7E8] border border-[#B45309]/30 flex items-center justify-between gap-2 text-xs text-[#92400E]"
+                      className="px-3 py-2 rounded-[9px] bg-[#FEF7E8] border border-gold-deep/30 flex items-center justify-between gap-2 text-xs text-[#92400E]"
                     >
                       <span className="inline-flex items-center gap-1.5 font-serif-sc font-bold">
-                        <BellRing className="w-3.5 h-3.5 text-[#B45309] shrink-0" strokeWidth={2} />
+                        <BellRing className="w-3.5 h-3.5 text-gold-deep shrink-0" strokeWidth={2} />
                         后厨催菜提醒已下发（累计 {selectedOrder.urgeCount} 次）
                       </span>
                       {selectedOrder.lastUrgedAt && (
-                        <span className="font-mono-num tabular-nums text-[11px] text-[#786D61] shrink-0">
+                        <span className="font-mono-num tabular-nums text-[11px] text-ink-muted shrink-0">
                           最近 {selectedOrder.lastUrgedAt.slice(-5)}
                         </span>
                       )}
@@ -1527,21 +1564,21 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
               )}
 
               {/* Dish Itemization */}
-              <div className="p-5 space-y-3 border-b border-[#E8DFCE]">
+              <div className="p-5 space-y-3 border-b border-xuan-border">
                 <div className="flex items-center justify-between">
-                  <div className="inline-flex items-center gap-1.5 text-xs font-serif-sc font-bold text-[#4C3F31]">
-                    <UtensilsCrossed className="w-3.5 h-3.5 text-[#B68B4C]" strokeWidth={1.8} />
+                  <div className="inline-flex items-center gap-1.5 text-xs font-serif-sc font-bold text-ink-strong">
+                    <UtensilsCrossed className="w-3.5 h-3.5 text-gold" strokeWidth={1.8} />
                     <span>菜品明细</span>
                   </div>
-                  <span className="px-2 py-0.5 rounded-full bg-[#EFE8D8] text-[11px] font-mono-num tabular-nums text-[#6E6050]">
+                  <span className="px-2 py-0.5 rounded-full bg-xuan-sand text-[11px] font-mono-num tabular-nums text-ink-variant">
                     共 {selectedOrder.items.reduce((s, it) => s + it.qty, 0)} 份
                   </span>
                 </div>
 
-                <ul className="divide-y divide-[#EFE8D8]">
+                <ul className="divide-y divide-xuan-sand">
                   {selectedOrder.items.map((item, idx) => (
                     <li key={`${item.name}-${idx}`} className="py-2.5 first:pt-1 last:pb-0 flex items-center gap-3">
-                      <div className="w-12 h-12 rounded-[8px] overflow-hidden shrink-0 craft-photo-frame bg-[#EFE8D8]">
+                      <div className="w-12 h-12 rounded-[8px] overflow-hidden shrink-0 craft-photo-frame bg-xuan-sand">
                         <img
                           src={item.photo}
                           alt={item.name}
@@ -1554,16 +1591,16 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
                         />
                       </div>
                       <div className="min-w-0 flex-1">
-                        <div className="text-sm font-serif-sc font-bold text-[#1A1715] truncate">
+                        <div className="text-sm font-serif-sc font-bold text-lacquer truncate">
                           {item.name}
                         </div>
-                        <div className="text-[11px] text-[#8E8173] truncate mt-0.5">{item.spec}</div>
+                        <div className="text-[11px] text-ink-faint truncate mt-0.5">{item.spec}</div>
                       </div>
                       <div className="text-right font-mono-num tabular-nums text-xs shrink-0">
-                        <div className="text-[#1A1715] font-bold">
+                        <div className="text-lacquer font-bold">
                           ¥{fromCents(toCents(item.price) * item.qty)}
                         </div>
-                        <div className="text-[#8E8173]">×{item.qty}</div>
+                        <div className="text-ink-faint">×{item.qty}</div>
                       </div>
                     </li>
                   ))}
@@ -1571,13 +1608,13 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
               </div>
 
               {/* Financial Summary Receipt Footer */}
-              <div className="p-5 bg-[#FAF6EE]/80 space-y-2 text-xs">
-                <div className="flex justify-between text-[#6E6050]">
+              <div className="p-5 bg-xuan-warm/80 space-y-2 text-xs">
+                <div className="flex justify-between text-ink-variant">
                   <span>菜品小计</span>
                   <span className="font-mono-num tabular-nums">¥{selectedOrder.originalTotal}</span>
                 </div>
                 {selectedOrder.savedAmount > 0 && (
-                  <div className="flex justify-between text-[#6E6050]">
+                  <div className="flex justify-between text-ink-variant">
                     <span>优惠减免</span>
                     <span className="font-mono-num tabular-nums text-[var(--brand-primary)] font-semibold">
                       -¥{selectedOrder.savedAmount}
@@ -1585,7 +1622,7 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
                   </div>
                 )}
                 <div className="yb-gold-rule my-2" />
-                <div className="flex items-baseline justify-between text-sm font-bold text-[#1A1715]">
+                <div className="flex items-baseline justify-between text-sm font-bold text-lacquer">
                   <span className="font-serif-sc">
                     实付（{selectedOrder.paidByBalance ? '储值' : '现结'}）
                   </span>
@@ -1597,8 +1634,8 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
             </>
           ) : (
             <div className="p-10 text-center space-y-2">
-              <ReceiptText className="w-6 h-6 mx-auto text-[#B6A896]" strokeWidth={1.6} />
-              <div className="text-sm font-serif-sc text-[#8E8173]">选择订单查看明细</div>
+              <ReceiptText className="w-6 h-6 mx-auto text-on-lacquer-faint" strokeWidth={1.6} />
+              <div className="text-sm font-serif-sc text-ink-faint">选择订单查看明细</div>
             </div>
           )}
         </aside>
@@ -1612,13 +1649,13 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
           aria-labelledby="new-order-title"
           className="yb-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-[#14100E]/60 backdrop-blur-[4px] p-4"
         >
-          <div className="yb-modal-enter w-full max-w-xl max-h-[90dvh] flex flex-col overflow-hidden bg-[#FAF6EE] border border-[#D4C5AE] rounded-[20px] shadow-[0_28px_70px_-16px_rgba(12,9,7,0.58)]">
-            <div className="yb-card-lacquer rounded-none border-0 border-b border-[#E2C285]/25 px-6 py-4 flex items-center justify-between shrink-0">
+          <div className="yb-modal-enter w-full max-w-xl max-h-[90dvh] flex flex-col overflow-hidden bg-xuan-warm border border-xuan-hairline rounded-[20px] shadow-[0_28px_70px_-16px_rgba(12,9,7,0.58)]">
+            <div className="yb-card-lacquer rounded-none border-0 border-b border-gold-soft/25 px-6 py-4 flex items-center justify-between shrink-0">
               <div>
-                <div className="text-[10px] font-serif-sc tracking-[0.14em] text-[#D7B477]">
+                <div className="text-[10px] font-serif-sc tracking-[0.14em] text-gold-light">
                   后厨手工落单
                 </div>
-                <h2 id="new-order-title" className="font-serif-sc text-lg font-bold text-[#FAF7F2]">
+                <h2 id="new-order-title" className="font-serif-sc text-lg font-bold text-on-lacquer">
                   补录订单
                 </h2>
               </div>
@@ -1626,7 +1663,7 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
                 type="button"
                 aria-label="关闭补录弹窗"
                 onClick={handleCloseNewModal}
-                className="craft-press w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 border border-[#E2C285]/25 flex items-center justify-center text-[#E2C285] transition"
+                className="craft-press w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 border border-gold-soft/25 flex items-center justify-center text-gold-soft transition"
               >
                 <X className="w-4 h-4" strokeWidth={1.75} />
               </button>
@@ -1638,7 +1675,7 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
             >
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label htmlFor="order-store" className="block text-xs font-serif-sc font-bold text-[#5C5145] mb-1.5">
+                  <label htmlFor="order-store" className="block text-xs font-serif-sc font-bold text-ink-soft mb-1.5">
                     门店
                   </label>
                   <select
@@ -1648,7 +1685,7 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
                       setNewStoreId(e.target.value as StoreId);
                       setSelectedDishQuantities({});
                     }}
-                    className="w-full px-3 py-2 text-base sm:text-xs bg-[#FCFBF8] border border-[#DFD3BD] rounded-[10px] text-[#1A1715] focus:outline-none focus:border-[#B68B4C] focus:ring-2 focus:ring-[#B68B4C]/20 transition"
+                    className="w-full px-3 py-2 text-base sm:text-xs bg-xuan-paper border border-xuan-hairline rounded-[10px] text-lacquer focus:outline-none focus:border-gold focus:ring-2 focus:ring-gold/20 transition"
                   >
                     {stores.map((s) => (
                       <option key={s.id} value={s.id}>
@@ -1659,14 +1696,14 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
                 </div>
 
                 <div>
-                  <label htmlFor="order-dining" className="block text-xs font-serif-sc font-bold text-[#5C5145] mb-1.5">
+                  <label htmlFor="order-dining" className="block text-xs font-serif-sc font-bold text-ink-soft mb-1.5">
                     就餐方式
                   </label>
                   <select
                     id="order-dining"
                     value={newDiningType}
                     onChange={(e) => setNewDiningType(e.target.value as '堂食' | '自提')}
-                    className="w-full px-3 py-2 text-base sm:text-xs bg-[#FCFBF8] border border-[#DFD3BD] rounded-[10px] text-[#1A1715] focus:outline-none focus:border-[#B68B4C] focus:ring-2 focus:ring-[#B68B4C]/20 transition"
+                    className="w-full px-3 py-2 text-base sm:text-xs bg-xuan-paper border border-xuan-hairline rounded-[10px] text-lacquer focus:outline-none focus:border-gold focus:ring-2 focus:ring-gold/20 transition"
                   >
                     <option value="堂食">堂食</option>
                     <option value="自提">自提</option>
@@ -1676,7 +1713,7 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label htmlFor="order-table" className="block text-xs font-serif-sc font-bold text-[#5C5145] mb-1.5">
+                  <label htmlFor="order-table" className="block text-xs font-serif-sc font-bold text-ink-soft mb-1.5">
                     桌号 / 取餐码 *
                   </label>
                   <input
@@ -1685,33 +1722,33 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
                     value={newTableOrCode}
                     onChange={(e) => setNewTableOrCode(e.target.value)}
                     placeholder="如：雅席 06"
-                    className="w-full px-3 py-2 text-base sm:text-xs bg-[#FCFBF8] border border-[#DFD3BD] rounded-[10px] text-[#1A1715] placeholder:text-[#9A8E80] focus:outline-none focus:border-[#B68B4C] focus:ring-2 focus:ring-[#B68B4C]/20 transition"
+                    className="w-full px-3 py-2 text-base sm:text-xs bg-xuan-paper border border-xuan-hairline rounded-[10px] text-lacquer placeholder:text-ink-ghost focus:outline-none focus:border-gold focus:ring-2 focus:ring-gold/20 transition"
                   />
                 </div>
                 <div>
-                  <label htmlFor="order-guest" className="block text-xs font-serif-sc font-bold text-[#5C5145] mb-1.5">
-                    顾客称呼 *
+                  <label htmlFor="order-guest" className="block text-xs font-serif-sc font-bold text-ink-soft mb-1.5">
+                    顾客称呼（选填）
                   </label>
                   <input
                     id="order-guest"
                     type="text"
                     value={newGuestName}
                     onChange={(e) => setNewGuestName(e.target.value)}
-                    placeholder="如：王先生"
-                    className="w-full px-3 py-2 text-base sm:text-xs bg-[#FCFBF8] border border-[#DFD3BD] rounded-[10px] text-[#1A1715] placeholder:text-[#9A8E80] focus:outline-none focus:border-[#B68B4C] focus:ring-2 focus:ring-[#B68B4C]/20 transition"
+                    placeholder={newDiningType === '堂食' ? '默认：堂食散客' : '默认：自提客'}
+                    className="w-full px-3 py-2 text-base sm:text-xs bg-xuan-paper border border-xuan-hairline rounded-[10px] text-ink placeholder:text-ink-ghost focus:outline-none focus:border-gold focus:ring-2 focus:ring-gold/20 transition"
                   />
                 </div>
               </div>
 
               <div>
-                <div className="flex items-center justify-between gap-2 text-xs text-[#6E6050] mb-1.5">
-                  <span className="font-serif-sc font-bold text-[#5C5145]">
+                <div className="flex items-center justify-between gap-2 text-xs text-ink-variant mb-1.5">
+                  <span className="font-serif-sc font-bold text-ink-soft">
                     选择菜品 *（已选{' '}
-                    <span className="font-mono-num font-semibold text-[#1A1715]">
+                    <span className="font-mono-num font-semibold text-ink">
                       {manualOrderDraft.selectedDishCount}
                     </span>{' '}
                     道 · 共{' '}
-                    <span className="font-mono-num font-semibold text-[var(--brand-primary)]">
+                    <span className="font-mono-num font-semibold text-vermilion">
                       {manualOrderDraft.totalQty}
                     </span>{' '}
                     份）
@@ -1720,14 +1757,63 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
                     <button
                       type="button"
                       onClick={() => setSelectedDishQuantities({})}
-                      className="text-[11px] text-[#786D61] hover:text-[var(--brand-primary)] underline underline-offset-2"
+                      className="text-[11px] text-ink-muted hover:text-vermilion underline underline-offset-2"
                     >
                       清空已选
                     </button>
                   )}
                 </div>
-                <div className="max-h-52 overflow-y-auto border border-[#DFD3BD] rounded-[12px] divide-y divide-[#EFE8D8] bg-[#FCFBF8]">
-                  {storeDishesForModal.map((dish) => {
+                <div className="flex flex-wrap items-center gap-1.5 mb-2">
+                  <input
+                    type="search"
+                    value={modalDishQuery}
+                    onChange={(e) => setModalDishQuery(e.target.value)}
+                    placeholder="快搜菜名..."
+                    className="flex-1 min-w-[120px] h-8 px-3 text-xs bg-xuan-paper border border-xuan-hairline rounded-full text-ink placeholder:text-ink-ghost focus:outline-none focus:border-gold"
+                  />
+                  {(
+                    [
+                      { id: 'all', label: '全部' },
+                      { id: 'signature', label: '招牌' },
+                      { id: 'wok', label: '小炒' },
+                      { id: 'braise', label: '卤炖' },
+                      { id: 'cold_dessert', label: '凉甜' },
+                    ] as const
+                  ).map((cat) => (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => setModalDishCategory(cat.id)}
+                      className={`px-2.5 py-1 text-[11px] rounded-full font-serif-sc font-bold transition-colors ${
+                        modalDishCategory === cat.id
+                          ? 'bg-lacquer text-gold-soft'
+                          : 'bg-xuan-sand text-ink-variant hover:text-ink'
+                      }`}
+                    >
+                      {cat.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex flex-wrap gap-1.5 mb-2">
+                  {storeDishesForModal.slice(0, 4).map((pop) => (
+                    <button
+                      key={`quick-${pop.id}`}
+                      type="button"
+                      onClick={() => adjustDishQty(pop.id, 1)}
+                      className="craft-press px-2 py-0.5 text-[11px] rounded-full bg-xuan-warm border border-gold/40 text-ink hover:bg-gold/15"
+                    >
+                      + {pop.name}
+                    </button>
+                  ))}
+                </div>
+                <div className="max-h-52 overflow-y-auto border border-xuan-hairline rounded-[12px] divide-y divide-xuan-sand bg-xuan-paper">
+                  {storeDishesForModal
+                    .filter((d) => {
+                      if (modalDishCategory !== 'all' && d.category !== modalDishCategory) return false;
+                      if (modalDishQuery.trim() && !d.name.toLowerCase().includes(modalDishQuery.trim().toLowerCase())) return false;
+                      return true;
+                    })
+                    .map((dish) => {
                     const qty = selectedDishQuantities[dish.id] ?? 0;
                     const checked = qty > 0;
                     const lineTotal = checked ? fromCents(toCents(dish.price) * qty) : dish.price;
@@ -1735,7 +1821,7 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
                       <div
                         key={dish.id}
                         className={`flex items-center justify-between gap-2.5 px-3 py-2 text-xs transition-colors ${
-                          checked ? 'bg-[#FBF6EA]' : 'hover:bg-[#FAF6EE]'
+                          checked ? 'bg-xuan-warm' : 'hover:bg-xuan-warm'
                         }`}
                       >
                         <label className="flex items-center gap-2.5 min-w-0 flex-1 cursor-pointer">
@@ -1751,17 +1837,17 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
                             width={32}
                             height={32}
                             loading="lazy"
-                            className="w-8 h-8 rounded-[6px] object-cover craft-photo-frame bg-[#EFE8D8] shrink-0"
+                            className="w-8 h-8 rounded-[6px] object-cover craft-photo-frame bg-xuan-sand shrink-0"
                           />
                           <span className="min-w-0">
-                            <span className="block truncate font-serif-sc font-bold text-[#1A1715]">
+                            <span className="block truncate font-serif-sc font-bold text-lacquer">
                               {dish.name}
                             </span>
-                            <span className="block text-[10px] text-[#8E8173] truncate">
+                            <span className="block text-[10px] text-ink-faint truncate">
                               {dish.spicyLevel}
                             </span>
                           </span>
-                          <span className="font-mono-num text-[11px] text-[#8E8173] shrink-0">
+                          <span className="font-mono-num text-[11px] text-ink-faint shrink-0">
                             ¥{dish.price}
                           </span>
                         </label>
@@ -1769,12 +1855,12 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
                         <div className="flex items-center gap-2 shrink-0">
                           {checked ? (
                             <>
-                              <div className="inline-flex items-center border border-[#DFD3BD] rounded-full bg-[#FCFBF8] overflow-hidden">
+                              <div className="inline-flex items-center border border-xuan-hairline rounded-full bg-xuan-paper overflow-hidden">
                                 <button
                                   type="button"
                                   aria-label={`减少${dish.name}份数`}
                                   onClick={() => adjustDishQty(dish.id, -1)}
-                                  className="w-6 h-6 flex items-center justify-center text-[#5C5145] hover:bg-[#EFE8D8] transition-colors"
+                                  className="w-6 h-6 flex items-center justify-center text-ink-soft hover:bg-xuan-sand transition-colors"
                                 >
                                   <Minus className="w-3 h-3" strokeWidth={2} />
                                 </button>
@@ -1786,14 +1872,14 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
                                   aria-label={`${dish.name}份数`}
                                   value={qty}
                                   onChange={(e) => updateDishQty(dish.id, e.target.value)}
-                                  className="w-9 h-6 text-center text-xs font-mono-num font-semibold text-[#1A1715] bg-transparent border-x border-[#E5DCCB] focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                                  className="w-9 h-6 text-center text-xs font-mono-num font-semibold text-lacquer bg-transparent border-x border-xuan-border focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                                 />
                                 <button
                                   type="button"
                                   aria-label={`增加${dish.name}份数`}
                                   disabled={qty >= MAX_MANUAL_ORDER_QTY}
                                   onClick={() => adjustDishQty(dish.id, 1)}
-                                  className="w-6 h-6 flex items-center justify-center text-[#5C5145] hover:bg-[#EFE8D8] disabled:opacity-40 transition-colors"
+                                  className="w-6 h-6 flex items-center justify-center text-ink-soft hover:bg-xuan-sand disabled:opacity-40 transition-colors"
                                 >
                                   <Plus className="w-3 h-3" strokeWidth={2} />
                                 </button>
@@ -1806,7 +1892,7 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
                             <button
                               type="button"
                               onClick={() => toggleDishPick(dish.id)}
-                              className="px-2 py-0.5 text-[11px] text-[#6E6050] border border-[#E2D9C8] rounded-full hover:border-[var(--brand-primary)] hover:text-[var(--brand-primary)] transition-colors"
+                              className="px-2 py-0.5 text-[11px] text-ink-variant border border-xuan-border rounded-full hover:border-[var(--brand-primary)] hover:text-[var(--brand-primary)] transition-colors"
                             >
                               + 加一份
                             </button>
@@ -1819,7 +1905,7 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
               </div>
 
               <div>
-                <label htmlFor="order-note" className="block text-xs font-serif-sc font-bold text-[#5C5145] mb-1.5">
+                <label htmlFor="order-note" className="block text-xs font-serif-sc font-bold text-ink-soft mb-1.5">
                   备注
                 </label>
                 <input
@@ -1828,25 +1914,25 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
                   value={newNote}
                   onChange={(e) => setNewNote(e.target.value)}
                   placeholder="忌口或上菜顺序"
-                  className="w-full px-3 py-2 text-base sm:text-xs bg-[#FCFBF8] border border-[#DFD3BD] rounded-[10px] text-[#1A1715] placeholder:text-[#9A8E80] focus:outline-none focus:border-[#B68B4C] focus:ring-2 focus:ring-[#B68B4C]/20 transition"
+                  className="w-full px-3 py-2 text-base sm:text-xs bg-xuan-paper border border-xuan-hairline rounded-[10px] text-lacquer placeholder:text-ink-ghost focus:outline-none focus:border-gold focus:ring-2 focus:ring-gold/20 transition"
                 />
               </div>
 
               {formError && (
                 <p
                   role="alert"
-                  className="px-3 py-2 rounded-[8px] bg-[#FDF1F0] border border-[#B53226]/30 text-xs text-[var(--status-danger)] font-medium"
+                  className="px-3 py-2 rounded-[8px] bg-vermilion-soft border border-vermilion/30 text-xs text-[var(--status-danger)] font-medium"
                 >
                   {formError}
                 </p>
               )}
 
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[#E8DFCE]">
-                <div className="text-xs text-[#6E6050]">
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-xuan-border">
+                <div className="text-xs text-ink-variant">
                   {manualOrderDraft.totalQty > 0 ? (
                     <span>
                       合计{' '}
-                      <span className="font-mono-num font-semibold text-[#1A1715]">
+                      <span className="font-mono-num font-semibold text-lacquer">
                         {manualOrderDraft.totalQty}
                       </span>{' '}
                       份 ·{' '}
@@ -1862,7 +1948,7 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
                   <button
                     type="button"
                     onClick={handleCloseNewModal}
-                    className="craft-press px-4 py-2 text-xs font-serif-sc font-semibold text-[#6E6050] bg-[#FCFBF8] border border-[#DFD3BD] hover:border-[#B68B4C] rounded-full transition"
+                    className="craft-press px-4 py-2 text-xs font-serif-sc font-semibold text-ink-variant bg-xuan-paper border border-xuan-hairline hover:border-gold rounded-full transition"
                   >
                     取消
                   </button>

@@ -39,10 +39,12 @@ export const StoresViView: React.FC<StoresViViewProps> = React.memo(({
   const [customName, setCustomName] = useState(themeSpec.seedColorName);
   const [themeError, setThemeError] = useState('');
   const [themeStatus, setThemeStatus] = useState('');
+  const [subTab, setSubTab] = useState<'stores' | 'vi'>('stores');
   const [editingStoreId, setEditingStoreId] = useState<StoreId | null>(null);
   const [hoursDraft, setHoursDraft] = useState('');
   const [welcomeDraft, setWelcomeDraft] = useState('');
   const [perCapitaDraft, setPerCapitaDraft] = useState('');
+  const [kitchenCapacityDraft, setKitchenCapacityDraft] = useState('');
   const [exportMsg, setExportMsg] = useState('');
 
   const storeStats = useMemo(() => {
@@ -73,13 +75,16 @@ export const StoresViView: React.FC<StoresViViewProps> = React.memo(({
     setHoursDraft(store.hours);
     setWelcomeDraft(store.welcome);
     setPerCapitaDraft(String(store.perCapita));
+    setKitchenCapacityDraft(String(store.kitchenCapacity));
   };
 
   const handleSaveStore = async (storeId: StoreId) => {
+    const parsedCap = Number(kitchenCapacityDraft);
     await onUpdateStore(storeId, {
       hours: hoursDraft,
       welcome: welcomeDraft,
       perCapita: Number(perCapitaDraft) || undefined,
+      kitchenCapacity: Number.isFinite(parsedCap) && parsedCap > 0 ? Math.round(parsedCap) : undefined,
     });
     setEditingStoreId(null);
   };
@@ -140,13 +145,29 @@ export const StoresViView: React.FC<StoresViViewProps> = React.memo(({
           className="pointer-events-none select-none absolute -right-3 -top-2 w-28 opacity-[0.14] mix-blend-multiply"
         />
         <div className="relative z-10 flex flex-wrap items-center gap-3">
-          <h1 className="font-serif-sc text-xl sm:text-2xl font-bold tracking-[0.06em] text-[#1A1715]">
+          <h1 className="font-serif-sc text-xl sm:text-2xl font-bold tracking-[0.06em] text-ink">
             门店与品牌色
           </h1>
-          <span className="yb-seal-gold text-[11px]">
-            <Building2 className="w-3 h-3" strokeWidth={1.85} />
-            五店空间 · VI 令牌系统
-          </span>
+          <div className="inline-flex items-center rounded-full bg-xuan-sand p-0.5 border border-xuan-border text-xs">
+            <button
+              type="button"
+              onClick={() => setSubTab('stores')}
+              className={`px-3 py-1 rounded-full font-serif-sc font-bold transition-colors ${
+                subTab === 'stores' ? 'bg-lacquer text-gold-soft' : 'text-ink-variant hover:text-ink'
+              }`}
+            >
+              门店运营 ({stores.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubTab('vi')}
+              className={`px-3 py-1 rounded-full font-serif-sc font-bold transition-colors ${
+                subTab === 'vi' ? 'bg-lacquer text-gold-soft' : 'text-ink-variant hover:text-ink'
+              }`}
+            >
+              品牌 VI
+            </button>
+          </div>
         </div>
 
         <button
@@ -163,49 +184,50 @@ export const StoresViView: React.FC<StoresViViewProps> = React.memo(({
       {exportMsg && (
         <p
           role="status"
-          className="px-4 py-2.5 rounded-[10px] bg-[#E7F3EC] border border-[#2E7D5B]/30 text-xs font-medium text-[#1E5B41]"
+          className="px-4 py-2.5 rounded-[10px] bg-jade-soft border border-jade/30 text-xs font-medium text-jade-deep"
         >
           {exportMsg}
         </p>
       )}
 
       {/* Executive-Grade WCAG Color & Brand VI Token Showcase Panel */}
+      {subTab === 'vi' && (
       <section className="yb-card-elevated overflow-hidden">
         {/* Obsidian-Lacquer Telemetry Bar */}
-        <div className="yb-card-lacquer rounded-none border-0 border-b border-[#B68B4C]/35 px-5 py-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div className="yb-card-lacquer rounded-none border-0 border-b border-gold/35 px-5 py-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <span
               aria-hidden="true"
-              className="w-9 h-9 rounded-[8px] shrink-0 ring-1 ring-[#E2C285]/50 shadow-sm"
+              className="w-9 h-9 rounded-[8px] shrink-0 ring-1 ring-gold-soft/50 shadow-sm"
               style={{ backgroundColor: themeSpec.seedColor }}
             />
             <div>
               <div className="flex items-center gap-2">
-                <h2 className="font-serif-sc text-base font-bold tracking-[0.04em] text-[#FAF7F2]">
+                <h2 className="font-serif-sc text-base font-bold tracking-[0.04em] text-on-lacquer">
                   品牌主题色
                 </h2>
-                <span className="font-mono-num tabular-nums text-[11px] px-2 py-0.5 rounded-full bg-[#E2C285]/14 border border-[#E2C285]/35 text-[#E2C285]">
+                <span className="font-mono-num tabular-nums text-[11px] px-2 py-0.5 rounded-full bg-gold-soft/14 border border-gold-soft/35 text-gold-soft">
                   {themeSpec.seedColorName} · {themeSpec.seedColor.toUpperCase()}
                 </span>
               </div>
-              <p className="mt-0.5 text-[11px] text-[#B5A999]">
+              <p className="mt-0.5 text-[11px] text-on-lacquer-faint">
                 乌漆压舱 · 朱砂点睛（≤10% 规则）· 实时衍生全站视觉令牌
               </p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono-num tabular-nums">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/[0.06] border border-[#E2C285]/28 text-[#EAE0D0]">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/[0.06] border border-gold-soft/28 text-[#EAE0D0]">
               <ShieldCheck
-                className={`w-3.5 h-3.5 ${surfaceGrade.pass ? 'text-[#6EE7B7]' : 'text-[#E2C285]'}`}
+                className={`w-3.5 h-3.5 ${surfaceGrade.pass ? 'text-jade-bright' : 'text-gold-soft'}`}
                 strokeWidth={1.85}
               />
               <span>宣纸对比度 {themeSpec.contrastOnSurface}:1</span>
-              <span className="text-[#E2C285] font-semibold">{surfaceGrade.label}</span>
+              <span className="text-gold-soft font-semibold">{surfaceGrade.label}</span>
             </span>
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/[0.06] border border-[#E2C285]/28 text-[#EAE0D0]">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/[0.06] border border-gold-soft/28 text-[#EAE0D0]">
               <span>白字对比度 {themeSpec.contrastOnPrimary}:1</span>
-              <span className="text-[#E2C285] font-semibold">{primaryGrade.label}</span>
+              <span className="text-gold-soft font-semibold">{primaryGrade.label}</span>
             </span>
           </div>
         </div>
@@ -224,8 +246,8 @@ export const StoresViView: React.FC<StoresViViewProps> = React.memo(({
                       onClick={() => handleApplyTheme(preset.hex, preset.name)}
                       className={`craft-press yb-card-interactive p-3.5 text-left rounded-[12px] border flex items-start gap-3.5 ${
                         active
-                          ? 'bg-gradient-to-br from-[#FAF3E6] to-[#FCFBF8] border-[#B68B4C] ring-1 ring-[#B68B4C]/30 shadow-sm'
-                          : 'bg-[#FCFBF8] border-[#E5DCCB] hover:border-[#B68B4C]/70'
+                          ? 'bg-gradient-to-br from-[#FAF3E6] to-xuan-paper border-gold ring-1 ring-gold/30 shadow-sm'
+                          : 'bg-xuan-paper border-xuan-border hover:border-gold/70'
                       }`}
                     >
                       <span
@@ -234,19 +256,19 @@ export const StoresViView: React.FC<StoresViViewProps> = React.memo(({
                         style={{ backgroundColor: preset.hex }}
                       >
                         {active && (
-                          <Check className="w-4 h-4 text-[#FAF7F2] drop-shadow" strokeWidth={2.5} />
+                          <Check className="w-4 h-4 text-on-lacquer drop-shadow" strokeWidth={2.5} />
                         )}
                       </span>
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="font-serif-sc text-sm font-bold text-[#1A1715]">
+                          <span className="font-serif-sc text-sm font-bold text-lacquer">
                             {preset.name}
                           </span>
-                          <span className="font-mono-num tabular-nums text-[11px] text-[#786D61]">
+                          <span className="font-mono-num tabular-nums text-[11px] text-ink-muted">
                             {preset.hex}
                           </span>
                         </div>
-                        <p className="mt-1 text-xs text-[#6E6050] leading-relaxed">
+                        <p className="mt-1 text-xs text-ink-variant leading-relaxed">
                           {preset.desc}
                         </p>
                       </div>
@@ -258,11 +280,11 @@ export const StoresViView: React.FC<StoresViViewProps> = React.memo(({
               {/* Live Derived VI Token Strip */}
               <div className="yb-card-xuan p-3.5">
                 <div className="flex items-center justify-between gap-2 mb-2.5">
-                  <span className="inline-flex items-center gap-1.5 text-[11px] font-serif-sc font-bold text-[#4C3F31]">
-                    <Palette className="w-3.5 h-3.5 text-[#B68B4C]" strokeWidth={1.8} />
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-serif-sc font-bold text-ink-strong">
+                    <Palette className="w-3.5 h-3.5 text-gold" strokeWidth={1.8} />
                     当前全站实时衍生色阶
                   </span>
-                  <span className="font-mono-num tabular-nums text-[10px] text-[#8E8173]">
+                  <span className="font-mono-num tabular-nums text-[10px] text-ink-faint">
                     {themeSpec.brandName} · {themeSpec.companyName}
                   </span>
                 </div>
@@ -270,7 +292,7 @@ export const StoresViView: React.FC<StoresViViewProps> = React.memo(({
                   {derivedTokens.map((token) => (
                     <div
                       key={token.varName}
-                      className="rounded-[8px] bg-[#F7F3EB] border border-[#E5DCCB] p-2 flex items-center gap-2 min-w-0"
+                      className="rounded-[8px] bg-xuan border border-xuan-border p-2 flex items-center gap-2 min-w-0"
                     >
                       <span
                         aria-hidden="true"
@@ -278,10 +300,10 @@ export const StoresViView: React.FC<StoresViViewProps> = React.memo(({
                         style={{ backgroundColor: token.swatch }}
                       />
                       <div className="min-w-0">
-                        <div className="text-[11px] font-medium text-[#1A1715] truncate">
+                        <div className="text-[11px] font-medium text-lacquer truncate">
                           {token.label}
                         </div>
-                        <div className="font-mono-num tabular-nums text-[10px] text-[#786D61] truncate">
+                        <div className="font-mono-num tabular-nums text-[10px] text-ink-muted truncate">
                           {token.hex}
                         </div>
                       </div>
@@ -300,7 +322,7 @@ export const StoresViView: React.FC<StoresViViewProps> = React.memo(({
               className="lg:col-span-4 yb-card-xuan p-4 space-y-3.5"
             >
               <div className="flex items-center justify-between">
-                <span className="font-serif-sc text-xs font-bold text-[#1A1715]">
+                <span className="font-serif-sc text-xs font-bold text-lacquer">
                   自定义企业 VI 色值
                 </span>
                 <span
@@ -313,7 +335,7 @@ export const StoresViView: React.FC<StoresViViewProps> = React.memo(({
 
               <div className="grid grid-cols-2 gap-2.5">
                 <div>
-                  <label htmlFor="vi-hex" className="block text-xs text-[#6E6050] mb-1">
+                  <label htmlFor="vi-hex" className="block text-xs text-ink-variant mb-1">
                     Hex 种子色
                   </label>
                   <input
@@ -322,11 +344,11 @@ export const StoresViView: React.FC<StoresViViewProps> = React.memo(({
                     value={customHex}
                     onChange={(e) => setCustomHex(e.target.value)}
                     placeholder="#6D2D17"
-                    className="w-full px-3 py-2 font-mono-num tabular-nums text-base sm:text-xs bg-[#F7F3EB] border border-[#DFD3BD] focus:border-[#B68B4C] rounded-[var(--radius-control)] transition-colors"
+                    className="w-full px-3 py-2 font-mono-num tabular-nums text-base sm:text-xs bg-xuan border border-xuan-hairline focus:border-gold rounded-[var(--radius-control)] transition-colors"
                   />
                 </div>
                 <div>
-                  <label htmlFor="vi-name" className="block text-xs text-[#6E6050] mb-1">
+                  <label htmlFor="vi-name" className="block text-xs text-ink-variant mb-1">
                     色名标注
                   </label>
                   <input
@@ -334,7 +356,7 @@ export const StoresViView: React.FC<StoresViViewProps> = React.memo(({
                     type="text"
                     value={customName}
                     onChange={(e) => setCustomName(e.target.value)}
-                    className="w-full px-3 py-2 text-base sm:text-xs bg-[#F7F3EB] border border-[#DFD3BD] focus:border-[#B68B4C] rounded-[var(--radius-control)] transition-colors"
+                    className="w-full px-3 py-2 text-base sm:text-xs bg-xuan border border-xuan-hairline focus:border-gold rounded-[var(--radius-control)] transition-colors"
                   />
                 </div>
               </div>
@@ -349,7 +371,7 @@ export const StoresViView: React.FC<StoresViViewProps> = React.memo(({
               {themeError && (
                 <p
                   role="alert"
-                  className="px-3 py-1.5 rounded-[8px] bg-[#FDECEB] border border-[#B53226]/30 text-xs text-[var(--status-danger)]"
+                  className="px-3 py-1.5 rounded-[8px] bg-[#FDECEB] border border-vermilion/30 text-xs text-[var(--status-danger)]"
                 >
                   {themeError}
                 </p>
@@ -357,7 +379,7 @@ export const StoresViView: React.FC<StoresViViewProps> = React.memo(({
               {themeStatus && (
                 <p
                   role="status"
-                  className="px-3 py-1.5 rounded-[8px] bg-[#E7F3EC] border border-[#2E7D5B]/30 text-xs text-[#1E5B41]"
+                  className="px-3 py-1.5 rounded-[8px] bg-jade-soft border border-jade/30 text-xs text-jade-deep"
                 >
                   {themeStatus}
                 </p>
@@ -366,12 +388,14 @@ export const StoresViView: React.FC<StoresViViewProps> = React.memo(({
           </div>
         </div>
       </section>
+      )}
 
       {/* 5 Direct Stores Architectural Gallery */}
+      {subTab === 'stores' && (
       <section className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <h2 className="font-serif-sc text-lg font-bold tracking-[0.04em] text-[#1A1715]">
+            <h2 className="font-serif-sc text-lg font-bold tracking-[0.04em] text-lacquer">
               直营门店
             </h2>
             <span className="yb-seal-gold text-[11px]">
@@ -380,20 +404,20 @@ export const StoresViView: React.FC<StoresViViewProps> = React.memo(({
             </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 text-xs font-mono-num tabular-nums text-[#6E6050]">
-            <span className="px-2.5 py-1 rounded-full bg-[#FCFBF8] border border-[#E5DCCB]">
+          <div className="flex flex-wrap items-center gap-2 text-xs font-mono-num tabular-nums text-ink-variant">
+            <span className="px-2.5 py-1 rounded-full bg-xuan-paper border border-xuan-border">
               堂食在营 {storeStats.dineInOpenCount}/{stores.length}
             </span>
-            <span className="px-2.5 py-1 rounded-full bg-[#FCFBF8] border border-[#E5DCCB]">
+            <span className="px-2.5 py-1 rounded-full bg-xuan-paper border border-xuan-border">
               雅席包厢 {storeStats.totalRooms} 间
             </span>
-            <span className="px-2.5 py-1 rounded-full bg-[#FCFBF8] border border-[#E5DCCB]">
+            <span className="px-2.5 py-1 rounded-full bg-xuan-paper border border-xuan-border">
               总灶口产能 {storeStats.totalCapacity} 份/刻
             </span>
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
           {stores.map((store) => {
             const isEditing = editingStoreId === store.id;
 
@@ -403,7 +427,7 @@ export const StoresViView: React.FC<StoresViViewProps> = React.memo(({
                 className="yb-card-elevated yb-card-interactive yb-stagger-item group overflow-hidden flex flex-col"
               >
                 {/* Cinematic Hero Photography with Pure CSS Frosted-Glass Overlays */}
-                <div className="relative aspect-[16/10] w-full overflow-hidden bg-[#1A1715]">
+                <div className="relative aspect-[16/10] w-full overflow-hidden bg-lacquer">
                   <img
                     src={store.heroImage}
                     alt={store.name}
@@ -416,42 +440,51 @@ export const StoresViView: React.FC<StoresViViewProps> = React.memo(({
                   {/* Soft Dark Vignette for Crisp Overlay Contrast */}
                   <div
                     aria-hidden="true"
-                    className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#120E0B]/75 via-[#120E0B]/15 to-transparent"
+                    className="pointer-events-none absolute inset-0 bg-gradient-to-t from-lacquer-deep/75 via-lacquer-deep/15 to-transparent"
                   />
 
-                  {/* Top-Left Pure CSS Frosted Seal & City Pill */}
-                  <div className="yb-frost-dark absolute top-3 left-3 rounded-full px-2.5 py-1 text-[11px] inline-flex items-center gap-1.5">
-                    <span className="text-[#FAF7F2] font-medium">{store.city}</span>
-                    <span className="text-[#B68B4C]">·</span>
-                    <span className="font-serif-sc text-[#E2C285]">印「{store.seal}」</span>
+                  {/* Top-Left High-Contrast Lacquer Seal & City Pill (Zero backdrop-filter) */}
+                  <div
+                    style={{ backgroundColor: 'rgba(22,18,15,0.82)' }}
+                    className="absolute top-3 left-3 rounded-full px-2.5 py-1 text-[11px] inline-flex items-center gap-1.5 border border-gold-soft/25"
+                  >
+                    <span className="text-on-lacquer font-medium">{store.city}</span>
+                    <span className="text-gold">·</span>
+                    <span className="font-serif-sc text-gold-soft">印「{store.seal}」</span>
                   </div>
 
-                  {/* Top-Right Live Operating Telemetry Pill */}
-                  <div className="yb-frost-dark absolute top-3 right-3 rounded-full px-2.5 py-1 text-[11px] inline-flex items-center gap-1.5">
+                  {/* Top-Right Live Operating Telemetry Pill (Zero backdrop-filter) */}
+                  <div
+                    style={{ backgroundColor: 'rgba(22,18,15,0.82)' }}
+                    className="absolute top-3 right-3 rounded-full px-2.5 py-1 text-[11px] inline-flex items-center gap-1.5 border border-gold-soft/25"
+                  >
                     <span
                       className={
                         store.dineInOpen
-                          ? 'yb-live-dot text-[#6EE7B7] bg-[#6EE7B7]'
-                          : 'w-1.5 h-1.5 rounded-full bg-[#B5A999]'
+                          ? 'yb-live-dot text-jade-bright bg-jade-bright'
+                          : 'w-1.5 h-1.5 rounded-full bg-on-lacquer-faint'
                       }
                     />
-                    <span className={store.dineInOpen ? 'text-[#E7F8EF]' : 'text-[#C8BEB0]'}>
+                    <span className={store.dineInOpen ? 'text-jade-soft' : 'text-on-lacquer-muted'}>
                       {store.dineInOpen ? '堂食营业中' : '堂食暂停'}
                     </span>
                   </div>
 
-                  {/* Bottom Pure CSS Frosted-Glass Architectural Caption Placard */}
-                  <div className="yb-frost-dark absolute inset-x-3 bottom-3 rounded-[10px] px-3.5 py-2.5 flex items-end justify-between gap-2.5">
+                  {/* Bottom High-Contrast Lacquer Architectural Caption Placard (Zero backdrop-filter) */}
+                  <div
+                    style={{ backgroundColor: 'rgba(22,18,15,0.82)' }}
+                    className="absolute inset-x-3 bottom-3 rounded-[10px] px-3.5 py-2.5 flex items-end justify-between gap-2.5 border border-gold-soft/20"
+                  >
                     <div className="min-w-0">
-                      <h3 className="font-serif-sc text-base font-bold tracking-[0.03em] text-[#FAF7F2] truncate">
+                      <h3 className="font-serif-sc text-base font-bold tracking-[0.03em] text-on-lacquer truncate">
                         {store.name}
                       </h3>
-                      <p className="mt-0.5 text-[11px] text-[#D8CFC2] truncate">
+                      <p className="mt-0.5 text-[11px] text-on-lacquer-muted truncate">
                         {store.tagline || store.brandLine}
                       </p>
                     </div>
                     <div className="shrink-0 text-right">
-                      <div className="text-[10px] text-[#B5A999]">人均参考</div>
+                      <div className="text-[10px] text-on-lacquer-faint">人均参考</div>
                       <div className="font-mono-num tabular-nums text-sm font-bold yb-text-gold-foil">
                         ¥{store.perCapita}
                       </div>
@@ -463,27 +496,27 @@ export const StoresViView: React.FC<StoresViViewProps> = React.memo(({
                   <div className="space-y-3.5">
                     {/* Architectural Spec Grid */}
                     <div className="grid grid-cols-3 gap-2">
-                      <div className="rounded-[8px] bg-[#F7F3EB] border border-[#E6DDCB] px-2.5 py-2">
-                        <div className="text-[10px] text-[#786D61]">雅席包厢</div>
-                        <div className="mt-0.5 font-mono-num tabular-nums text-xs font-bold text-[#1A1715]">
+                      <div className="rounded-[8px] bg-xuan border border-xuan-border px-2.5 py-2">
+                        <div className="text-[10px] text-ink-muted">雅席包厢</div>
+                        <div className="mt-0.5 font-mono-num tabular-nums text-xs font-bold text-lacquer">
                           {store.privateRooms} 间
                         </div>
                       </div>
-                      <div className="rounded-[8px] bg-[#F7F3EB] border border-[#E6DDCB] px-2.5 py-2">
-                        <div className="text-[10px] text-[#786D61]">灶口产能</div>
-                        <div className="mt-0.5 font-mono-num tabular-nums text-xs font-bold text-[#1A1715]">
+                      <div className="rounded-[8px] bg-xuan border border-xuan-border px-2.5 py-2">
+                        <div className="text-[10px] text-ink-muted">灶口产能</div>
+                        <div className="mt-0.5 font-mono-num tabular-nums text-xs font-bold text-lacquer">
                           {store.kitchenCapacity} 份/刻
                         </div>
                       </div>
-                      <div className="rounded-[8px] bg-[#F7F3EB] border border-[#E6DDCB] px-2.5 py-2 min-w-0">
-                        <div className="text-[10px] text-[#786D61]">空间主色</div>
+                      <div className="rounded-[8px] bg-xuan border border-xuan-border px-2.5 py-2 min-w-0">
+                        <div className="text-[10px] text-ink-muted">空间主色</div>
                         <div className="mt-0.5 flex items-center gap-1.5 min-w-0">
                           <span
                             aria-hidden="true"
                             className="w-2.5 h-2.5 rounded-full shrink-0 ring-1 ring-black/10"
                             style={{ backgroundColor: store.seedColor }}
                           />
-                          <span className="text-xs font-semibold text-[#1A1715] truncate">
+                          <span className="text-xs font-semibold text-lacquer truncate">
                             {store.seedColorName}
                           </span>
                         </div>
@@ -493,58 +526,73 @@ export const StoresViView: React.FC<StoresViViewProps> = React.memo(({
                     {isEditing ? (
                       <div className="space-y-2.5 pt-1">
                         <div>
-                          <label className="block text-[11px] font-medium text-[#6E6050] mb-1">
+                          <label className="block text-[11px] font-medium text-ink-variant mb-1">
                             营业时间
                           </label>
                           <input
                             type="text"
                             value={hoursDraft}
                             onChange={(e) => setHoursDraft(e.target.value)}
-                            className="w-full px-2.5 py-1.5 text-base sm:text-xs bg-[#F7F3EB] border border-[#DFD3BD] focus:border-[#B68B4C] rounded-[var(--radius-control)] transition-colors"
+                            className="w-full px-2.5 py-1.5 text-base sm:text-xs bg-xuan border border-xuan-hairline focus:border-gold rounded-[var(--radius-control)] transition-colors"
                           />
                         </div>
                         <div>
-                          <label className="block text-[11px] font-medium text-[#6E6050] mb-1">
+                          <label className="block text-[11px] font-medium text-ink-variant mb-1">
                             开席迎宾礼遇
                           </label>
                           <input
                             type="text"
                             value={welcomeDraft}
                             onChange={(e) => setWelcomeDraft(e.target.value)}
-                            className="w-full px-2.5 py-1.5 text-base sm:text-xs bg-[#F7F3EB] border border-[#DFD3BD] focus:border-[#B68B4C] rounded-[var(--radius-control)] transition-colors"
+                            className="w-full px-2.5 py-1.5 text-base sm:text-xs bg-xuan border border-xuan-hairline focus:border-gold rounded-[var(--radius-control)] transition-colors"
                           />
                         </div>
-                        <div>
-                          <label className="block text-[11px] font-medium text-[#6E6050] mb-1">
-                            人均参考（元）
-                          </label>
-                          <input
-                            type="number"
-                            value={perCapitaDraft}
-                            onChange={(e) => setPerCapitaDraft(e.target.value)}
-                            className="w-full px-2.5 py-1.5 font-mono-num tabular-nums text-base sm:text-xs bg-[#F7F3EB] border border-[#DFD3BD] focus:border-[#B68B4C] rounded-[var(--radius-control)] transition-colors"
-                          />
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <label className="block text-[11px] font-medium text-ink-variant mb-1">
+                              人均参考（元）
+                            </label>
+                            <input
+                              type="number"
+                              value={perCapitaDraft}
+                              onChange={(e) => setPerCapitaDraft(e.target.value)}
+                              className="w-full px-2.5 py-1.5 font-mono-num tabular-nums text-base sm:text-xs bg-xuan border border-xuan-hairline focus:border-gold rounded-[var(--radius-control)] transition-colors"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-medium text-ink-variant mb-1">
+                              后厨承载力（份/刻）
+                            </label>
+                            <input
+                              type="number"
+                              min={1}
+                              data-testid={`kitchen-capacity-input-${store.id}`}
+                              value={kitchenCapacityDraft}
+                              onChange={(e) => setKitchenCapacityDraft(e.target.value)}
+                              className="w-full px-2.5 py-1.5 font-mono-num tabular-nums text-base sm:text-xs bg-xuan border border-xuan-hairline focus:border-gold rounded-[var(--radius-control)] transition-colors"
+                            />
+                          </div>
                         </div>
                       </div>
                     ) : (
-                      <div className="space-y-2 text-xs text-[#4C4034]">
+                      <div className="space-y-2 text-xs text-ink-strong">
                         <div className="flex items-start gap-2">
                           <Clock
-                            className="w-3.5 h-3.5 text-[#B68B4C] shrink-0 mt-0.5"
+                            className="w-3.5 h-3.5 text-gold shrink-0 mt-0.5"
                             strokeWidth={1.75}
                           />
                           <span className="font-mono-num tabular-nums">{store.hours}</span>
                         </div>
                         <div className="flex items-start gap-2">
                           <MapPin
-                            className="w-3.5 h-3.5 text-[#B68B4C] shrink-0 mt-0.5"
+                            className="w-3.5 h-3.5 text-gold shrink-0 mt-0.5"
                             strokeWidth={1.75}
                           />
                           <span className="leading-relaxed">{store.address}</span>
                         </div>
-                        <div className="flex items-start gap-2 text-[#6E6050]">
+                        <div className="flex items-start gap-2 text-ink-variant">
                           <Sparkles
-                            className="w-3.5 h-3.5 text-[#B68B4C] shrink-0 mt-0.5"
+                            className="w-3.5 h-3.5 text-gold shrink-0 mt-0.5"
                             strokeWidth={1.75}
                           />
                           <span className="leading-relaxed">迎宾：{store.welcome}</span>
@@ -554,7 +602,7 @@ export const StoresViView: React.FC<StoresViViewProps> = React.memo(({
                   </div>
 
                   {/* Store Controls Footer */}
-                  <div className="pt-3 border-t border-[#ECE3D3] flex flex-wrap items-center justify-between gap-2">
+                  <div className="pt-3 border-t border-xuan-border flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
@@ -562,7 +610,7 @@ export const StoresViView: React.FC<StoresViViewProps> = React.memo(({
                         className={`craft-press inline-flex items-center gap-1 px-2.5 py-1 text-[11px] rounded-full whitespace-nowrap ${
                           store.dineInOpen
                             ? 'yb-seal-jade'
-                            : 'bg-[#F2ECE0] border border-[#DDD1BC] text-[#786D61]'
+                            : 'bg-xuan-sand border border-xuan-hairline text-ink-muted'
                         }`}
                       >
                         <Flame className="w-3 h-3" strokeWidth={1.8} />
@@ -574,7 +622,7 @@ export const StoresViView: React.FC<StoresViViewProps> = React.memo(({
                         className={`craft-press px-2.5 py-1 text-[11px] rounded-full whitespace-nowrap ${
                           store.pickupOpen
                             ? 'yb-seal-jade'
-                            : 'bg-[#F2ECE0] border border-[#DDD1BC] text-[#786D61]'
+                            : 'bg-xuan-sand border border-xuan-hairline text-ink-muted'
                         }`}
                       >
                         {store.pickupOpen ? '自提开启' : '自提暂停'}
@@ -586,7 +634,7 @@ export const StoresViView: React.FC<StoresViViewProps> = React.memo(({
                         <button
                           type="button"
                           onClick={() => setEditingStoreId(null)}
-                          className="craft-press px-2.5 py-1 text-xs text-[#6E6050] hover:text-[#1A1715]"
+                          className="craft-press px-2.5 py-1 text-xs text-ink-variant hover:text-lacquer"
                         >
                           取消
                         </button>
@@ -602,7 +650,7 @@ export const StoresViView: React.FC<StoresViViewProps> = React.memo(({
                       <button
                         type="button"
                         onClick={() => handleStartEditStore(store)}
-                        className="craft-press text-xs font-serif-sc font-bold text-[#7D5B29] hover:text-[var(--brand-primary)] transition-colors whitespace-nowrap"
+                        className="craft-press text-xs font-serif-sc font-bold text-gold-deep hover:text-[var(--brand-primary)] transition-colors whitespace-nowrap"
                       >
                         编辑门店信息
                       </button>
@@ -614,6 +662,7 @@ export const StoresViView: React.FC<StoresViViewProps> = React.memo(({
           })}
         </div>
       </section>
+      )}
     </div>
   );
 });

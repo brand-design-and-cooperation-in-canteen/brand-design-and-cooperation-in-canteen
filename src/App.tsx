@@ -61,7 +61,6 @@ import type {
 import { adminApi } from './lib/api';
 import { showAppNotice } from './lib/toastStore';
 import { OverviewView } from './components/OverviewView';
-import { OverloadAlertCard } from './components/OverloadAlertCard';
 import { ToastBanner } from './components/ToastBanner';
 import type {
   AdminDish,
@@ -75,6 +74,7 @@ import type {
   SseSnapshotEvent,
   StaffDispatchRecord,
   StoreId,
+  ThinAdminBootstrap,
 } from './types/admin';
 
 const loadOrdersView = () =>
@@ -89,6 +89,10 @@ const loadStoresViView = () =>
   import('./components/StoresViView').then((m) => ({ default: m.StoresViView }));
 const loadEmergencyCenterModal = () =>
   import('./components/EmergencyCenterModal').then((m) => ({ default: m.EmergencyCenterModal }));
+const loadCommandPalette = () =>
+  import('./components/CommandPalette').then((m) => ({ default: m.CommandPalette }));
+const loadOverloadAlertCard = () =>
+  import('./components/OverloadAlertCard').then((m) => ({ default: m.OverloadAlertCard }));
 
 const OrdersView = lazy(loadOrdersView);
 const DishesView = lazy(loadDishesView);
@@ -96,6 +100,8 @@ const MembersView = lazy(loadMembersView);
 const ContentCollabView = lazy(loadContentCollabView);
 const StoresViView = lazy(loadStoresViView);
 const EmergencyCenterModal = lazy(loadEmergencyCenterModal);
+const CommandPalette = lazy(loadCommandPalette);
+const OverloadAlertCard = lazy(loadOverloadAlertCard);
 
 const prefetchedTabs = new Set<string>();
 function prefetchTabChunk(tab: NavTab) {
@@ -137,8 +143,8 @@ class WorkspaceErrorBoundary extends React.Component<
           role="alert"
           className="yb-card-elevated p-8 text-center space-y-3"
         >
-          <p className="font-serif-sc text-base font-bold text-[#1A1715]">当前视图加载遇到异常</p>
-          <p className="text-xs text-[#786D61]">{this.state.message}</p>
+          <p className="font-serif-sc text-base font-bold text-lacquer">当前视图加载遇到异常</p>
+          <p className="text-xs text-ink-muted">{this.state.message}</p>
           <button
             type="button"
             onClick={() => this.setState({ hasError: false, message: '' })}
@@ -243,22 +249,41 @@ function getInitialBootstrapSnapshot(): AdminSnapshot | null {
     initialHydratedSnapshot = null;
     return null;
   }
-  let boot: AdminSnapshot | undefined = window.__INITIAL_BOOTSTRAP__;
+  let boot: (AdminSnapshot | ThinAdminBootstrap) | undefined = window.__INITIAL_BOOTSTRAP__;
   if (boot) {
     delete window.__INITIAL_BOOTSTRAP__;
   } else if (typeof document !== 'undefined') {
     const jsonEl = document.getElementById('__HSL_BOOT__');
     if (jsonEl && jsonEl.textContent) {
       try {
-        boot = JSON.parse(jsonEl.textContent) as AdminSnapshot;
+        boot = JSON.parse(jsonEl.textContent) as AdminSnapshot | ThinAdminBootstrap;
       } catch {
         boot = undefined;
       }
       jsonEl.remove();
     }
   }
-  initialHydratedSnapshot =
-    boot && Array.isArray(boot.stores) && Array.isArray(boot.dishes) ? boot : null;
+  if (boot && Array.isArray(boot.stores)) {
+    const normalized: AdminSnapshot =
+      'activeOrders' in boot && !('orders' in boot)
+        ? {
+            stores: boot.stores,
+            dishes: Array.isArray(boot.dishes) ? boot.dishes : [],
+            orders: Array.isArray(boot.activeOrders) ? boot.activeOrders : [],
+            members: boot.members,
+            signageBoards: boot.signageBoards,
+            collabTasks: boot.collabTasks,
+            restockOrders: boot.restockOrders,
+            staffDispatches: boot.staffDispatches,
+            themeSpec: boot.themeSpec,
+            serverNow: boot.serverNow,
+            revision: boot.revision,
+          }
+        : (boot as AdminSnapshot);
+    initialHydratedSnapshot = Array.isArray(normalized.dishes) ? normalized : null;
+  } else {
+    initialHydratedSnapshot = null;
+  }
   if (initialHydratedSnapshot && typeof document !== 'undefined' && initialHydratedSnapshot.themeSpec) {
     applyBrandThemeToDom(initialHydratedSnapshot.themeSpec);
   }
@@ -316,6 +341,7 @@ export function App() {
   const storeFilterRef = useRef<StoreId | 'all'>('all');
   storeFilterRef.current = storeFilter;
   const [storeSheetOpen, setStoreSheetOpen] = useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [serverOffsetMs, setServerOffsetMs] = useState(() => {
     if (!initialBootstrap?.serverNow) return 0;
     const parsed = Date.parse(initialBootstrap.serverNow);
@@ -744,37 +770,84 @@ export function App() {
 
   const handleCreateOrder = useCallback(
     async (payload: Parameters<typeof adminApi.createOrder>[0]) => {
-      await runTrackedMutation(async () => {
-        const { order, revision } = await adminApi.createOrder(payload);
-        syncRevision(revision);
-        applyIncrementalPatch({ orderUpsert: order });
-        setSnapshot((prev) => (prev ? { ...prev, orders: [order, ...prev.orders] } : prev));
-        showNotice(`已落单 ${order.tableOrCode}`);
-      });
+      const tempId = `opt-${Date.now()}`;
+      const optTotal = payload.items.reduce((s, it) => s + it.price * it.qty, 0);
+      const optStoreName =
+        snapshotRef.current?.stores.find((s) => s.id === payload.storeId)?.name ?? payload.storeId;
+      const optimisticOrder: AdminOrder = {
+        id: tempId,
+        storeId: payload.storeId,
+        storeName: optStoreName,
+        diningType: payload.diningType,
+        tableOrCode: payload.tableOrCode,
+        guestName: payload.guestName,
+        status: '待接单',
+        total: optTotal,
+        originalTotal: optTotal,
+        savedAmount: 0,
+        paidByBalance: false,
+        earnedPoints: 0,
+        note: payload.note,
+        items: payload.items,
+        createdAt: new Date().toISOString(),
+      };
+      setSnapshot((prev) => (prev ? { ...prev, orders: [optimisticOrder, ...prev.orders] } : prev));
+      showNotice(`已落单 ${payload.tableOrCode}`);
+      try {
+        await runTrackedMutation(async () => {
+          const { order, revision } = await adminApi.createOrder(payload);
+          syncRevision(revision);
+          applyIncrementalPatch({ orderUpsert: order });
+          setSnapshot((prev) =>
+            prev
+              ? { ...prev, orders: [order, ...prev.orders.filter((o) => o.id !== tempId && o.id !== order.id)] }
+              : prev,
+          );
+        });
+      } catch (err) {
+        setSnapshot((prev) => (prev ? { ...prev, orders: prev.orders.filter((o) => o.id !== tempId) } : prev));
+        showNotice(err instanceof Error ? err.message : '落单失败，已回滚');
+        throw err;
+      }
     },
     [runTrackedMutation, showNotice, syncRevision, applyIncrementalPatch],
   );
 
   const handleBatchUrgeOrders = useCallback(
-    async (scopeStoreId: StoreId | 'all' = storeFilterRef.current) =>
-      runTrackedMutation(async () => {
-        const res = await adminApi.batchUrgeCookingOrders(scopeStoreId);
-        syncRevision(res.revision);
-        applyIncrementalPatch({ ordersUpsert: res.orders });
-        const updatedMap = new Map(res.orders.map((o) => [o.id, o]));
-        setSnapshot((prev) =>
-          prev
-            ? {
-                ...prev,
-                orders: prev.orders.map((o) => updatedMap.get(o.id) ?? o),
-              }
-            : prev,
-        );
-        showNotice(
-          `已向后厨批量发送催菜提醒：${res.urgedCount} 单在炒（共 ${res.totalUrgedDishes} 份菜品）`,
-        );
-        return res;
-      }),
+    async (scopeStoreId: StoreId | 'all' = storeFilterRef.current) => {
+      const prevOrders = snapshotRef.current?.orders ?? [];
+      const urgedAtIso = new Date().toISOString();
+      const optimisticOrders = prevOrders.map((o) =>
+        o.status === '炒制中' && (scopeStoreId === 'all' || o.storeId === scopeStoreId)
+          ? { ...o, lastUrgedAt: urgedAtIso, urgeCount: (o.urgeCount ?? 0) + 1 }
+          : o,
+      );
+      setSnapshot((prev) => (prev ? { ...prev, orders: optimisticOrders } : prev));
+      try {
+        return await runTrackedMutation(async () => {
+          const res = await adminApi.batchUrgeCookingOrders(scopeStoreId);
+          syncRevision(res.revision);
+          applyIncrementalPatch({ ordersUpsert: res.orders });
+          const updatedMap = new Map(res.orders.map((o) => [o.id, o]));
+          setSnapshot((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  orders: prev.orders.map((o) => updatedMap.get(o.id) ?? o),
+                }
+              : prev,
+          );
+          showNotice(
+            `已向后厨批量发送催菜提醒：${res.urgedCount} 单在炒（共 ${res.totalUrgedDishes} 份菜品）`,
+          );
+          return res;
+        });
+      } catch (err) {
+        setSnapshot((prev) => (prev ? { ...prev, orders: prevOrders } : prev));
+        showNotice(err instanceof Error ? err.message : '批量催单失败，已回滚');
+        throw err;
+      }
+    },
     [runTrackedMutation, showNotice, syncRevision, applyIncrementalPatch],
   );
 
@@ -833,25 +906,42 @@ export function App() {
   );
 
   const handleBatchUpdateDishAvailability = useCallback(
-    async (ids: string[], available: boolean) =>
-      runTrackedMutation(async () => {
-        const { dishes: updatedDishes, updatedCount, skippedCount, previousStates, revision } =
-          await adminApi.batchUpdateDishAvailability(ids, available, storeFilterRef.current);
-        syncRevision(revision);
-        applyIncrementalPatch({ dishesUpsert: updatedDishes });
-        const updatedMap = new Map(updatedDishes.map((d) => [d.id, d]));
-        setSnapshot((prev) =>
-          prev
-            ? {
-                ...prev,
-                dishes: prev.dishes.map((d) => updatedMap.get(d.id) ?? d),
-              }
-            : prev,
-        );
-        const skipNote = skippedCount > 0 ? `（${skippedCount} 道原状态一致已跳过）` : '';
-        showNotice(`已批量${available ? '恢复' : '估清'} ${updatedCount} 道菜品${skipNote}`);
-        return { updatedCount, skippedCount, previousStates };
-      }),
+    async (ids: string[], available: boolean) => {
+      const idSet = new Set(ids);
+      const prevDishes = snapshotRef.current?.dishes ?? [];
+      setSnapshot((prev) =>
+        prev
+          ? {
+              ...prev,
+              dishes: prev.dishes.map((d) => (idSet.has(d.id) ? { ...d, available } : d)),
+            }
+          : prev,
+      );
+      try {
+        return await runTrackedMutation(async () => {
+          const { dishes: updatedDishes, updatedCount, skippedCount, previousStates, revision } =
+            await adminApi.batchUpdateDishAvailability(ids, available, storeFilterRef.current);
+          syncRevision(revision);
+          applyIncrementalPatch({ dishesUpsert: updatedDishes });
+          const updatedMap = new Map(updatedDishes.map((d) => [d.id, d]));
+          setSnapshot((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  dishes: prev.dishes.map((d) => updatedMap.get(d.id) ?? d),
+                }
+              : prev,
+          );
+          const skipNote = skippedCount > 0 ? `（${skippedCount} 道原状态一致已跳过）` : '';
+          showNotice(`已批量${available ? '恢复' : '估清'} ${updatedCount} 道菜品${skipNote}`);
+          return { updatedCount, skippedCount, previousStates };
+        });
+      } catch (err) {
+        setSnapshot((prev) => (prev ? { ...prev, dishes: prevDishes } : prev));
+        showNotice(err instanceof Error ? err.message : '批量更新菜品状态失败，已回滚');
+        throw err;
+      }
+    },
     [runTrackedMutation, showNotice, syncRevision, applyIncrementalPatch],
   );
 
@@ -1515,13 +1605,29 @@ export function App() {
   }, [heatmapRows]);
 
   useEffect(() => {
+    const TAB_KEYS: Record<string, NavTab> = {
+      '1': 'overview',
+      '2': 'orders',
+      '3': 'dishes',
+      '4': 'members',
+      '5': 'content',
+      '6': 'stores',
+    };
     const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandPaletteOpen((v) => !v);
+        return;
+      }
       if (e.key === 'Escape') {
-        if (emergencyModalOpen) {
+        if (commandPaletteOpen) {
+          setCommandPaletteOpen(false);
+        } else if (emergencyModalOpen) {
           handleCloseEmergencyModal();
         } else if (storeSheetOpen) {
           setStoreSheetOpen(false);
         }
+        window.dispatchEvent(new CustomEvent('kds:escape'));
         return;
       }
       if (
@@ -1537,14 +1643,68 @@ export function App() {
         } else {
           handleOpenEmergencyModal();
         }
+        return;
+      }
+      if (e.altKey && !e.ctrlKey && !e.metaKey && /^[0-5]$/.test(e.key)) {
+        e.preventDefault();
+        const idx = Number(e.key);
+        if (idx === 0) {
+          handleSelectStore('all');
+        } else if (snapshot?.stores[idx - 1]) {
+          handleSelectStore(snapshot.stores[idx - 1].id);
+        }
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+      if (isTyping || e.ctrlKey || e.metaKey || e.altKey) return;
+
+      if (TAB_KEYS[e.key]) {
+        e.preventDefault();
+        handleSelectNavTab(TAB_KEYS[e.key]);
+        return;
+      }
+      if (e.key === '/') {
+        const searchEl = document.querySelector<HTMLInputElement>('[data-kds-search="true"]');
+        if (searchEl) {
+          e.preventDefault();
+          searchEl.focus();
+          searchEl.select();
+        }
+        return;
+      }
+      if (e.key.toLowerCase() === 'n') {
+        e.preventDefault();
+        handleSelectNavTab('orders');
+        window.setTimeout(() => window.dispatchEvent(new CustomEvent('kds:new-order')), 40);
+        return;
+      }
+      if (e.key.toLowerCase() === 'u') {
+        e.preventDefault();
+        void handleBatchUrgeOrders(storeFilterRef.current);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [storeSheetOpen, emergencyModalOpen, handleCloseEmergencyModal, handleOpenEmergencyModal]);
+  }, [
+    commandPaletteOpen,
+    storeSheetOpen,
+    emergencyModalOpen,
+    snapshot?.stores,
+    handleCloseEmergencyModal,
+    handleOpenEmergencyModal,
+    handleSelectNavTab,
+    handleSelectStore,
+    handleBatchUrgeOrders,
+  ]);
 
   return (
-    <div className="min-h-dvh flex flex-col bg-[#F7F3EB] text-[#1A1715] relative overflow-x-clip">
+    <div className="min-h-dvh flex flex-col bg-xuan text-lacquer relative overflow-x-clip">
       {/* Whisper-Quiet Xuan-Paper Pattern Watermarks (Inline SVG — 0 network bytes, non-LCP) */}
       <svg
         aria-hidden="true"
@@ -1575,11 +1735,11 @@ export function App() {
       <ToastBanner />
 
       {/* Flagship Editorial Masthead Bar (Pure CSS Frosted Glass + Antique-Gold Hairline) */}
-      <header className="sticky top-0 z-30 h-14 md:h-[66px] yb-frost-light border-x-0 border-t-0 border-b border-[#DFD3BD]/80">
+      <header className="sticky top-0 z-30 h-14 md:h-[66px] yb-frost-light border-x-0 border-t-0 border-b border-xuan-hairline/80">
         {/* Top 2px Obsidian & Antique-Gold Lacquer Trim */}
         <div
           aria-hidden="true"
-          className="absolute top-0 inset-x-0 h-[2px] bg-gradient-to-r from-[#1A1715] via-[#B68B4C] to-[#1A1715] opacity-85"
+          className="absolute top-0 inset-x-0 h-[2px] bg-gradient-to-r from-lacquer via-gold to-lacquer opacity-85"
         />
 
         <div className="max-w-[1440px] mx-auto w-full h-full px-4 lg:px-8 flex items-center justify-between gap-2 lg:gap-4">
@@ -1607,11 +1767,11 @@ export function App() {
               type="button"
               onClick={() => setStoreSheetOpen(true)}
               aria-label="切换门店"
-              className="craft-press inline-flex items-center gap-1 lg:gap-1.5 px-2.5 lg:px-3 py-1.5 rounded-full bg-[#FCFBF8]/90 hover:bg-[#FCFBF8] border border-[#D9CCB4] hover:border-[#B68B4C]/65 shadow-[0_1px_2px_rgba(26,23,21,0.05)] text-[11px] lg:text-xs text-[#3A3027] transition truncate max-w-[138px] lg:max-w-[170px] xl:max-w-[205px]"
+              className="craft-press inline-flex items-center gap-1 lg:gap-1.5 px-2.5 lg:px-3 py-1.5 rounded-full bg-xuan-paper/90 hover:bg-xuan-paper border border-[#D9CCB4] hover:border-gold/65 shadow-[0_1px_2px_rgba(26,23,21,0.05)] text-[11px] lg:text-xs text-[#3A3027] transition truncate max-w-[138px] lg:max-w-[170px] xl:max-w-[205px]"
             >
               <MapPin className="w-3.5 h-3.5 text-[var(--brand-primary)] shrink-0" strokeWidth={1.85} />
               <span className="font-serif-sc font-bold truncate">{activeStoreLabel}</span>
-              <ChevronRight className="w-3 h-3 lg:w-3.5 lg:h-3.5 text-[#B68B4C] shrink-0" />
+              <ChevronRight className="w-3 h-3 lg:w-3.5 lg:h-3.5 text-gold shrink-0" />
             </button>
 
             {/* SSE Live Synchronization Telemetry Badge */}
@@ -1633,20 +1793,20 @@ export function App() {
               }
               className={`hidden md:inline-flex items-center gap-1.5 px-2 xl:px-2.5 py-1 rounded-full border text-[11px] font-serif-sc shrink-0 transition ${
                 sseStatus === 'live'
-                  ? 'bg-[#EDF7F1]/90 border-[#2E7D5B]/30 text-[#1E5B41]'
+                  ? 'bg-[#EDF7F1]/90 border-jade/30 text-jade-deep'
                   : sseStatus === 'reconnecting'
-                    ? 'bg-[#FEF3C7]/90 border-[#B45309]/35 text-[#92400E]'
-                    : 'bg-[#F3ECE0]/90 border-[#D9CCB4] text-[#6E6050]'
+                    ? 'bg-[#FEF3C7]/90 border-gold-deep/35 text-[#92400E]'
+                    : 'bg-xuan-sand/90 border-[#D9CCB4] text-ink-variant'
               }`}
             >
               <span
                 aria-hidden="true"
                 className={`yb-live-dot shrink-0 ${
                   sseStatus === 'live'
-                    ? 'bg-[#2E7D5B] text-[#2E7D5B]'
+                    ? 'bg-jade text-jade'
                     : sseStatus === 'reconnecting'
-                      ? 'bg-[#D97706] text-[#D97706]'
-                      : 'bg-[#B68B4C] text-[#B68B4C]'
+                      ? 'bg-gold text-gold'
+                      : 'bg-gold text-gold'
                 }`}
               />
               <span className="hidden xl:inline font-bold tracking-[0.02em]">
@@ -1669,7 +1829,7 @@ export function App() {
                 className="yb-dock-pill w-1/6 h-full"
                 style={{ transform: `translateX(${activeNavIndex * 100}%)` }}
               >
-                <div className="w-full h-full rounded-full bg-gradient-to-b from-[#29231E] to-[#161311] shadow-[0_3px_10px_-2px_rgba(26,23,21,0.45),inset_0_1px_0_rgba(226,194,133,0.28)] border border-[#D7B477]/42" />
+                <div className="w-full h-full rounded-full bg-gradient-to-b from-lacquer-raised to-lacquer-deep shadow-[0_3px_10px_-2px_rgba(26,23,21,0.45),inset_0_1px_0_rgba(226,194,133,0.28)] border border-gold-light/42" />
               </div>
             </div>
             {NAV_ITEMS.map((item) => {
@@ -1684,12 +1844,12 @@ export function App() {
                   onClick={() => handleSelectNavTab(item.id)}
                   aria-current={active ? 'page' : undefined}
                   className={`relative z-10 h-8 lg:h-9 flex items-center justify-center gap-1.5 rounded-full text-xs lg:text-[13px] font-serif-sc font-bold transition-colors whitespace-nowrap ${
-                    active ? 'text-[#FAF7F2]' : 'text-[#625546] hover:text-[#1A1715]'
+                    active ? 'text-on-lacquer' : 'text-[#625546] hover:text-lacquer'
                   }`}
                 >
                   <Icon
                     className={`w-3.5 h-3.5 shrink-0 transition-colors ${
-                      active ? 'text-[#E2C285]' : ''
+                      active ? 'text-gold-soft' : ''
                     }`}
                     strokeWidth={1.8}
                   />
@@ -1699,8 +1859,16 @@ export function App() {
             })}
           </nav>
 
-          {/* Right: Decoupled Overload Incident Pill + Global SCADA Voice Toggle + Live Kitchen Counter Shortcut */}
+          {/* Right: Cmd+K Trigger + Decoupled Overload Incident Pill + Global SCADA Voice Toggle + Live Kitchen Counter Shortcut */}
           <div className="flex items-center gap-1.5 lg:gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setCommandPaletteOpen(true)}
+              title="全局命令面板 (Cmd/Ctrl+K)"
+              className="craft-press hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs bg-xuan-paper border border-xuan-hairline text-ink-variant hover:text-ink hover:border-gold transition whitespace-nowrap"
+            >
+              <span className="font-mono-num text-[11px]">⌘K</span>
+            </button>
             {overloadedStores.length > 0 && (
               <button
                 type="button"
@@ -1710,7 +1878,7 @@ export function App() {
                 onClick={handleOpenEmergencyModal}
                 title={`紧急调配中心（Alt+E）· 当前 ${overloadedStores.length} 家门店超负荷`}
                 aria-label={`紧急调配：当前 ${overloadedStores.length} 家门店超负荷（快捷键 Alt+E）`}
-                className="craft-press inline-flex items-center gap-1.5 px-2.5 lg:px-3 py-1.5 rounded-full text-xs font-serif-sc font-bold bg-[#B53226] hover:bg-[#9E261C] text-[#FAF7F2] border border-[#F59B92]/45 shadow-[0_2px_10px_rgba(181,50,38,0.32)] transition whitespace-nowrap"
+                className="craft-press inline-flex items-center gap-1.5 px-2.5 lg:px-3 py-1.5 rounded-full text-xs font-serif-sc font-bold bg-vermilion hover:bg-vermilion-deep text-on-lacquer border border-[#F59B92]/45 shadow-[0_2px_10px_rgba(181,50,38,0.32)] transition whitespace-nowrap"
               >
                 <span className="yb-live-dot shrink-0 bg-[#FDE68A] text-[#FDE68A]" aria-hidden="true" />
                 <span aria-hidden="true">🔥</span>
@@ -1727,13 +1895,13 @@ export function App() {
               className={`craft-press hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-serif-sc font-bold border transition whitespace-nowrap ${
                 voiceAlertEnabled
                   ? 'yb-btn-lacquer'
-                  : 'bg-[#FCFBF8]/85 border-[#D8CBB3] text-[#6E6050] hover:text-[#1A1715] hover:border-[#B68B4C]/60'
+                  : 'bg-xuan-paper/85 border-[#D8CBB3] text-ink-variant hover:text-lacquer hover:border-gold/60'
               }`}
             >
               {voiceAlertEnabled ? (
-                <Volume2 className="w-3.5 h-3.5 text-[#E2C285] shrink-0" strokeWidth={1.8} />
+                <Volume2 className="w-3.5 h-3.5 text-gold-soft shrink-0" strokeWidth={1.8} />
               ) : (
-                <VolumeX className="w-3.5 h-3.5 text-[#8E8173] shrink-0" strokeWidth={1.8} />
+                <VolumeX className="w-3.5 h-3.5 text-ink-faint shrink-0" strokeWidth={1.8} />
               )}
               <span className={overloadedStores.length > 0 ? 'hidden xl:inline' : 'hidden lg:inline'}>
                 播报
@@ -1741,8 +1909,8 @@ export function App() {
               <span
                 className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono-num tabular-nums ${
                   voiceAlertEnabled
-                    ? 'bg-[#B53226] text-[#FAF7F2]'
-                    : 'bg-[#EFE8D8] text-[#786D61]'
+                    ? 'bg-vermilion text-on-lacquer'
+                    : 'bg-xuan-sand text-ink-muted'
                 }`}
               >
                 {voiceAlertEnabled ? 'ON' : 'OFF'}
@@ -1755,7 +1923,7 @@ export function App() {
               className={`craft-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-serif-sc font-bold transition whitespace-nowrap ${
                 pendingKitchenCount > 0
                   ? 'yb-btn-vermilion'
-                  : 'bg-[#FCFBF8]/85 border border-[#D8CBB3] text-[#6E6050] hover:text-[#1A1715] hover:border-[#B68B4C]/60'
+                  : 'bg-xuan-paper/85 border border-[#D8CBB3] text-ink-variant hover:text-lacquer hover:border-gold/60'
               }`}
             >
               <ChefHat className="w-3.5 h-3.5 shrink-0" strokeWidth={1.8} />
@@ -1771,26 +1939,28 @@ export function App() {
       {voiceAlertEnabled && (unackedOverloadRows.length > 0 || activeSnoozeQueue.length > 0) && (
         <section
           aria-label="门店语音告警与动态静音队列"
-          className="relative z-20 bg-[#F3ECE0]/90 backdrop-blur-md border-b border-[#DFD3BD] px-4 lg:px-8 py-3"
+          className="relative z-20 bg-xuan-sand/90 backdrop-blur-md border-b border-xuan-hairline px-4 lg:px-8 py-3"
         >
           <div className="max-w-[1440px] mx-auto space-y-2.5">
             {unackedOverloadRows.length > 0 && (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-                {unackedOverloadRows.map((row) => (
-                  <OverloadAlertCard
-                    key={row.storeId}
-                    row={row}
-                    todayOrders={snapshot?.orders ?? EMPTY_ORDERS}
-                    dishes={snapshot?.dishes ?? EMPTY_DISHES}
-                    latchedAtMs={voiceAlertState.latchedAt?.[row.storeId]}
-                    overloadThresholdPct={overloadThresholdPct}
-                    serverOffsetMs={serverOffsetMs}
-                    isShaking={shakingAlert?.storeId === row.storeId}
-                    onInspect={handleInspectOverloadAlert}
-                    onSnooze={handleSnoozeStore}
-                  />
-                ))}
-              </div>
+              <Suspense fallback={null}>
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {unackedOverloadRows.map((row) => (
+                    <OverloadAlertCard
+                      key={row.storeId}
+                      row={row}
+                      todayOrders={snapshot?.orders ?? EMPTY_ORDERS}
+                      dishes={snapshot?.dishes ?? EMPTY_DISHES}
+                      latchedAtMs={voiceAlertState.latchedAt?.[row.storeId]}
+                      overloadThresholdPct={overloadThresholdPct}
+                      serverOffsetMs={serverOffsetMs}
+                      isShaking={shakingAlert?.storeId === row.storeId}
+                      onInspect={handleInspectOverloadAlert}
+                      onSnooze={handleSnoozeStore}
+                    />
+                  ))}
+                </div>
+              </Suspense>
             )}
             {unackedOverloadRows.length > 0 && !emergencyModalOpen && (
               <div className="flex justify-end">
@@ -1799,7 +1969,7 @@ export function App() {
                   onClick={() => setEmergencyModalOpen(true)}
                   className="craft-press inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full yb-btn-lacquer text-[11px] font-serif-sc font-bold transition"
                 >
-                  <AlertTriangle className="w-3.5 h-3.5 text-[#E2C285]" />
+                  <AlertTriangle className="w-3.5 h-3.5 text-gold-soft" />
                   打开紧急处理中心 ({unackedOverloadRows.length})
                 </button>
               </div>
@@ -1812,25 +1982,25 @@ export function App() {
                 className="yb-card-xuan flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 rounded-[10px] text-xs"
               >
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="inline-flex items-center gap-1 font-serif-sc font-bold text-[#4C3F31] text-[11px]">
-                    <Clock className="w-3.5 h-3.5 text-[#B68B4C]" />
+                  <span className="inline-flex items-center gap-1 font-serif-sc font-bold text-ink-strong text-[11px]">
+                    <Clock className="w-3.5 h-3.5 text-gold" />
                     动态静音队列 ({activeSnoozeQueue.length})
                   </span>
                   {activeSnoozeQueue.map((item) => (
                     <span
                       key={item.storeId}
                       data-testid={`snooze-item-${item.storeId}`}
-                      className="inline-flex items-center gap-1.5 pl-2.5 pr-1 py-0.5 rounded-full bg-[#F7F3EB] border border-[#DFD3BD] text-[11px] text-[#4C3F31]"
+                      className="inline-flex items-center gap-1.5 pl-2.5 pr-1 py-0.5 rounded-full bg-xuan border border-xuan-hairline text-[11px] text-ink-strong"
                     >
                       <span className="font-serif-sc font-bold">{item.shortName}</span>
-                      <span className="font-mono-num tabular-nums text-[#786D61]">
+                      <span className="font-mono-num tabular-nums text-ink-muted">
                         余 {item.remainingMinutes}m
                       </span>
                       <button
                         type="button"
                         onClick={() => handleUnsnoozeStore(item.storeId, item.shortName)}
                         aria-label={`恢复 ${item.shortName} 语音告警`}
-                        className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-serif-sc font-bold text-[#B53226] hover:bg-[#FDF1F0] transition"
+                        className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-serif-sc font-bold text-vermilion hover:bg-vermilion-soft transition"
                       >
                         <RotateCcw className="w-2.5 h-2.5" />
                         恢复
@@ -1838,7 +2008,7 @@ export function App() {
                     </span>
                   ))}
                 </div>
-                <span className="text-[11px] text-[#786D61]">
+                <span className="text-[11px] text-ink-muted">
                   单店独立静音 15 分钟 · 到期自动移出队列
                 </span>
               </div>
@@ -2005,7 +2175,7 @@ export function App() {
       {/* Mobile Bottom Dock Bar aligned with He Shi Liu Customer App (Frosted Xuan + Lacquer Capsule) */}
       <nav
         aria-label="底部导航"
-        className="md:hidden fixed bottom-0 inset-x-0 h-[62px] yb-frost-light border-x-0 border-b-0 border-t border-[#DFD3BD] px-2 flex items-center z-30"
+        className="md:hidden fixed bottom-0 inset-x-0 h-[62px] yb-frost-light border-x-0 border-b-0 border-t border-xuan-hairline px-2 flex items-center z-30"
       >
         <div className="yb-gold-rule absolute top-0 left-0 right-0 opacity-75" />
         <div className="relative grid grid-cols-6 w-full h-11 items-center">
@@ -2014,7 +2184,7 @@ export function App() {
               className="yb-dock-pill w-1/6 h-full px-0.5"
               style={{ transform: `translateX(${activeNavIndex * 100}%)` }}
             >
-              <div className="w-full h-full rounded-full bg-gradient-to-b from-[#28221D] to-[#161311] border border-[#D7B477]/42 shadow-[0_3px_10px_-2px_rgba(26,23,21,0.45)]" />
+              <div className="w-full h-full rounded-full bg-gradient-to-b from-[#28221D] to-lacquer-deep border border-gold-light/42 shadow-[0_3px_10px_-2px_rgba(26,23,21,0.45)]" />
             </div>
           </div>
           {NAV_ITEMS.map((item) => {
@@ -2027,11 +2197,11 @@ export function App() {
                 onClick={() => handleSelectNavTab(item.id)}
                 aria-current={active ? 'page' : undefined}
                 className={`relative z-10 flex flex-col items-center justify-center gap-0.5 h-full text-[11px] font-serif-sc font-bold transition-colors ${
-                  active ? 'text-[#FAF7F2]' : 'text-[#625546]'
+                  active ? 'text-on-lacquer' : 'text-[#625546]'
                 }`}
               >
                 <Icon
-                  className={`w-4 h-4 ${active ? 'text-[#E2C285]' : ''}`}
+                  className={`w-4 h-4 ${active ? 'text-gold-soft' : ''}`}
                   strokeWidth={1.75}
                 />
                 <span>{item.label}</span>
@@ -2050,14 +2220,14 @@ export function App() {
           className="yb-backdrop-enter fixed inset-0 bg-[#120F0D]/60 backdrop-blur-[5px] z-50 flex items-end md:items-center md:justify-center md:p-6"
           onClick={(e) => e.target === e.currentTarget && setStoreSheetOpen(false)}
         >
-          <div className="yb-modal-enter w-full md:max-w-lg rounded-t-[20px] md:rounded-[18px] bg-[#FAF6EE] text-[#1A1715] border-t md:border border-[#C9A86A]/45 shadow-[0_14px_34px_rgba(10,8,6,0.34),0_32px_68px_-16px_rgba(10,8,6,0.62)] max-h-[82vh] flex flex-col relative overflow-hidden">
+          <div className="yb-modal-enter w-full md:max-w-lg rounded-t-[20px] md:rounded-[18px] bg-xuan-warm text-lacquer border-t md:border border-[#C9A86A]/45 shadow-[0_14px_34px_rgba(10,8,6,0.34),0_32px_68px_-16px_rgba(10,8,6,0.62)] max-h-[82vh] flex flex-col relative overflow-hidden">
             {/* Obsidian-Lacquer Header */}
-            <div className="relative px-5 py-4 bg-gradient-to-r from-[#1A1715] via-[#241D18] to-[#1A1715] text-[#FAF7F2] flex items-center justify-between overflow-hidden">
+            <div className="relative px-5 py-4 bg-gradient-to-r from-lacquer via-[#241D18] to-lacquer text-on-lacquer flex items-center justify-between overflow-hidden">
               <svg
                 aria-hidden="true"
                 viewBox="0 0 160 96"
                 fill="none"
-                className="pointer-events-none select-none absolute right-6 -top-3 w-32 h-auto text-[#E2C285] opacity-[0.1]"
+                className="pointer-events-none select-none absolute right-6 -top-3 w-32 h-auto text-gold-soft opacity-[0.1]"
               >
                 <path
                   d="M8 8h144v80H8V8zm14 14v52h116V22H22zm14 14h88v24H36V36z"
@@ -2080,14 +2250,14 @@ export function App() {
                 type="button"
                 onClick={() => setStoreSheetOpen(false)}
                 aria-label="关闭门店选择"
-                className="craft-press relative z-10 w-8 h-8 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-[#E2C285]/25 flex items-center justify-center text-[#E2C285] transition"
+                className="craft-press relative z-10 w-8 h-8 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-gold-soft/25 flex items-center justify-center text-gold-soft transition"
               >
                 <X className="w-4 h-4" />
               </button>
               <div className="yb-gold-rule absolute bottom-0 left-0 right-0" />
             </div>
 
-            <div className="flex-1 overflow-y-auto overscroll-contain p-4 space-y-2.5 bg-[#F7F3EB] relative z-10">
+            <div className="flex-1 overflow-y-auto overscroll-contain p-4 space-y-2.5 bg-xuan relative z-10">
               <button
                 type="button"
                 onClick={() => {
@@ -2096,21 +2266,21 @@ export function App() {
                 }}
                 className={`craft-press w-full text-left p-3.5 rounded-[12px] border transition flex items-center justify-between gap-3 ${
                   storeFilter === 'all'
-                    ? 'border-[var(--brand-primary)] bg-[#FCFBF8] ring-1 ring-[var(--brand-primary)]/25 shadow-[var(--shadow-xuan-md)]'
-                    : 'border-[#E2D9C8] bg-[#FCFBF8]/75 hover:bg-[#FCFBF8] hover:border-[#B68B4C]/55'
+                    ? 'border-[var(--brand-primary)] bg-xuan-paper ring-1 ring-[var(--brand-primary)]/25 shadow-[var(--shadow-xuan-md)]'
+                    : 'border-xuan-border bg-xuan-paper/75 hover:bg-xuan-paper hover:border-gold/55'
                 }`}
               >
                 <div>
                   <div className="flex items-center gap-2">
-                    <span className="font-serif-sc font-bold text-sm text-[#1A1715]">全部门店</span>
+                    <span className="font-serif-sc font-bold text-sm text-lacquer">全部门店</span>
                     <span className="yb-seal-gold text-[10px]">全域统筹</span>
                   </div>
-                  <div className="text-xs text-[#786D61] mt-1 font-mono-num tabular-nums">
+                  <div className="text-xs text-ink-muted mt-1 font-mono-num tabular-nums">
                     {snapshot.stores.length} 家直营门店 · {snapshot.dishes.length} 道在册菜品
                   </div>
                 </div>
                 {storeFilter === 'all' && (
-                  <span className="w-6 h-6 rounded-full bg-[#B53226]/12 border border-[#B53226]/35 flex items-center justify-center shrink-0">
+                  <span className="w-6 h-6 rounded-full bg-vermilion/12 border border-vermilion/35 flex items-center justify-center shrink-0">
                     <Check className="w-3.5 h-3.5 text-[var(--brand-primary)]" strokeWidth={2.5} />
                   </span>
                 )}
@@ -2129,20 +2299,20 @@ export function App() {
                     }}
                     className={`craft-press w-full text-left p-3.5 rounded-[12px] border transition flex items-center justify-between gap-3 ${
                       active
-                        ? 'border-[var(--brand-primary)] bg-[#FCFBF8] ring-1 ring-[var(--brand-primary)]/25 shadow-[var(--shadow-xuan-md)]'
-                        : 'border-[#E2D9C8] bg-[#FCFBF8]/75 hover:bg-[#FCFBF8] hover:border-[#B68B4C]/55'
+                        ? 'border-[var(--brand-primary)] bg-xuan-paper ring-1 ring-[var(--brand-primary)]/25 shadow-[var(--shadow-xuan-md)]'
+                        : 'border-xuan-border bg-xuan-paper/75 hover:bg-xuan-paper hover:border-gold/55'
                     }`}
                   >
                     <div className="min-w-0">
-                      <div className="font-serif-sc font-bold text-sm text-[#1A1715] truncate">
+                      <div className="font-serif-sc font-bold text-sm text-lacquer truncate">
                         {st.name}
                       </div>
-                      <div className="text-xs text-[#786D61] mt-1 font-mono-num tabular-nums truncate">
+                      <div className="text-xs text-ink-muted mt-1 font-mono-num tabular-nums truncate">
                         {st.city} · {dishCount} 道菜 · 人均 ¥{st.perCapita}
                       </div>
                     </div>
                     {active && (
-                      <span className="w-6 h-6 rounded-full bg-[#B53226]/12 border border-[#B53226]/35 flex items-center justify-center shrink-0">
+                      <span className="w-6 h-6 rounded-full bg-vermilion/12 border border-vermilion/35 flex items-center justify-center shrink-0">
                         <Check className="w-3.5 h-3.5 text-[var(--brand-primary)]" strokeWidth={2.5} />
                       </span>
                     )}
@@ -2153,6 +2323,74 @@ export function App() {
           </div>
         </div>
       )}
+      {/* Inline Live-Load Store Pill Rail (Desktop/Tablet) */}
+      {snapshot && heatmapRows.length > 0 && (
+        <div className="hidden md:block border-b border-xuan-border bg-xuan-warm/90 px-4 py-1.5 relative z-20">
+          <div className="max-w-[1440px] mx-auto flex items-center gap-1.5 overflow-x-auto">
+            <button
+              type="button"
+              onClick={() => handleSelectStore('all')}
+              className={`px-2.5 py-0.5 rounded-full text-[11px] font-serif-sc font-bold whitespace-nowrap transition-colors ${
+                storeFilter === 'all'
+                  ? 'bg-lacquer text-gold-soft'
+                  : 'bg-xuan-paper border border-xuan-hairline text-ink-variant hover:text-ink'
+              }`}
+            >
+              全部门店
+            </button>
+            {heatmapRows.map((row) => {
+              const active = storeFilter === row.storeId;
+              const isOver = row.busyLevel === 'overload';
+              return (
+                <button
+                  key={row.storeId}
+                  type="button"
+                  onClick={() => handleSelectStore(row.storeId)}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-serif-sc font-bold whitespace-nowrap border transition-colors ${
+                    active
+                      ? 'bg-lacquer text-on-lacquer border-gold'
+                      : isOver
+                        ? 'bg-vermilion-soft text-vermilion border-vermilion/40'
+                        : 'bg-xuan-paper text-ink-variant border-xuan-hairline hover:text-ink'
+                  }`}
+                >
+                  <span>{row.shortName}</span>
+                  <span className="font-mono-num tabular-nums text-[10px] opacity-85">
+                    {row.loadPct}% · {row.activeCount}单
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Global Cmd/Ctrl+K Command Palette (Lazy-loaded on open) */}
+      {commandPaletteOpen && snapshot && (
+        <Suspense fallback={null}>
+          <CommandPalette
+            open={commandPaletteOpen}
+            onClose={() => setCommandPaletteOpen(false)}
+            activeTab={activeTab}
+            onSelectTab={handleSelectNavTab}
+            storeFilter={storeFilter}
+            stores={snapshot.stores}
+            heatmapRows={heatmapRows}
+            dishes={snapshot.dishes}
+            overdueCount={snapshot.orders.filter((o) => o.status === '炒制中').length}
+            overloadedCount={overloadedStores.length}
+            onSelectStore={handleSelectStore}
+            onToggleDishSoldOut={(dish) => void handleUpdateDish(dish.id, { available: !dish.available })}
+            onOpenNewOrder={() => {
+              handleSelectNavTab('orders');
+              window.setTimeout(() => window.dispatchEvent(new CustomEvent('kds:new-order')), 40);
+            }}
+            onBatchUrge={() => void handleBatchUrgeOrders(storeFilterRef.current)}
+            onOpenEmergency={handleOpenEmergencyModal}
+          />
+        </Suspense>
+      )}
+
       {/* Topmost Centered Store Emergency Handling Center Modal (Lazy-loaded on open) */}
       {emergencyModalOpen && (
         <Suspense fallback={null}>

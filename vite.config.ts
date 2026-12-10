@@ -58,9 +58,6 @@ export default defineConfig({
       output: {
         manualChunks(id) {
           if (!id.includes('node_modules')) return undefined;
-          if (id.includes('lucide-react')) {
-            return 'lucide-vendor';
-          }
           if (
             id.includes('/react/') ||
             id.includes('/react-dom/') ||
