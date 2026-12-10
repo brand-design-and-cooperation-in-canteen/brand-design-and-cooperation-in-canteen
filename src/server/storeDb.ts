@@ -1,8 +1,8 @@
 import fs from 'node:fs';
-import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { promisify } from 'node:util';
+import { randomUUID as createCacheEpoch } from 'node:crypto';
 import { createInitialSnapshot } from '../data/seedData.ts';
 import {
   applyDeltaToIncrementalAnalytics,
@@ -67,7 +67,7 @@ interface SerializedEndpointEntry {
 }
 
 // Each process starts its domain counters at one, including after restoring a newer snapshot.
-const readCacheEpoch = randomUUID();
+const readCacheEpoch = createCacheEpoch();
 const domainRevs = {
   bootstrap: 1,
   overview: 1,
