@@ -1,12 +1,12 @@
 import express from 'express';
 import type { Request, Response, NextFunction } from 'express';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 import { promisify } from 'node:util';
-import { createServer as createViteServer } from 'vite';
 import {
   applyStaffDispatchToStore,
   batchUpdateDishAvailability,
@@ -29,22 +29,32 @@ import {
   toCents,
 } from './src/lib/money.ts';
 import {
+  allocateNextOrderId,
   findByIdIndex,
   flushDbSync,
   formatNowStamp,
+  getBootstrapEtag,
   getBootstrapInlineScript,
   getDb,
+  getDbEtagState,
   getDbRevision,
+  getOverviewViewEtag,
+  getReadEndpointEtag,
   getSerializedBootstrapAsync,
   getSerializedOverviewViewAsync,
   getSerializedReadEndpointAsync,
   getSsrShellHtml,
+  getSerializedThinBootstrapAsync,
+  getThinBootstrapEtag,
   negotiateAcceptEncoding,
   persistDb,
+  queryPaginatedOrders,
   replaceByIdAt,
   resetDb,
+  resetOrderSeqCounter,
   subscribeDbChanges,
   type PrecompressedEncoding,
+  type ReadEndpointKind,
 } from './src/server/storeDb.ts';
 import { ensureCustomerAssetsHydrated } from './src/server/hydrateAssets.ts';
 
@@ -53,17 +63,22 @@ const gzipAsync = promisify(zlib.gzip);
 import type {
   AdminDish,
   AdminOrder,
+  BrandThemeSpec,
   CollabStage,
   CollabTask,
   DishCategory,
   MemberCoupon,
   MemberRecord,
   OrderStatus,
+  RestockOrderRecord,
   SaltPlanId,
   SignageBoard,
   SignageTone,
+  SnapshotDeltaPatch,
   SseSnapshotEvent,
+  StaffDispatchRecord,
   StoreId,
+  StoreProfile,
 } from './src/types/admin.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -77,6 +92,27 @@ const MAX_MEMBER_LOGS = 100;
 const MAX_STAFF_DISPATCHES = 50;
 const MAX_RESTOCK_ORDERS = 30;
 const MAX_SSE_CLIENTS = 200;
+const MAX_JSON_BODY_BYTES = 512 * 1024;
+
+// Phase 1 Zero-Copy Coalesced SSE Hub parameters
+const MAX_SSE_CLIENT_BUFFER_BYTES = 256 * 1024;
+const MAX_SSE_RING_BYTES = 512 * 1024; // 512 KB strict byte ceiling for 512-event Last-Event-ID ring buffer
+const MAX_SSE_RING_ENTRY_BYTES = 64 * 1024;
+const SSE_FANOUT_SLICE_SIZE = 16;
+const SSE_COALESCE_WINDOW_MS = (() => {
+  const raw = process.env.HSL_SSE_COALESCE_MS;
+  if (raw === undefined || raw === '') return 16;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed >= 0 && parsed <= 250 ? Math.round(parsed) : 16;
+})();
+const SSE_RING_BUFFER_CAPACITY = (() => {
+  const raw = process.env.HSL_SSE_RING_CAPACITY;
+  if (raw === undefined || raw === '') return 512;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed >= 1 && parsed <= 4096 ? Math.round(parsed) : 512;
+})();
+const SSE_RETRY_BUFFER = Buffer.from('retry: 3000\n\n', 'utf-8');
+const SSE_PING_BUFFER = Buffer.from(': ping\n\n', 'utf-8');
 
 const VALID_STORES = new Set<StoreId>([
   'zigong-yan',
@@ -112,13 +148,40 @@ function nextMonotonicId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${idCounter.toString(36)}`;
 }
 
-let orderSeqCounter = 0;
-function nextOrderCode(existingOrders: AdminOrder[]): string {
-  if (orderSeqCounter === 0) {
-    orderSeqCounter = Math.max(82 + existingOrders.length, 100);
+const EMPTY_ORDERS: readonly AdminOrder[] = [];
+let orderIdSeeded = false;
+const knownOrderIds = new Set<string>();
+
+function resetServerOrderIdCache(): void {
+  orderIdSeeded = false;
+  knownOrderIds.clear();
+}
+
+function nextOrderCode(
+  existingOrders: readonly AdminOrder[],
+  yesterdayOrders: readonly AdminOrder[] = [],
+): string {
+  if (!orderIdSeeded) {
+    knownOrderIds.clear();
+    for (let i = 0; i < existingOrders.length; i++) {
+      knownOrderIds.add(existingOrders[i].id);
+    }
+    for (let i = 0; i < yesterdayOrders.length; i++) {
+      knownOrderIds.add(yesterdayOrders[i].id);
+    }
+    const firstId = allocateNextOrderId(existingOrders, yesterdayOrders);
+    knownOrderIds.add(firstId);
+    orderIdSeeded = true;
+    return firstId;
   }
-  orderSeqCounter += 1;
-  return `HSL-261206-${String(orderSeqCounter).padStart(3, '0')}`;
+
+  // O(1) collision-safe allocation without rebuilding a 2,000-entry WeakMap index on every write
+  let candidate = allocateNextOrderId(EMPTY_ORDERS, EMPTY_ORDERS);
+  while (knownOrderIds.has(candidate)) {
+    candidate = allocateNextOrderId(EMPTY_ORDERS, EMPTY_ORDERS);
+  }
+  knownOrderIds.add(candidate);
+  return candidate;
 }
 
 function clampText(value: unknown, maxLen: number): string {
@@ -162,109 +225,239 @@ interface PreloadedDistAsset {
   br: Buffer | null;
 }
 
-function loadPublicAssetCache(rootDir: string): Map<string, PreloadedPublicAsset> {
-  const cache = new Map<string, PreloadedPublicAsset>();
-  const publicAssetsDir = path.resolve(rootDir, 'public', 'assets');
-  const publicWebpDir = path.resolve(rootDir, 'public', 'assets-webp');
-  if (!fs.existsSync(publicAssetsDir)) return cache;
-
-  const walk = (dir: string, relBase: string) => {
-    const entries = fs.readdirSync(dir, { withFileTypes: true });
-    for (const entry of entries) {
-      const fullPath = path.join(dir, entry.name);
-      const relPosix = relBase ? `${relBase}/${entry.name}` : entry.name;
-      if (entry.isDirectory()) {
-        walk(fullPath, relPosix);
-        continue;
-      }
-      if (!entry.isFile()) continue;
-      const ext = path.extname(entry.name).toLowerCase();
-      const contentType = MIME_BY_EXT[ext] ?? 'application/octet-stream';
-      const raw = fs.readFileSync(fullPath);
-      const stat = fs.statSync(fullPath);
-      const rawEtag = `W/"pa-${raw.byteLength}-${Math.round(stat.mtimeMs)}"`;
-
-      let webp: Buffer | null = null;
-      let webpEtag: string | null = null;
-      if (ext === '.jpg' || ext === '.jpeg' || ext === '.png') {
-        const relNoExt = relPosix.slice(0, relPosix.length - ext.length);
-        const webpPath = path.join(publicWebpDir, `${relNoExt}.webp`);
-        if (fs.existsSync(webpPath)) {
-          webp = fs.readFileSync(webpPath);
-          webpEtag = `W/"pw-${webp.byteLength}-${Math.round(stat.mtimeMs)}"`;
-        }
-      }
-
-      cache.set(`/assets/${relPosix}`, {
-        contentType,
-        raw,
-        rawEtag,
-        webp,
-        webpEtag,
-      });
-    }
-  };
-
-  walk(publicAssetsDir, '');
-  return cache;
+function safeResolveUnderDir(baseDir: string, relPosix: string): string | null {
+  if (!relPosix || relPosix.includes('\0') || relPosix.includes('\\') || relPosix.includes('..')) {
+    return null;
+  }
+  const normalized = path.posix.normalize(`/${relPosix}`).slice(1);
+  if (!normalized || normalized.startsWith('..') || normalized.includes('..')) {
+    return null;
+  }
+  const fullPath = path.resolve(baseDir, normalized);
+  if (!fullPath.startsWith(baseDir + path.sep)) {
+    return null;
+  }
+  return fullPath;
 }
 
-function loadDistStaticCache(
-  distDir: string,
-  publicAssetCache: Map<string, PreloadedPublicAsset>,
-): Map<string, PreloadedDistAsset> {
-  const cache = new Map<string, PreloadedDistAsset>();
-  if (!fs.existsSync(distDir)) return cache;
+const MAX_NEGATIVE_STATIC_CACHE = 512;
 
-  const walk = (dir: string, relBase: string) => {
-    const entries = fs.readdirSync(dir, { withFileTypes: true });
-    for (const entry of entries) {
-      const fullPath = path.join(dir, entry.name);
-      const relPosix = relBase ? `${relBase}/${entry.name}` : entry.name;
-      if (entry.isDirectory()) {
-        // Skip Vite's copied public/assets-webp directory (served from publicAssetCache)
-        if (relPosix === 'assets-webp') continue;
-        walk(fullPath, relPosix);
-        continue;
+function createPublicAssetLoader(rootDir: string) {
+  const cache = new Map<string, PreloadedPublicAsset>();
+  const negativeCache = new Set<string>();
+  const publicAssetsDir = path.resolve(rootDir, 'public', 'assets');
+  const publicWebpDir = path.resolve(rootDir, 'public', 'assets-webp');
+
+  return function getOrLoadPublicAsset(pathname: string): PreloadedPublicAsset | null {
+    const cached = cache.get(pathname);
+    if (cached) return cached;
+    if (negativeCache.has(pathname)) return null;
+    if (!pathname.startsWith('/assets/')) return null;
+
+    const relPosix = pathname.slice('/assets/'.length);
+    const fullPath = safeResolveUnderDir(publicAssetsDir, relPosix);
+    if (!fullPath) return null;
+
+    let stat: fs.Stats;
+    try {
+      stat = fs.statSync(fullPath);
+      if (!stat.isFile()) {
+        if (negativeCache.size < MAX_NEGATIVE_STATIC_CACHE) negativeCache.add(pathname);
+        return null;
       }
-      if (!entry.isFile() || relPosix === 'index.html') continue;
-      // Sidecar precompressed files are loaded alongside their base asset
-      if (entry.name.endsWith('.br') || entry.name.endsWith('.gz')) continue;
-      // Avoid duplicating 6.17MB of images already cached in publicAssetCache
-      const routeKey = `/${relPosix}`;
-      if (publicAssetCache.has(routeKey)) continue;
-
-      const ext = path.extname(entry.name).toLowerCase();
-      const raw = fs.readFileSync(fullPath);
-      const isImmutable = relPosix.startsWith('assets/');
-      const compressible = COMPRESSIBLE_EXTS.has(ext) && raw.byteLength >= 512;
-
-      let gzip: Buffer | null = null;
-      let br: Buffer | null = null;
-      if (compressible) {
-        const brSidecar = `${fullPath}.br`;
-        const gzSidecar = `${fullPath}.gz`;
-        br = fs.existsSync(brSidecar)
-          ? fs.readFileSync(brSidecar)
-          : zlib.brotliCompressSync(raw, {
-              params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 6 },
-            });
-        gzip = fs.existsSync(gzSidecar) ? fs.readFileSync(gzSidecar) : zlib.gzipSync(raw, { level: 6 });
-      }
-
-      cache.set(routeKey, {
-        contentType: MIME_BY_EXT[ext] ?? 'application/octet-stream',
-        cacheControl: isImmutable ? 'public, max-age=31536000, immutable' : 'public, max-age=3600',
-        etag: `W/"da-${raw.byteLength}"`,
-        raw,
-        gzip,
-        br,
-      });
+    } catch {
+      if (negativeCache.size < MAX_NEGATIVE_STATIC_CACHE) negativeCache.add(pathname);
+      return null;
     }
-  };
 
-  walk(distDir, '');
-  return cache;
+    const ext = path.extname(fullPath).toLowerCase();
+    const contentType = MIME_BY_EXT[ext] ?? 'application/octet-stream';
+    const raw = fs.readFileSync(fullPath);
+    const rawEtag = `W/"pa-${raw.byteLength}-${Math.round(stat.mtimeMs)}"`;
+
+    let webp: Buffer | null = null;
+    let webpEtag: string | null = null;
+    if (ext === '.jpg' || ext === '.jpeg' || ext === '.png') {
+      const relNoExt = relPosix.slice(0, relPosix.length - ext.length);
+      const webpPath = safeResolveUnderDir(publicWebpDir, `${relNoExt}.webp`);
+      if (webpPath && fs.existsSync(webpPath)) {
+        try {
+          webp = fs.readFileSync(webpPath);
+          webpEtag = `W/"pw-${webp.byteLength}-${Math.round(stat.mtimeMs)}"`;
+        } catch {
+          webp = null;
+          webpEtag = null;
+        }
+      }
+    }
+
+    const entry: PreloadedPublicAsset = {
+      contentType,
+      raw,
+      rawEtag,
+      webp,
+      webpEtag,
+    };
+    cache.set(pathname, entry);
+    return entry;
+  };
+}
+
+function createDistStaticLoader(distDir: string) {
+  const cache = new Map<string, PreloadedDistAsset>();
+  const negativeCache = new Set<string>();
+  const resolvedDistDir = path.resolve(distDir);
+
+  function buildDistAssetSync(relPosix: string, fullPath: string): PreloadedDistAsset {
+    const ext = path.extname(fullPath).toLowerCase();
+    const raw = fs.readFileSync(fullPath);
+    const isImmutable = relPosix.startsWith('assets/');
+    const compressible = COMPRESSIBLE_EXTS.has(ext) && raw.byteLength >= 512;
+
+    let gzip: Buffer | null = null;
+    let br: Buffer | null = null;
+    if (compressible) {
+      const brSidecar = `${fullPath}.br`;
+      const gzSidecar = `${fullPath}.gz`;
+      br = fs.existsSync(brSidecar)
+        ? fs.readFileSync(brSidecar)
+        : zlib.brotliCompressSync(raw, {
+            params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 6 },
+          });
+      gzip = fs.existsSync(gzSidecar) ? fs.readFileSync(gzSidecar) : zlib.gzipSync(raw, { level: 6 });
+    }
+
+    return {
+      contentType: MIME_BY_EXT[ext] ?? 'application/octet-stream',
+      cacheControl: isImmutable ? 'public, max-age=31536000, immutable' : 'public, max-age=3600',
+      etag: `W/"da-${raw.byteLength}"`,
+      raw,
+      gzip,
+      br,
+    };
+  }
+
+  function getOrLoadDistAsset(pathname: string): PreloadedDistAsset | null {
+    const cached = cache.get(pathname);
+    if (cached) return cached;
+    if (negativeCache.has(pathname)) return null;
+
+    const relPosix = pathname.startsWith('/') ? pathname.slice(1) : pathname;
+    if (
+      !relPosix ||
+      relPosix === 'index.html' ||
+      relPosix === 'assets-webp' ||
+      relPosix.startsWith('assets-webp/') ||
+      relPosix.endsWith('.br') ||
+      relPosix.endsWith('.gz')
+    ) {
+      return null;
+    }
+
+    const fullPath = safeResolveUnderDir(resolvedDistDir, relPosix);
+    if (!fullPath) return null;
+
+    try {
+      const stat = fs.statSync(fullPath);
+      if (!stat.isFile()) {
+        if (negativeCache.size < MAX_NEGATIVE_STATIC_CACHE) negativeCache.add(pathname);
+        return null;
+      }
+    } catch {
+      if (negativeCache.size < MAX_NEGATIVE_STATIC_CACHE) negativeCache.add(pathname);
+      return null;
+    }
+
+    const entry = buildDistAssetSync(relPosix, fullPath);
+    cache.set(pathname, entry);
+    return entry;
+  }
+
+  async function prewarmBundlesAsync(): Promise<void> {
+    const assetsDir = path.join(resolvedDistDir, 'assets');
+    let entries: fs.Dirent[];
+    try {
+      entries = await fs.promises.readdir(assetsDir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (!entry.isFile()) continue;
+      if (entry.name.endsWith('.br') || entry.name.endsWith('.gz')) continue;
+      const ext = path.extname(entry.name).toLowerCase();
+      if (!COMPRESSIBLE_EXTS.has(ext) && ext !== '.woff2') continue;
+      const routeKey = `/assets/${entry.name}`;
+      if (cache.has(routeKey)) continue;
+      const fullPath = path.join(assetsDir, entry.name);
+      try {
+        const raw = await fs.promises.readFile(fullPath);
+        const compressible = COMPRESSIBLE_EXTS.has(ext) && raw.byteLength >= 512;
+        let br: Buffer | null = null;
+        let gzip: Buffer | null = null;
+        if (compressible) {
+          br = await fs.promises
+            .readFile(`${fullPath}.br`)
+            .catch(() =>
+              brotliCompressAsync(raw, {
+                params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 6 },
+              }),
+            );
+          gzip = await fs.promises
+            .readFile(`${fullPath}.gz`)
+            .catch(() => gzipAsync(raw, { level: 6 }));
+        }
+        cache.set(routeKey, {
+          contentType: MIME_BY_EXT[ext] ?? 'application/octet-stream',
+          cacheControl: 'public, max-age=31536000, immutable',
+          etag: `W/"da-${raw.byteLength}"`,
+          raw,
+          gzip,
+          br,
+        });
+      } catch {
+        // Ignore transient read failure during background prewarm
+      }
+    }
+  }
+
+  return { getOrLoadDistAsset, prewarmBundlesAsync };
+}
+
+function matchesIfNoneMatch(header: string | string[] | undefined, etag: string): boolean {
+  if (!header) return false;
+  const raw = Array.isArray(header) ? header.join(',') : header;
+  if (raw === etag) return true;
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  if (trimmed === '*' || trimmed === etag) return true;
+  const normalizeWeak = (tag: string) => (tag.startsWith('W/') ? tag.slice(2) : tag);
+  const targetNorm = normalizeWeak(etag);
+  if (!trimmed.includes(',')) {
+    return normalizeWeak(trimmed) === targetNorm;
+  }
+  const parts = trimmed.split(',');
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i].trim();
+    if (part === '*' || part === etag || normalizeWeak(part) === targetNorm) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function sendNotModified304(
+  res: http.ServerResponse,
+  etag: string,
+  cacheControl: string,
+  vary?: string,
+): void {
+  const headers304: Record<string, string> = {
+    ETag: etag,
+    'Cache-Control': cacheControl,
+  };
+  if (vary) headers304.Vary = vary;
+  res.writeHead(304, headers304);
+  res.end();
 }
 
 function sendRawFastResponse(
@@ -280,15 +473,8 @@ function sendRawFastResponse(
     isHead: boolean;
   },
 ): void {
-  const ifNoneMatch = req.headers['if-none-match'];
-  if (ifNoneMatch && ifNoneMatch === opts.etag) {
-    const headers304: Record<string, string> = {
-      ETag: opts.etag,
-      'Cache-Control': opts.cacheControl,
-    };
-    if (opts.vary) headers304.Vary = opts.vary;
-    res.writeHead(304, headers304);
-    res.end();
+  if (matchesIfNoneMatch(req.headers['if-none-match'], opts.etag)) {
+    sendNotModified304(res, opts.etag, opts.cacheControl, opts.vary);
     return;
   }
 
@@ -306,37 +492,572 @@ function sendRawFastResponse(
   res.end(opts.isHead ? undefined : opts.body);
 }
 
+function isActiveOrderStatus(status: OrderStatus): boolean {
+  return status === '待接单' || status === '炒制中' || status === '待取餐';
+}
+
 /**
  * Keeps active/pending kitchen orders intact while bounding total retained orders across long shifts.
  */
-function capOrdersList(orders: AdminOrder[]): AdminOrder[] {
-  if (orders.length <= MAX_ORDERS_RETAINED) return orders;
+function capOrdersList(orders: AdminOrder[]): { orders: AdminOrder[]; evictedOrderIds: string[] } {
+  if (orders.length <= MAX_ORDERS_RETAINED) return { orders, evictedOrderIds: [] };
   const active: AdminOrder[] = [];
   const terminal: AdminOrder[] = [];
   for (const o of orders) {
-    if (o.status === '待接单' || o.status === '炒制中' || o.status === '待取餐') {
+    if (isActiveOrderStatus(o.status)) {
       active.push(o);
     } else {
       terminal.push(o);
     }
   }
   const allowedTerminal = Math.max(0, MAX_ORDERS_RETAINED - active.length);
-  return [...active, ...terminal.slice(0, allowedTerminal)];
+  const evictedOrderIds = terminal.slice(allowedTerminal).map((o) => o.id);
+  return { orders: [...active, ...terminal.slice(0, allowedTerminal)], evictedOrderIds };
+}
+
+/**
+ * Single-allocation O(1)-eviction fast path for prepending one new order to a capped list.
+ * Scans backward from the tail to evict the oldest terminal order (typically index 1999)
+ * without allocating 4 intermediate arrays on every POST /api/v1/orders.
+ */
+function prependOrderCapped(
+  orders: readonly AdminOrder[],
+  newOrder: AdminOrder,
+): { orders: AdminOrder[]; evictedOrderIds: string[] } {
+  const len = orders.length;
+  if (len < MAX_ORDERS_RETAINED) {
+    const next = new Array<AdminOrder>(len + 1);
+    next[0] = newOrder;
+    for (let i = 0; i < len; i++) {
+      next[i + 1] = orders[i];
+    }
+    return { orders: next, evictedOrderIds: [] };
+  }
+  if (len === MAX_ORDERS_RETAINED) {
+    let evictIdx = -1;
+    for (let i = len - 1; i >= 0; i--) {
+      if (!isActiveOrderStatus(orders[i].status)) {
+        evictIdx = i;
+        break;
+      }
+    }
+    if (evictIdx !== -1) {
+      const evictedId = orders[evictIdx].id;
+      const next = new Array<AdminOrder>(len);
+      next[0] = newOrder;
+      for (let i = 0; i < evictIdx; i++) {
+        next[i + 1] = orders[i];
+      }
+      for (let i = evictIdx + 1; i < len; i++) {
+        next[i] = orders[i];
+      }
+      return { orders: next, evictedOrderIds: [evictedId] };
+    }
+    const next = new Array<AdminOrder>(len + 1);
+    next[0] = newOrder;
+    for (let i = 0; i < len; i++) {
+      next[i + 1] = orders[i];
+    }
+    return { orders: next, evictedOrderIds: [] };
+  }
+  return capOrdersList([newOrder, ...orders]);
+}
+
+// --- Phase 1 Zero-Copy Coalesced SSE Hub Helpers ---
+
+interface SseClientEntry {
+  req: http.IncomingMessage;
+  res: http.ServerResponse;
+  cleanup: (destroySocket?: boolean) => void;
+}
+
+interface SseRingEntry {
+  prevRevision: number;
+  revision: number;
+  isFullReset: boolean;
+  buffer: Buffer;
+}
+
+class SseEventRingBuffer {
+  private readonly capacity: number;
+  private readonly maxBytes: number;
+  private readonly slots: Array<SseRingEntry | undefined>;
+  private head = 0;
+  private count = 0;
+  private totalBytes = 0;
+
+  constructor(capacity: number, maxBytes = MAX_SSE_RING_BYTES) {
+    this.capacity = Math.max(1, capacity);
+    this.maxBytes = Math.max(4096, maxBytes);
+    this.slots = new Array<SseRingEntry | undefined>(this.capacity);
+  }
+
+  private evictOldest(): void {
+    if (this.count === 0) return;
+    const evicted = this.slots[this.head];
+    this.slots[this.head] = undefined;
+    if (evicted) {
+      this.totalBytes = Math.max(0, this.totalBytes - evicted.buffer.byteLength);
+    }
+    this.head = (this.head + 1) % this.capacity;
+    this.count -= 1;
+  }
+
+  push(entry: SseRingEntry): void {
+    let stored = entry;
+    if (stored.buffer.byteLength > MAX_SSE_RING_ENTRY_BYTES || stored.buffer.byteLength > this.maxBytes) {
+      // Cap oversized frames in ring buffer as a compact fullReset marker to bound RAM strictly
+      stored = {
+        prevRevision: entry.prevRevision,
+        revision: entry.revision,
+        isFullReset: true,
+        buffer: Buffer.alloc(0),
+      };
+    }
+
+    const entryBytes = stored.buffer.byteLength;
+    while (
+      this.count >= this.capacity ||
+      (this.count > 0 && this.totalBytes + entryBytes > this.maxBytes)
+    ) {
+      this.evictOldest();
+    }
+
+    this.slots[(this.head + this.count) % this.capacity] = stored;
+    this.count += 1;
+    this.totalBytes += entryBytes;
+  }
+
+  get bytes(): number {
+    return this.totalBytes;
+  }
+
+  resolveReplay(
+    lastRev: number,
+    currentRev: number,
+  ): { kind: 'replay'; buffers: Buffer[] } | { kind: 'fullReset' } {
+    if (this.count === 0) return { kind: 'fullReset' };
+    const oldest = this.slots[this.head]!;
+    if (lastRev < oldest.prevRevision) {
+      return { kind: 'fullReset' };
+    }
+
+    let startOffset = -1;
+    for (let i = 0; i < this.count; i++) {
+      const entry = this.slots[(this.head + i) % this.capacity]!;
+      if (entry.prevRevision === lastRev) {
+        startOffset = i;
+        break;
+      }
+      if (entry.prevRevision > lastRev) {
+        break;
+      }
+    }
+    if (startOffset === -1) {
+      return { kind: 'fullReset' };
+    }
+
+    const buffers: Buffer[] = [];
+    let expectedPrev = lastRev;
+    for (let i = startOffset; i < this.count; i++) {
+      const entry = this.slots[(this.head + i) % this.capacity]!;
+      if (entry.prevRevision !== expectedPrev || entry.isFullReset) {
+        return { kind: 'fullReset' };
+      }
+      buffers.push(entry.buffer);
+      expectedPrev = entry.revision;
+      if (expectedPrev === currentRev) {
+        return { kind: 'replay', buffers };
+      }
+    }
+    return { kind: 'fullReset' };
+  }
+}
+
+interface PendingSseBatch {
+  prevRevision: number;
+  revision: number;
+  serverNow: string;
+  eventCount: number;
+  singlePreformattedFrame: string | null;
+  fullReset: boolean;
+  ordersById: Map<string, AdminOrder>;
+  evictedOrderIds: Set<string>;
+  dishesById: Map<string, AdminDish>;
+  dishDeleteId: string | null;
+  storeUpsert: StoreProfile | null;
+  staffDispatches: StaffDispatchRecord[] | null;
+  restockOrders: RestockOrderRecord[] | null;
+  memberUpsert: MemberRecord | null;
+  signageUpsert: SignageBoard | null;
+  collabTaskUpsert: CollabTask | null;
+  themeSpec: BrandThemeSpec | null;
+}
+
+function createPendingSseBatch(
+  meta: SseSnapshotEvent,
+  preformattedFrame?: string,
+): PendingSseBatch {
+  const batch: PendingSseBatch = {
+    prevRevision: meta.prevRevision,
+    revision: meta.prevRevision,
+    serverNow: meta.serverNow,
+    eventCount: 0,
+    singlePreformattedFrame: preformattedFrame ?? null,
+    fullReset: false,
+    ordersById: new Map(),
+    evictedOrderIds: new Set(),
+    dishesById: new Map(),
+    dishDeleteId: null,
+    storeUpsert: null,
+    staffDispatches: null,
+    restockOrders: null,
+    memberUpsert: null,
+    signageUpsert: null,
+    collabTaskUpsert: null,
+    themeSpec: null,
+  };
+  mergeEventIntoPendingBatch(batch, meta);
+  return batch;
+}
+
+function mergeEventIntoPendingBatch(batch: PendingSseBatch, meta: SseSnapshotEvent): void {
+  batch.eventCount += 1;
+  if (batch.eventCount > 1) {
+    batch.singlePreformattedFrame = null;
+  }
+  if (meta.prevRevision !== batch.revision) {
+    batch.fullReset = true;
+  }
+  batch.revision = meta.revision;
+  batch.serverNow = meta.serverNow;
+  if (batch.fullReset) return;
+
+  const patch = meta.patch;
+  if (!patch || patch.fullReset) {
+    batch.fullReset = true;
+    return;
+  }
+
+  if (patch.orderUpsert) {
+    batch.evictedOrderIds.delete(patch.orderUpsert.id);
+    batch.ordersById.set(patch.orderUpsert.id, patch.orderUpsert);
+  }
+  if (patch.ordersUpsert && patch.ordersUpsert.length > 0) {
+    // Insert in reverse so reversing on materialize preserves newest-first order
+    for (let i = patch.ordersUpsert.length - 1; i >= 0; i--) {
+      const order = patch.ordersUpsert[i];
+      batch.evictedOrderIds.delete(order.id);
+      batch.ordersById.set(order.id, order);
+    }
+  }
+  if (patch.evictedOrderIds && patch.evictedOrderIds.length > 0) {
+    for (let i = 0; i < patch.evictedOrderIds.length; i++) {
+      const evictedId = patch.evictedOrderIds[i];
+      batch.evictedOrderIds.add(evictedId);
+      batch.ordersById.delete(evictedId);
+    }
+  }
+
+  if (patch.dishUpsert) {
+    if (batch.dishDeleteId === patch.dishUpsert.id) {
+      batch.dishDeleteId = null;
+    }
+    batch.dishesById.set(patch.dishUpsert.id, patch.dishUpsert);
+  }
+  if (patch.dishesUpsert && patch.dishesUpsert.length > 0) {
+    for (let i = patch.dishesUpsert.length - 1; i >= 0; i--) {
+      const dish = patch.dishesUpsert[i];
+      if (batch.dishDeleteId === dish.id) {
+        batch.dishDeleteId = null;
+      }
+      batch.dishesById.set(dish.id, dish);
+    }
+  }
+  if (patch.dishDeleteId) {
+    batch.dishesById.delete(patch.dishDeleteId);
+    if (batch.dishDeleteId === null || batch.dishDeleteId === patch.dishDeleteId) {
+      batch.dishDeleteId = patch.dishDeleteId;
+    } else {
+      batch.fullReset = true;
+      return;
+    }
+  }
+
+  if (patch.storeUpsert) {
+    if (batch.storeUpsert === null || batch.storeUpsert.id === patch.storeUpsert.id) {
+      batch.storeUpsert = patch.storeUpsert;
+    } else {
+      batch.fullReset = true;
+      return;
+    }
+  }
+
+  if (patch.memberUpsert) {
+    if (batch.memberUpsert === null || batch.memberUpsert.id === patch.memberUpsert.id) {
+      batch.memberUpsert = patch.memberUpsert;
+    } else {
+      batch.fullReset = true;
+      return;
+    }
+  }
+
+  if (patch.signageUpsert) {
+    if (batch.signageUpsert === null || batch.signageUpsert.id === patch.signageUpsert.id) {
+      batch.signageUpsert = patch.signageUpsert;
+    } else {
+      batch.fullReset = true;
+      return;
+    }
+  }
+
+  if (patch.collabTaskUpsert) {
+    if (
+      batch.collabTaskUpsert === null ||
+      batch.collabTaskUpsert.id === patch.collabTaskUpsert.id
+    ) {
+      batch.collabTaskUpsert = patch.collabTaskUpsert;
+    } else {
+      batch.fullReset = true;
+      return;
+    }
+  }
+
+  if (patch.staffDispatches) {
+    batch.staffDispatches = patch.staffDispatches;
+  }
+  if (patch.restockOrders) {
+    batch.restockOrders = patch.restockOrders;
+  }
+  if (patch.themeSpec) {
+    batch.themeSpec = patch.themeSpec;
+  }
+}
+
+function materializePendingBatch(batch: PendingSseBatch): {
+  event: SseSnapshotEvent;
+  isFullReset: boolean;
+} {
+  if (batch.fullReset) {
+    return {
+      isFullReset: true,
+      event: {
+        revision: batch.revision,
+        prevRevision: batch.prevRevision,
+        serverNow: batch.serverNow,
+        patch: { fullReset: true },
+      },
+    };
+  }
+
+  const patch: SnapshotDeltaPatch = {};
+  if (batch.storeUpsert) patch.storeUpsert = batch.storeUpsert;
+  if (batch.staffDispatches) patch.staffDispatches = batch.staffDispatches;
+  if (batch.restockOrders) patch.restockOrders = batch.restockOrders;
+  if (batch.dishesById.size === 1) {
+    patch.dishUpsert = batch.dishesById.values().next().value;
+  } else if (batch.dishesById.size > 1) {
+    patch.dishesUpsert = Array.from(batch.dishesById.values()).reverse();
+  }
+  if (batch.dishDeleteId) patch.dishDeleteId = batch.dishDeleteId;
+  if (batch.ordersById.size === 1) {
+    patch.orderUpsert = batch.ordersById.values().next().value;
+  } else if (batch.ordersById.size > 1) {
+    patch.ordersUpsert = Array.from(batch.ordersById.values()).reverse();
+  }
+  if (batch.evictedOrderIds.size > 0) {
+    patch.evictedOrderIds = Array.from(batch.evictedOrderIds);
+  }
+  if (batch.memberUpsert) patch.memberUpsert = batch.memberUpsert;
+  if (batch.signageUpsert) patch.signageUpsert = batch.signageUpsert;
+  if (batch.collabTaskUpsert) patch.collabTaskUpsert = batch.collabTaskUpsert;
+  if (batch.themeSpec) patch.themeSpec = batch.themeSpec;
+
+  return {
+    isFullReset: false,
+    event: {
+      revision: batch.revision,
+      prevRevision: batch.prevRevision,
+      serverNow: batch.serverNow,
+      patch,
+    },
+  };
+}
+
+function encodeSseSnapshotFrame(event: SseSnapshotEvent): Buffer {
+  return Buffer.from(
+    `id: ${event.revision}\nevent: snapshot\ndata: ${JSON.stringify(event)}\n\n`,
+    'utf-8',
+  );
+}
+
+function parseLastEventId(
+  req: http.IncomingMessage,
+  rawUrl: string,
+  qIdx: number,
+): number | null {
+  const headerVal = req.headers['last-event-id'];
+  let raw = Array.isArray(headerVal) ? headerVal[0] : headerVal;
+  if (!raw && qIdx !== -1) {
+    raw = new URLSearchParams(rawUrl.slice(qIdx + 1)).get('lastEventId') ?? undefined;
+  }
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const parsed = Number(trimmed);
+  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
+}
+
+// --- Native HTTP Fast-Path JSON Helpers ---
+
+function sendJsonFast(
+  res: http.ServerResponse,
+  status: number,
+  payload: unknown,
+  extraHeaders?: Record<string, string>,
+): void {
+  if (res.writableEnded || res.destroyed) return;
+  const body = Buffer.from(JSON.stringify(payload), 'utf-8');
+  const headers: Record<string, string | number> = {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': body.byteLength,
+  };
+  if (extraHeaders) {
+    for (const [k, v] of Object.entries(extraHeaders)) {
+      headers[k] = v;
+    }
+  }
+  res.writeHead(status, headers);
+  res.end(body);
+}
+
+type FastJsonReadResult =
+  | { ok: true; body: Record<string, unknown> }
+  | { ok: false; status: number; error: string };
+
+function readJsonBodyFast(
+  req: http.IncomingMessage,
+  maxBytes = MAX_JSON_BODY_BYTES,
+): Promise<FastJsonReadResult> {
+  return new Promise((resolve) => {
+    const contentLengthHeader = req.headers['content-length'];
+    if (typeof contentLengthHeader === 'string') {
+      const declaredLen = Number(contentLengthHeader);
+      if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
+        req.resume();
+        resolve({ ok: false, status: 413, error: '服务暂时繁忙，请稍后重试' });
+        return;
+      }
+    }
+
+    let totalBytes = 0;
+    let firstChunk: Buffer | null = null;
+    let extraChunks: Buffer[] | null = null;
+    let done = false;
+
+    const finish = (result: FastJsonReadResult) => {
+      if (done) return;
+      done = true;
+      resolve(result);
+    };
+
+    req.on('data', (chunk: Buffer | string) => {
+      if (done) return;
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      totalBytes += buf.byteLength;
+      if (totalBytes > maxBytes) {
+        finish({ ok: false, status: 413, error: '服务暂时繁忙，请稍后重试' });
+        return;
+      }
+      if (firstChunk === null) {
+        firstChunk = buf;
+      } else {
+        if (extraChunks === null) {
+          extraChunks = [firstChunk, buf];
+        } else {
+          extraChunks.push(buf);
+        }
+      }
+    });
+
+    req.on('end', () => {
+      if (done) return;
+      if (totalBytes === 0 || firstChunk === null) {
+        finish({ ok: true, body: {} });
+        return;
+      }
+      const rawBuf = extraChunks ? Buffer.concat(extraChunks, totalBytes) : firstChunk;
+      const text = rawBuf.toString('utf-8').trim();
+      if (!text) {
+        finish({ ok: true, body: {} });
+        return;
+      }
+      try {
+        const parsed = JSON.parse(text) as unknown;
+        if (parsed === null || typeof parsed !== 'object') {
+          finish({ ok: false, status: 400, error: '请求格式无效' });
+          return;
+        }
+        finish({ ok: true, body: parsed as Record<string, unknown> });
+      } catch {
+        finish({ ok: false, status: 400, error: '请求格式无效' });
+      }
+    });
+
+    req.on('aborted', () => {
+      finish({ ok: false, status: 400, error: '请求格式无效' });
+    });
+
+    req.on('error', () => {
+      finish({ ok: false, status: 400, error: '请求格式无效' });
+    });
+  });
+}
+
+function matchOrderStatusPatchPath(pathname: string): { ok: true; orderId: string } | { ok: false } | null {
+  const prefix = '/api/v1/orders/';
+  const suffix = '/status';
+  if (!pathname.startsWith(prefix) || !pathname.endsWith(suffix)) return null;
+  const rawId = pathname.slice(prefix.length, pathname.length - suffix.length);
+  if (!rawId || rawId.includes('/')) return null;
+  try {
+    return { ok: true, orderId: decodeURIComponent(rawId) };
+  } catch {
+    return { ok: false };
+  }
 }
 
 async function startServer() {
   ensureCustomerAssetsHydrated(__dirname);
-  const publicAssetCache = loadPublicAssetCache(__dirname);
-  const distDir = path.resolve(__dirname, 'dist');
-  const distStaticCache = IS_PROD
-    ? loadDistStaticCache(distDir, publicAssetCache)
-    : new Map<string, PreloadedDistAsset>();
+  const getOrLoadPublicAsset = createPublicAssetLoader(__dirname);
+  const distDir = process.env.HSL_DIST_DIR
+    ? path.resolve(process.env.HSL_DIST_DIR)
+    : path.resolve(__dirname, 'dist');
+  const distStaticLoader = IS_PROD ? createDistStaticLoader(distDir) : null;
 
   const idempotencyStore = new BoundedIdempotencyStore(2000, 10 * 60_000);
 
   const app = express();
   app.disable('x-powered-by');
+  app.set('etag', false);
   app.use(express.json({ limit: '512kb' }));
+
+  function checkIfMatchConflict(
+    ifMatchHeader: string | string[] | undefined,
+  ): { error: string; currentRevision: number } | null {
+    if (typeof ifMatchHeader !== 'string' || !ifMatchHeader.trim()) return null;
+    const m = ifMatchHeader.match(/rev-(\d+)/);
+    if (!m) return null;
+    const expectedRev = Number(m[1]);
+    const currentRev = getDbRevision();
+    if (Number.isFinite(expectedRev) && expectedRev !== currentRev) {
+      return {
+        error: '数据已被其他终端更新，请刷新后重试',
+        currentRevision: currentRev,
+      };
+    }
+    return null;
+  }
 
   // Bounded LRU Idempotency-Key / requestId replay guard + optional If-Match optimistic concurrency (409)
   app.use('/api/v1/', (req, res, next) => {
@@ -345,20 +1066,10 @@ async function startServer() {
       return;
     }
 
-    const ifMatch = req.headers['if-match'];
-    if (typeof ifMatch === 'string' && ifMatch.trim()) {
-      const m = ifMatch.match(/rev-(\d+)/);
-      if (m) {
-        const expectedRev = Number(m[1]);
-        const currentRev = getDbRevision();
-        if (Number.isFinite(expectedRev) && expectedRev !== currentRev) {
-          res.status(409).json({
-            error: '数据已被其他终端更新，请刷新后重试',
-            currentRevision: currentRev,
-          });
-          return;
-        }
-      }
+    const conflict = checkIfMatchConflict(req.headers['if-match']);
+    if (conflict) {
+      res.status(409).json(conflict);
+      return;
     }
 
     if (req.method === 'POST') {
@@ -385,101 +1096,277 @@ async function startServer() {
     next();
   });
 
-  // Shared SSE connection pool with a SINGLE server-wide heartbeat timer (eliminates N per-client timers)
-  const activeSseClients = new Set<Response>();
+  // Zero-Copy Coalesced SSE Hub:
+  // - Single DB subscription -> 16ms burst coalescing -> 1 shared pre-encoded UTF-8 Buffer per frame
+  // - 512-event bounded circular buffer for Last-Event-ID reconnect replay (with fullReset fallback)
+  // - Per-client 256 KB backpressure eviction + guaranteed idempotent listener cleanup
+  const activeSseClients = new Set<SseClientEntry>();
+  const sseRingBuffer = new SseEventRingBuffer(SSE_RING_BUFFER_CAPACITY);
+  let pendingSseBatch: PendingSseBatch | null = null;
+  let sseFlushTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function writeSseBufferToClient(client: SseClientEntry, buf: Buffer): boolean {
+    const { res } = client;
+    if (res.destroyed || res.writableEnded || res.socket?.destroyed) {
+      client.cleanup(false);
+      return false;
+    }
+    const buffered = res.writableLength;
+    if (
+      buffered > MAX_SSE_CLIENT_BUFFER_BYTES ||
+      (buffered > 0 && buffered + buf.byteLength > MAX_SSE_CLIENT_BUFFER_BYTES)
+    ) {
+      client.cleanup(true);
+      return false;
+    }
+    try {
+      res.write(buf);
+      if (res.destroyed || res.writableLength > MAX_SSE_CLIENT_BUFFER_BYTES) {
+        client.cleanup(true);
+        return false;
+      }
+      return true;
+    } catch {
+      client.cleanup(true);
+      return false;
+    }
+  }
+
+  interface QueuedSseBroadcast {
+    buffer: Buffer;
+    targets: SseClientEntry[];
+    cursor: number;
+  }
+
+  const broadcastQueue: QueuedSseBroadcast[] = [];
+  let broadcastDraining = false;
+
+  function drainBroadcastQueueSlice(): void {
+    let budget = SSE_FANOUT_SLICE_SIZE;
+    while (broadcastQueue.length > 0 && budget > 0) {
+      const job = broadcastQueue[0];
+      const end = Math.min(job.targets.length, job.cursor + budget);
+      for (let i = job.cursor; i < end; i++) {
+        const client = job.targets[i];
+        if (activeSseClients.has(client)) {
+          writeSseBufferToClient(client, job.buffer);
+        }
+      }
+      budget -= end - job.cursor;
+      job.cursor = end;
+      if (job.cursor >= job.targets.length) {
+        broadcastQueue.shift();
+      }
+    }
+    if (broadcastQueue.length > 0) {
+      setImmediate(drainBroadcastQueueSlice);
+    } else {
+      broadcastDraining = false;
+    }
+  }
+
+  function enqueueBroadcastFrame(frameBuffer: Buffer): void {
+    if (activeSseClients.size === 0) return;
+    // Fast synchronous pass when client count fits in a single slice and queue is empty
+    if (!broadcastDraining && activeSseClients.size <= SSE_FANOUT_SLICE_SIZE) {
+      for (const client of activeSseClients) {
+        writeSseBufferToClient(client, frameBuffer);
+      }
+      return;
+    }
+    broadcastQueue.push({
+      buffer: frameBuffer,
+      targets: Array.from(activeSseClients),
+      cursor: 0,
+    });
+    if (!broadcastDraining) {
+      broadcastDraining = true;
+      setImmediate(drainBroadcastQueueSlice);
+    }
+  }
+
+  function flushPendingSseBatch(): void {
+    if (sseFlushTimer !== null) {
+      clearTimeout(sseFlushTimer);
+      sseFlushTimer = null;
+    }
+    const batch = pendingSseBatch;
+    if (!batch) return;
+    pendingSseBatch = null;
+
+    let frameBuffer: Buffer;
+    let isFullReset: boolean;
+    let prevRevision = batch.prevRevision;
+    let revision = batch.revision;
+
+    if (batch.eventCount === 1 && !batch.fullReset && batch.singlePreformattedFrame) {
+      // Zero duplicate JSON.stringify: reuse storeDb's pre-serialized frame for single-event flushes
+      isFullReset = false;
+      frameBuffer = Buffer.from(`id: ${revision}\n${batch.singlePreformattedFrame}`, 'utf-8');
+    } else {
+      const materialized = materializePendingBatch(batch);
+      isFullReset = materialized.isFullReset;
+      prevRevision = materialized.event.prevRevision;
+      revision = materialized.event.revision;
+      frameBuffer = encodeSseSnapshotFrame(materialized.event);
+    }
+
+    sseRingBuffer.push({
+      prevRevision,
+      revision,
+      isFullReset,
+      buffer: frameBuffer,
+    });
+
+    enqueueBroadcastFrame(frameBuffer);
+  }
+
+  const unsubscribeSseHub = subscribeDbChanges((meta, preformattedFrame) => {
+    if (pendingSseBatch === null) {
+      pendingSseBatch = createPendingSseBatch(meta, preformattedFrame);
+    } else {
+      mergeEventIntoPendingBatch(pendingSseBatch, meta);
+    }
+
+    if (SSE_COALESCE_WINDOW_MS === 0) {
+      flushPendingSseBatch();
+      return;
+    }
+
+    if (sseFlushTimer === null) {
+      sseFlushTimer = setTimeout(flushPendingSseBatch, SSE_COALESCE_WINDOW_MS);
+      if (typeof sseFlushTimer.unref === 'function') {
+        sseFlushTimer.unref();
+      }
+    }
+  });
+
   const globalSseHeartbeat = setInterval(() => {
     for (const client of activeSseClients) {
-      if (client.writableEnded || client.destroyed) {
-        activeSseClients.delete(client);
-        continue;
-      }
-      try {
-        client.write(': ping\n\n');
-      } catch {
-        activeSseClients.delete(client);
-      }
+      writeSseBufferToClient(client, SSE_PING_BUFFER);
     }
   }, 25000);
   if (typeof globalSseHeartbeat.unref === 'function') {
     globalSseHeartbeat.unref();
   }
 
-  // Delta-push SSE stream (eliminates N x full-DB refetch thundering herd + 1-shot frame serialization)
-  app.get('/api/v1/events', (req, res) => {
+  function handleSseConnect(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    rawUrl: string,
+    qIdx: number,
+  ): void {
+    // Synchronize pending coalesced deltas into the ring buffer before onboarding the client
+    flushPendingSseBatch();
+
     if (activeSseClients.size >= MAX_SSE_CLIENTS) {
       const oldest = activeSseClients.values().next().value;
       if (oldest) {
-        activeSseClients.delete(oldest);
-        try {
-          oldest.end();
-        } catch {
-          // Ignore already closed socket
-        }
+        oldest.cleanup(false);
       }
     }
 
-    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
-    res.setHeader('Cache-Control', 'no-cache, no-transform');
-    res.setHeader('Connection', 'keep-alive');
-    res.setHeader('X-Accel-Buffering', 'no');
+    req.socket?.setNoDelay?.(true);
+    req.socket?.setTimeout?.(0);
+
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    });
     res.flushHeaders?.();
-    res.write('retry: 3000\n\n');
 
-    activeSseClients.add(res);
+    let cleanedUp = false;
+    const onClose = () => client.cleanup(false);
+    const onError = () => client.cleanup(true);
 
-    const writeInitialEvent = (meta: SseSnapshotEvent) => {
-      if (res.writableEnded || res.destroyed) {
-        activeSseClients.delete(res);
-        return;
-      }
-      try {
-        res.write(`event: snapshot\ndata: ${JSON.stringify(meta)}\n\n`);
-      } catch {
-        activeSseClients.delete(res);
-      }
+    const client: SseClientEntry = {
+      req,
+      res,
+      cleanup: (destroySocket = false) => {
+        if (cleanedUp) return;
+        cleanedUp = true;
+        activeSseClients.delete(client);
+        req.off('close', onClose);
+        req.off('aborted', onClose);
+        res.off('close', onClose);
+        res.off('error', onError);
+        if (destroySocket) {
+          try {
+            res.destroy();
+          } catch {
+            // Ignore already destroyed socket
+          }
+          if (res.socket && !res.socket.destroyed) {
+            try {
+              res.socket.destroy();
+            } catch {
+              // Ignore socket destroy error
+            }
+          }
+        } else if (!res.writableEnded && !res.destroyed) {
+          try {
+            res.end();
+          } catch {
+            // Ignore socket close error
+          }
+        }
+      },
     };
 
-    const writeBroadcastFrame = (_meta: SseSnapshotEvent, preformattedFrame: string) => {
-      if (res.writableEnded || res.destroyed) {
-        activeSseClients.delete(res);
-        return;
-      }
-      try {
-        res.write(preformattedFrame);
-      } catch {
-        activeSseClients.delete(res);
-      }
-    };
+    req.on('close', onClose);
+    req.on('aborted', onClose);
+    res.on('close', onClose);
+    res.on('error', onError);
+
+    activeSseClients.add(client);
+    if (!writeSseBufferToClient(client, SSE_RETRY_BUFFER)) return;
 
     const currentRev = getDbRevision();
-    writeInitialEvent({
+    const lastRev = parseLastEventId(req, rawUrl, qIdx);
+
+    if (lastRev === null || lastRev === currentRev) {
+      const initBuf = encodeSseSnapshotFrame({
+        revision: currentRev,
+        prevRevision: currentRev,
+        serverNow: new Date().toISOString(),
+      });
+      writeSseBufferToClient(client, initBuf);
+      return;
+    }
+
+    if (lastRev < currentRev) {
+      const replay = sseRingBuffer.resolveReplay(lastRev, currentRev);
+      if (replay.kind === 'replay') {
+        for (let i = 0; i < replay.buffers.length; i++) {
+          if (!writeSseBufferToClient(client, replay.buffers[i])) {
+            return;
+          }
+        }
+        return;
+      }
+    }
+
+    // Missed events fell outside the 512-event ring buffer, crossed a fullReset, or client revision > server revision
+    const resetBuf = encodeSseSnapshotFrame({
       revision: currentRev,
       prevRevision: currentRev,
       serverNow: new Date().toISOString(),
+      patch: { fullReset: true },
     });
+    writeSseBufferToClient(client, resetBuf);
+  }
 
-    const unsubscribe = subscribeDbChanges(writeBroadcastFrame);
-    let cleanedUp = false;
-    const cleanup = () => {
-      if (cleanedUp) return;
-      cleanedUp = true;
-      activeSseClients.delete(res);
-      unsubscribe();
-      if (!res.writableEnded) {
-        try {
-          res.end();
-        } catch {
-          // Ignore socket close error
-        }
-      }
-    };
-
-    req.on('close', cleanup);
-    res.on('error', cleanup);
+  // Fallback Express route (primary path served via handleFastPath)
+  app.get('/api/v1/events', (req, res) => {
+    const rawUrl = req.originalUrl || req.url || '/api/v1/events';
+    handleSseConnect(req, res, rawUrl, rawUrl.indexOf('?'));
   });
 
   app.post('/api/v1/reset', (_req, res) => {
-    orderSeqCounter = 0;
+    resetOrderSeqCounter();
+    resetServerOrderIdCache();
     res.json(resetDb());
   });
 
@@ -511,6 +1398,10 @@ async function startServer() {
         typeof body.privateRooms === 'number' && Number.isFinite(body.privateRooms) && body.privateRooms >= 0 && body.privateRooms <= 200
           ? Math.round(body.privateRooms)
           : current.privateRooms,
+      kitchenCapacity:
+        typeof body.kitchenCapacity === 'number' && Number.isFinite(body.kitchenCapacity) && body.kitchenCapacity >= 1 && body.kitchenCapacity <= 200
+          ? Math.round(body.kitchenCapacity)
+          : current.kitchenCapacity,
       dineInOpen: typeof body.dineInOpen === 'boolean' ? body.dineInOpen : current.dineInOpen,
       pickupOpen: typeof body.pickupOpen === 'boolean' ? body.pickupOpen : current.pickupOpen,
     };
@@ -785,31 +1676,26 @@ async function startServer() {
     res.json({ ok: true, id: dishId, revision: getDbRevision() });
   });
 
-  // Orders & KDS dispatch (reads served via native HTTP fast-path)
+  // Orders & KDS dispatch (reads & hot writes served via native HTTP fast-path; shared logic)
 
-  app.post('/api/v1/orders', (req, res) => {
+  function handleCreateOrder(body: Record<string, unknown>): { status: number; payload: unknown } {
     const db = getDb();
-    const body = req.body ?? {};
     const storeId = body.storeId as StoreId;
     const store = db.stores.find((s) => s.id === storeId);
     if (!store) {
-      res.status(400).json({ error: '请选择有效门店' });
-      return;
+      return { status: 400, payload: { error: '请选择有效门店' } };
     }
     const tableOrCode = clampText(body.tableOrCode, 40);
     const guestName = clampText(body.guestName, 40);
     const items = Array.isArray(body.items) ? body.items.slice(0, 60) : [];
     if (!tableOrCode) {
-      res.status(400).json({ error: '请填写桌号或自提取餐码' });
-      return;
+      return { status: 400, payload: { error: '请填写桌号或自提取餐码' } };
     }
     if (!guestName) {
-      res.status(400).json({ error: '请填写顾客称呼' });
-      return;
+      return { status: 400, payload: { error: '请填写顾客称呼' } };
     }
     if (items.length === 0) {
-      res.status(400).json({ error: '请至少选择一道菜品' });
-      return;
+      return { status: 400, payload: { error: '请至少选择一道菜品' } };
     }
 
     const sanitizedItems = items.map(
@@ -845,7 +1731,7 @@ async function startServer() {
     const total = fromCents(totalCents);
     const nowIso = new Date().toISOString();
     const draftOrder: AdminOrder = {
-      id: nextOrderCode(db.orders),
+      id: nextOrderCode(db.orders, db.yesterdayOrders ?? []),
       storeId,
       storeName: store.name,
       tableOrCode,
@@ -864,24 +1750,36 @@ async function startServer() {
     };
     draftOrder.prepMinutes = estimateOrderCriticalPathMinutes(draftOrder, db.dishes);
 
-    const nextOrders = capOrdersList([draftOrder, ...db.orders]);
-    persistDb({ ...db, orders: nextOrders }, { orderUpsert: draftOrder });
-    res.status(201).json({ order: draftOrder, totalCents, revision: getDbRevision() });
-  });
+    const { orders: nextOrders, evictedOrderIds } = prependOrderCapped(db.orders, draftOrder);
+    for (let i = 0; i < evictedOrderIds.length; i++) {
+      knownOrderIds.delete(evictedOrderIds[i]);
+    }
+    persistDb(
+      { ...db, orders: nextOrders },
+      {
+        orderUpsert: draftOrder,
+        ...(evictedOrderIds.length > 0 ? { evictedOrderIds } : {}),
+      },
+    );
+    return { status: 201, payload: { order: draftOrder, totalCents, revision: getDbRevision() } };
+  }
 
-  app.patch('/api/v1/orders/:id/status', (req, res) => {
+  function handlePatchOrderStatus(
+    orderId: string,
+    body: Record<string, unknown>,
+  ): { status: number; payload: unknown } {
     const db = getDb();
-    const orderId = req.params.id;
-    const nextStatus = req.body?.status as OrderStatus;
+    const nextStatus = body.status as OrderStatus;
     const orderIdx = findByIdIndex(db.orders, orderId);
     if (orderIdx === -1) {
-      res.status(404).json({ error: '订单不存在' });
-      return;
+      return { status: 404, payload: { error: '订单不存在' } };
     }
     const order = db.orders[orderIdx];
     if (!canTransitionOrderStatus(order.status, nextStatus)) {
-      res.status(400).json({ error: `订单当前为「${order.status}」，无法直接切换为「${nextStatus}」` });
-      return;
+      return {
+        status: 400,
+        payload: { error: `订单当前为「${order.status}」，无法直接切换为「${nextStatus}」` },
+      };
     }
     const stamp = formatNowStamp();
     const nowIso = new Date().toISOString();
@@ -903,12 +1801,25 @@ async function startServer() {
     }
     const nextOrders = replaceByIdAt(db.orders, orderIdx, updatedOrder);
     persistDb({ ...db, orders: nextOrders }, { orderUpsert: updatedOrder });
-    res.json({ order: updatedOrder, revision: getDbRevision() });
+    return { status: 200, payload: { order: updatedOrder, revision: getDbRevision() } };
+  }
+
+  app.post('/api/v1/orders', (req, res) => {
+    const result = handleCreateOrder((req.body ?? {}) as Record<string, unknown>);
+    res.status(result.status).json(result.payload);
   });
 
-  app.post('/api/v1/orders/batch-urge', (req, res) => {
+  app.patch('/api/v1/orders/:id/status', (req, res) => {
+    const result = handlePatchOrderStatus(req.params.id, (req.body ?? {}) as Record<string, unknown>);
+    res.status(result.status).json(result.payload);
+  });
+
+  function handleBatchUrgeOrders(body: Record<string, unknown>): {
+    status: number;
+    payload: unknown;
+  } {
     const db = getDb();
-    const rawScope = typeof req.body?.storeFilter === 'string' ? req.body.storeFilter : 'all';
+    const rawScope = typeof body.storeFilter === 'string' ? body.storeFilter : 'all';
     const scope: StoreId | 'all' =
       rawScope === 'all' || VALID_STORES.has(rawScope as StoreId)
         ? (rawScope as StoreId | 'all')
@@ -917,22 +1828,29 @@ async function startServer() {
     const urgedAt = formatNowStamp();
     const result = batchUrgeCookingOrders(db.orders, scope, urgedAt);
     if (result.urgedCount === 0) {
-      res.status(400).json({ error: '当前门店范围暂无烹饪中的订单可催菜' });
-      return;
+      return { status: 400, payload: { error: '当前门店范围暂无烹饪中的订单可催菜' } };
     }
 
     persistDb(
       { ...db, orders: result.orders },
       { ordersUpsert: result.updatedOrders },
     );
-    res.json({
-      orders: result.updatedOrders,
-      urgedCount: result.urgedCount,
-      urgedStoreCount: result.urgedStoreCount,
-      totalUrgedDishes: result.totalUrgedDishes,
-      urgedAt: result.urgedAt,
-      revision: getDbRevision(),
-    });
+    return {
+      status: 200,
+      payload: {
+        orders: result.updatedOrders,
+        urgedCount: result.urgedCount,
+        urgedStoreCount: result.urgedStoreCount,
+        totalUrgedDishes: result.totalUrgedDishes,
+        urgedAt: result.urgedAt,
+        revision: getDbRevision(),
+      },
+    };
+  }
+
+  app.post('/api/v1/orders/batch-urge', (req, res) => {
+    const result = handleBatchUrgeOrders((req.body ?? {}) as Record<string, unknown>);
+    res.status(result.status).json(result.payload);
   });
 
   // Members (Salt Pass; reads served via native HTTP fast-path)
@@ -1347,6 +2265,7 @@ async function startServer() {
     betweenRootAndBodyEnd: string;
     afterBodyEnd: string;
   } | null = null;
+  let htmlTemplateHash = 'none';
 
   function splitHtmlTemplate(rawHtml: string) {
     const rootMarker = '<div id="root"></div>';
@@ -1373,15 +2292,27 @@ async function startServer() {
   if (IS_PROD) {
     const prodIndexPath = path.join(distDir, 'index.html');
     if (fs.existsSync(prodIndexPath)) {
-      htmlTemplate = splitHtmlTemplate(fs.readFileSync(prodIndexPath, 'utf-8'));
+      const rawProdHtml = fs.readFileSync(prodIndexPath, 'utf-8');
+      htmlTemplateHash = crypto
+        .createHash('sha256')
+        .update(rawProdHtml, 'utf-8')
+        .digest('hex')
+        .slice(0, 12);
+      htmlTemplate = splitHtmlTemplate(rawProdHtml);
     }
   } else {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true, hmr: false },
       appType: 'spa',
     });
     const rawDevHtml = fs.readFileSync(path.resolve(__dirname, 'index.html'), 'utf-8');
     const transformedDevHtml = await vite.transformIndexHtml('/', rawDevHtml);
+    htmlTemplateHash = crypto
+      .createHash('sha256')
+      .update(transformedDevHtml, 'utf-8')
+      .digest('hex')
+      .slice(0, 12);
     htmlTemplate = splitHtmlTemplate(transformedDevHtml);
     app.use(vite.middlewares);
   }
@@ -1394,9 +2325,17 @@ async function startServer() {
   let cachedHtmlGzipPromise: Promise<Buffer> | null = null;
   let cachedHtmlBrPromise: Promise<Buffer> | null = null;
 
+  function getCurrentHtmlEtag(): { rev: number; etag: string } {
+    const { token, revision } = getDbEtagState();
+    return {
+      rev: revision,
+      etag: `W/"html-${token}-${htmlTemplateHash}-rev-${revision}"`,
+    };
+  }
+
   function ensureHtmlCacheCurrent(): { rev: number; etag: string; identity: Buffer } {
-    const rev = getDbRevision();
-    if (cachedHtmlRev !== rev && htmlTemplate) {
+    const { rev, etag } = getCurrentHtmlEtag();
+    if ((cachedHtmlRev !== rev || cachedHtmlEtag !== etag) && htmlTemplate) {
       const ssrShell = htmlTemplate.betweenRootAndBodyEnd ? getSsrShellHtml() : '';
       const fullHtml =
         `${htmlTemplate.beforeRoot}${ssrShell}${htmlTemplate.betweenRootAndBodyEnd}` +
@@ -1406,7 +2345,7 @@ async function startServer() {
       cachedHtmlBr = null;
       cachedHtmlGzipPromise = null;
       cachedHtmlBrPromise = null;
-      cachedHtmlEtag = `W/"html-rev-${rev}"`;
+      cachedHtmlEtag = etag;
       cachedHtmlRev = rev;
     }
     return { rev: cachedHtmlRev, etag: cachedHtmlEtag, identity: cachedHtmlIdentity };
@@ -1418,6 +2357,12 @@ async function startServer() {
     isHead: boolean,
   ): boolean {
     if (!htmlTemplate) return false;
+    // Early 304 short-circuit BEFORE building SSR shell, inline JSON bootstrap, or Brotli/Gzip compression
+    const currentHtmlMeta = getCurrentHtmlEtag();
+    if (matchesIfNoneMatch(req.headers['if-none-match'], currentHtmlMeta.etag)) {
+      sendNotModified304(res, currentHtmlMeta.etag, 'no-cache', 'Accept-Encoding');
+      return true;
+    }
     const { rev, etag, identity } = ensureHtmlCacheCurrent();
     const enc = negotiateAcceptEncoding(req.headers['accept-encoding']);
 
@@ -1483,14 +2428,95 @@ async function startServer() {
 
   function handleFastPath(req: http.IncomingMessage, res: http.ServerResponse): boolean {
     const method = req.method;
-    if (method !== 'GET' && method !== 'HEAD') return false;
     const rawUrl = req.url || '/';
     const qIdx = rawUrl.indexOf('?');
     const pathname = qIdx === -1 ? rawUrl : rawUrl.slice(0, qIdx);
+
+    // 0. Native HTTP fast-path for hot write routes (zero Express/body-parser overhead, 100% parity)
+    if (
+      method === 'POST' &&
+      (pathname === '/api/v1/orders' || pathname === '/api/v1/orders/batch-urge') &&
+      !req.headers['content-encoding']
+    ) {
+      const isBatchUrge = pathname === '/api/v1/orders/batch-urge';
+      void readJsonBodyFast(req).then((parsed) => {
+        if (res.writableEnded || res.destroyed) return;
+        if (!parsed.ok) {
+          sendJsonFast(
+            res,
+            parsed.status,
+            { error: parsed.error },
+            parsed.status === 413 ? { Connection: 'close' } : undefined,
+          );
+          return;
+        }
+        const conflict = checkIfMatchConflict(req.headers['if-match']);
+        if (conflict) {
+          sendJsonFast(res, 409, conflict);
+          return;
+        }
+        const rawKey = req.headers['idempotency-key'] ?? parsed.body.requestId;
+        const key = normalizeIdempotencyKey(rawKey);
+        const scopePath = isBatchUrge ? '/orders/batch-urge' : '/orders';
+        const scopedKey = key ? `${scopePath}:${key}` : null;
+        if (scopedKey) {
+          const cached = idempotencyStore.get(scopedKey);
+          if (cached) {
+            sendJsonFast(res, cached.status, cached.body, { 'X-Idempotent-Replay': 'true' });
+            return;
+          }
+        }
+        const result = isBatchUrge
+          ? handleBatchUrgeOrders(parsed.body)
+          : handleCreateOrder(parsed.body);
+        if (scopedKey && result.status >= 200 && result.status < 300) {
+          idempotencyStore.set(scopedKey, result.status, result.payload);
+        }
+        sendJsonFast(res, result.status, result.payload);
+      });
+      return true;
+    }
+
+    if (method === 'PATCH' && pathname.startsWith('/api/v1/orders/') && !req.headers['content-encoding']) {
+      const matched = matchOrderStatusPatchPath(pathname);
+      if (matched) {
+        if (!matched.ok) {
+          sendJsonFast(res, 400, { error: '请求格式无效' });
+          return true;
+        }
+        void readJsonBodyFast(req).then((parsed) => {
+          if (res.writableEnded || res.destroyed) return;
+          if (!parsed.ok) {
+            sendJsonFast(
+              res,
+              parsed.status,
+              { error: parsed.error },
+              parsed.status === 413 ? { Connection: 'close' } : undefined,
+            );
+            return;
+          }
+          const conflict = checkIfMatchConflict(req.headers['if-match']);
+          if (conflict) {
+            sendJsonFast(res, 409, conflict);
+            return;
+          }
+          const result = handlePatchOrderStatus(matched.orderId, parsed.body);
+          sendJsonFast(res, result.status, result.payload);
+        });
+        return true;
+      }
+    }
+
+    if (method !== 'GET' && method !== 'HEAD') return false;
     const isHead = method === 'HEAD';
 
-    // 1. Hot in-memory read API endpoints (zero Express overhead + async Singleflight compression)
+    // 1. Hot in-memory read API endpoints + SSE stream (zero Express overhead + async Singleflight compression)
     if (pathname.startsWith('/api/v1/')) {
+      if (method === 'GET' && pathname === '/api/v1/events') {
+        handleSseConnect(req, res, rawUrl, qIdx);
+        return true;
+      }
+
       if (pathname === '/api/v1/health') {
         const body = Buffer.from(
           JSON.stringify({
@@ -1519,12 +2545,15 @@ async function startServer() {
             ? (rawStore as StoreId | 'all')
             : 'all';
         const rawThreshold = Number(params?.get('threshold') ?? DEFAULT_OVERLOAD_THRESHOLD_PCT);
+        const threshold = Number.isFinite(rawThreshold) ? rawThreshold : DEFAULT_OVERLOAD_THRESHOLD_PCT;
+        const metric: 'portions' | 'orders' = params?.get('metric') === 'orders' ? 'orders' : 'portions';
+        const earlyEtag = getOverviewViewEtag(storeFilter, threshold, metric);
+        if (matchesIfNoneMatch(req.headers['if-none-match'], earlyEtag)) {
+          sendNotModified304(res, earlyEtag, 'no-cache', 'Accept-Encoding');
+          return true;
+        }
         const enc = negotiateAcceptEncoding(req.headers['accept-encoding']);
-        void getSerializedOverviewViewAsync(
-          storeFilter,
-          Number.isFinite(rawThreshold) ? rawThreshold : DEFAULT_OVERLOAD_THRESHOLD_PCT,
-          enc,
-        )
+        void getSerializedOverviewViewAsync(storeFilter, threshold, enc, metric)
           .then((payload) => {
             if (res.writableEnded || res.destroyed) return;
             sendRawFastResponse(req, res, {
@@ -1547,8 +2576,15 @@ async function startServer() {
       }
 
       if (pathname === '/api/v1/bootstrap') {
+        const bootParams = qIdx !== -1 ? new URLSearchParams(rawUrl.slice(qIdx + 1)) : null;
+        const isThin = bootParams?.get('mode') === 'thin';
+        const earlyEtag = isThin ? getThinBootstrapEtag() : getBootstrapEtag();
+        if (matchesIfNoneMatch(req.headers['if-none-match'], earlyEtag)) {
+          sendNotModified304(res, earlyEtag, 'no-cache', 'Accept-Encoding');
+          return true;
+        }
         const enc = negotiateAcceptEncoding(req.headers['accept-encoding']);
-        void getSerializedBootstrapAsync(enc)
+        void (isThin ? getSerializedThinBootstrapAsync(enc) : getSerializedBootstrapAsync(enc))
           .then((payload) => {
             if (res.writableEnded || res.destroyed) return;
             sendRawFastResponse(req, res, {
@@ -1570,8 +2606,52 @@ async function startServer() {
         return true;
       }
 
-      let endpointKind: 'stores' | 'orders' | 'members' | 'dishes' | 'export-yanhu' | 'theme-spec' | null =
-        null;
+      if (pathname === '/api/v1/orders' && qIdx !== -1) {
+        const ordersParams = new URLSearchParams(rawUrl.slice(qIdx + 1));
+        const isPaginated = ['limit', 'cursor', 'status', 'storeId', 'diningType', 'q'].some((key) =>
+          ordersParams.has(key),
+        );
+        if (isPaginated) {
+          const rawLimit = ordersParams.get('limit');
+          const result = queryPaginatedOrders({
+            storeId: ordersParams.get('storeId') ?? undefined,
+            status: ordersParams.get('status') ?? undefined,
+            diningType: ordersParams.get('diningType') ?? undefined,
+            q: ordersParams.get('q') ?? undefined,
+            limit: rawLimit === null ? undefined : Number(rawLimit),
+            cursor: ordersParams.get('cursor') ?? undefined,
+          });
+          const { token, revision } = getDbEtagState();
+          const normalizedQuery = [
+            ordersParams.get('storeId') ?? '',
+            ordersParams.get('status') ?? '',
+            ordersParams.get('diningType') ?? '',
+            ordersParams.get('q') ?? '',
+            rawLimit ?? '',
+            ordersParams.get('cursor') ?? '',
+          ].join('|');
+          const pageEtag = `W/"${token}-orders-page-${revision}-${crypto
+            .createHash('sha256')
+            .update(normalizedQuery, 'utf-8')
+            .digest('hex')
+            .slice(0, 12)}"`;
+          if (matchesIfNoneMatch(req.headers['if-none-match'], pageEtag)) {
+            sendNotModified304(res, pageEtag, 'no-cache', 'Accept-Encoding');
+            return true;
+          }
+          sendRawFastResponse(req, res, {
+            contentType: 'application/json; charset=utf-8',
+            body: Buffer.from(JSON.stringify(result), 'utf-8'),
+            encoding: 'identity',
+            etag: pageEtag,
+            cacheControl: 'no-cache',
+            isHead,
+          });
+          return true;
+        }
+      }
+
+      let endpointKind: ReadEndpointKind | null = null;
       let storeIdFilter = '';
       if (pathname === '/api/v1/dishes') {
         endpointKind = 'dishes';
@@ -1591,6 +2671,11 @@ async function startServer() {
       }
 
       if (endpointKind) {
+        const earlyEtag = getReadEndpointEtag(endpointKind, storeIdFilter);
+        if (matchesIfNoneMatch(req.headers['if-none-match'], earlyEtag)) {
+          sendNotModified304(res, earlyEtag, 'no-cache', 'Accept-Encoding');
+          return true;
+        }
         const enc = negotiateAcceptEncoding(req.headers['accept-encoding']);
         void getSerializedReadEndpointAsync(endpointKind, enc, storeIdFilter)
           .then((payload) => {
@@ -1617,9 +2702,9 @@ async function startServer() {
       return false;
     }
 
-    // 2. Preloaded public/assets/* with automatic Accept: image/webp negotiation
+    // 2. On-demand cached public/assets/* with automatic Accept: image/webp negotiation
     if (pathname.startsWith('/assets/')) {
-      const publicAsset = publicAssetCache.get(pathname);
+      const publicAsset = getOrLoadPublicAsset(pathname);
       if (publicAsset) {
         const accept = req.headers.accept || '';
         const useWebp = Boolean(publicAsset.webp && accept.includes('image/webp'));
@@ -1636,9 +2721,9 @@ async function startServer() {
       }
     }
 
-    // 3. Preloaded production Vite dist/* bundles & static assets (build-time br-11 / gz-9)
-    if (IS_PROD) {
-      const distAsset = distStaticCache.get(pathname);
+    // 3. On-demand + post-listen prewarmed production Vite dist/* bundles & static assets
+    if (IS_PROD && distStaticLoader) {
+      const distAsset = distStaticLoader.getOrLoadDistAsset(pathname);
       if (distAsset) {
         const enc = negotiateAcceptEncoding(req.headers['accept-encoding']);
         let body = distAsset.raw;
@@ -1695,6 +2780,11 @@ async function startServer() {
 
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`何世榴运营与品牌协同后台已启动：http://localhost:${PORT}`);
+    if (IS_PROD && distStaticLoader) {
+      setImmediate(() => {
+        void distStaticLoader.prewarmBundlesAsync();
+      });
+    }
   });
 
   // Graceful shutdown: flush coalesced DB writes atomically & close SSE sockets cleanly
@@ -1702,13 +2792,17 @@ async function startServer() {
   const gracefulShutdown = () => {
     if (shuttingDown) return;
     shuttingDown = true;
+    unsubscribeSseHub();
     clearInterval(globalSseHeartbeat);
-    for (const client of activeSseClients) {
-      try {
-        client.end();
-      } catch {
-        // Ignore close error
-      }
+    if (sseFlushTimer !== null) {
+      clearTimeout(sseFlushTimer);
+      sseFlushTimer = null;
+    }
+    pendingSseBatch = null;
+    broadcastQueue.length = 0;
+    broadcastDraining = false;
+    for (const client of Array.from(activeSseClients)) {
+      client.cleanup(false);
     }
     activeSseClients.clear();
     flushDbSync();

@@ -42,7 +42,9 @@ import {
   getEmergencyCenterRows,
   isValidVoicePresetId,
   projectIncrementalDishSalesTrends,
+  projectIncrementalOrderStatusDistribution,
   projectIncrementalOverviewMetrics,
+  projectIncrementalStoreEfficiencyInsights,
   projectIncrementalStoreHeatmap,
   projectIncrementalStoreSummaries,
   resolveSpeechSynthesisConfig,
@@ -61,7 +63,6 @@ import type {
 import { adminApi } from './lib/api';
 import { showAppNotice } from './lib/toastStore';
 import { OverviewView } from './components/OverviewView';
-import { OverloadAlertCard } from './components/OverloadAlertCard';
 import { ToastBanner } from './components/ToastBanner';
 import type {
   AdminDish,
@@ -69,12 +70,14 @@ import type {
   AdminSnapshot,
   BrandThemeSpec,
   OrderStatus,
+  OverviewPrecomputedBundle,
   RestockOrderRecord,
   SaltPlanId,
   SnapshotDeltaPatch,
   SseSnapshotEvent,
   StaffDispatchRecord,
   StoreId,
+  ThinAdminBootstrap,
 } from './types/admin';
 
 const loadOrdersView = () =>
@@ -89,6 +92,10 @@ const loadStoresViView = () =>
   import('./components/StoresViView').then((m) => ({ default: m.StoresViView }));
 const loadEmergencyCenterModal = () =>
   import('./components/EmergencyCenterModal').then((m) => ({ default: m.EmergencyCenterModal }));
+const loadCommandPalette = () =>
+  import('./components/CommandPalette').then((m) => ({ default: m.CommandPalette }));
+const loadOverloadAlertCard = () =>
+  import('./components/OverloadAlertCard').then((m) => ({ default: m.OverloadAlertCard }));
 
 const OrdersView = lazy(loadOrdersView);
 const DishesView = lazy(loadDishesView);
@@ -96,6 +103,8 @@ const MembersView = lazy(loadMembersView);
 const ContentCollabView = lazy(loadContentCollabView);
 const StoresViView = lazy(loadStoresViView);
 const EmergencyCenterModal = lazy(loadEmergencyCenterModal);
+const CommandPalette = lazy(loadCommandPalette);
+const OverloadAlertCard = lazy(loadOverloadAlertCard);
 
 const prefetchedTabs = new Set<string>();
 function prefetchTabChunk(tab: NavTab) {
@@ -137,8 +146,8 @@ class WorkspaceErrorBoundary extends React.Component<
           role="alert"
           className="yb-card-elevated p-8 text-center space-y-3"
         >
-          <p className="font-serif-sc text-base font-bold text-[#1A1715]">当前视图加载遇到异常</p>
-          <p className="text-xs text-[#786D61]">{this.state.message}</p>
+          <p className="font-serif-sc text-base font-bold text-lacquer">当前视图加载遇到异常</p>
+          <p className="text-xs text-ink-muted">{this.state.message}</p>
           <button
             type="button"
             onClick={() => this.setState({ hasError: false, message: '' })}
@@ -183,6 +192,50 @@ declare global {
   }
 }
 
+function isShallowRecordEqual<T extends string | number | boolean>(
+  a?: Record<string, T>,
+  b?: Record<string, T>,
+): boolean {
+  if (a === b) return true;
+  const keysA = a ? Object.keys(a) : [];
+  const keysB = b ? Object.keys(b) : [];
+  if (keysA.length !== keysB.length) return false;
+  for (let i = 0; i < keysA.length; i++) {
+    const key = keysA[i];
+    if (!b || !Object.prototype.hasOwnProperty.call(b, key) || a![key] !== b[key]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isVoiceAlertStateEqual(a: VoiceAlertState, b: VoiceAlertState): boolean {
+  if (a === b) return true;
+  if (a.lastThresholdPct !== b.lastThresholdPct) return false;
+  if (
+    !isShallowRecordEqual(a.latchedStores, b.latchedStores) ||
+    !isShallowRecordEqual(a.latchedAt, b.latchedAt) ||
+    !isShallowRecordEqual(a.lastAnnouncedAt, b.lastAnnouncedAt) ||
+    !isShallowRecordEqual(a.ackedUntil, b.ackedUntil)
+  ) {
+    return false;
+  }
+  if (a.snoozeQueue.length !== b.snoozeQueue.length) return false;
+  for (let i = 0; i < a.snoozeQueue.length; i++) {
+    const itemA = a.snoozeQueue[i];
+    const itemB = b.snoozeQueue[i];
+    if (
+      itemA.storeId !== itemB.storeId ||
+      itemA.shortName !== itemB.shortName ||
+      itemA.snoozedAt !== itemB.snoozedAt ||
+      itemA.snoozedUntil !== itemB.snoozedUntil
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function applyBrandThemeToDom(theme: BrandThemeSpec) {
   const root = document.documentElement;
   root.style.setProperty('--brand-primary', theme.seedColor);
@@ -199,22 +252,54 @@ function getInitialBootstrapSnapshot(): AdminSnapshot | null {
     initialHydratedSnapshot = null;
     return null;
   }
-  let boot: AdminSnapshot | undefined = window.__INITIAL_BOOTSTRAP__;
+  let boot: (AdminSnapshot | ThinAdminBootstrap) | undefined = window.__INITIAL_BOOTSTRAP__;
   if (boot) {
     delete window.__INITIAL_BOOTSTRAP__;
   } else if (typeof document !== 'undefined') {
     const jsonEl = document.getElementById('__HSL_BOOT__');
     if (jsonEl && jsonEl.textContent) {
       try {
-        boot = JSON.parse(jsonEl.textContent) as AdminSnapshot;
+        boot = JSON.parse(jsonEl.textContent) as AdminSnapshot | ThinAdminBootstrap;
       } catch {
         boot = undefined;
       }
       jsonEl.remove();
     }
   }
-  initialHydratedSnapshot =
-    boot && Array.isArray(boot.stores) && Array.isArray(boot.dishes) ? boot : null;
+  if (boot && Array.isArray(boot.stores)) {
+    const isThin = 'activeOrders' in boot && !('orders' in boot);
+    if (isThin) {
+      const thinBoot = boot as ThinAdminBootstrap;
+      initialThinMeta = {
+        dishesDeferred: Boolean(thinBoot.dishesDeferred),
+        precomputedAll: thinBoot.precomputedAll ?? null,
+        ordersTotalCount: thinBoot.ordersTotalCount ?? thinBoot.activeOrders.length,
+        ordersHasMore: Boolean(thinBoot.ordersHasMore),
+        ordersNextCursor: thinBoot.ordersNextCursor ?? null,
+      };
+    } else {
+      initialThinMeta = null;
+    }
+    const normalized: AdminSnapshot = isThin
+      ? {
+          stores: (boot as ThinAdminBootstrap).stores,
+          dishes: Array.isArray((boot as ThinAdminBootstrap).dishes) ? (boot as ThinAdminBootstrap).dishes : [],
+          orders: Array.isArray((boot as ThinAdminBootstrap).activeOrders) ? (boot as ThinAdminBootstrap).activeOrders : [],
+          members: (boot as ThinAdminBootstrap).members,
+          signageBoards: (boot as ThinAdminBootstrap).signageBoards,
+          collabTasks: (boot as ThinAdminBootstrap).collabTasks,
+          restockOrders: (boot as ThinAdminBootstrap).restockOrders,
+          staffDispatches: (boot as ThinAdminBootstrap).staffDispatches,
+          themeSpec: (boot as ThinAdminBootstrap).themeSpec,
+          serverNow: (boot as ThinAdminBootstrap).serverNow,
+          revision: (boot as ThinAdminBootstrap).revision,
+        }
+      : (boot as AdminSnapshot);
+    initialHydratedSnapshot = Array.isArray(normalized.dishes) ? normalized : null;
+  } else {
+    initialHydratedSnapshot = null;
+    initialThinMeta = null;
+  }
   if (initialHydratedSnapshot && typeof document !== 'undefined' && initialHydratedSnapshot.themeSpec) {
     applyBrandThemeToDom(initialHydratedSnapshot.themeSpec);
   }
@@ -253,6 +338,14 @@ function playChimeFallback() {
   }
 }
 
+let initialThinMeta: {
+  dishesDeferred: boolean;
+  precomputedAll: OverviewPrecomputedBundle | null;
+  ordersTotalCount: number;
+  ordersHasMore: boolean;
+  ordersNextCursor: string | null;
+} | null = null;
+
 export function App() {
   const initialBootstrap = useMemo(() => getInitialBootstrapSnapshot(), []);
   const [snapshot, setSnapshot] = useState<AdminSnapshot | null>(initialBootstrap);
@@ -272,6 +365,23 @@ export function App() {
   const storeFilterRef = useRef<StoreId | 'all'>('all');
   storeFilterRef.current = storeFilter;
   const [storeSheetOpen, setStoreSheetOpen] = useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [overviewBundle, setOverviewBundle] = useState<OverviewPrecomputedBundle | null>(
+    () => initialThinMeta?.precomputedAll ?? null,
+  );
+  const [trendMetric, setTrendMetric] = useState<'portions' | 'orders'>('portions');
+  const [ordersPageMeta, setOrdersPageMeta] = useState<{
+    totalCount: number;
+    hasMore: boolean;
+    nextCursor: string | null;
+  }>(() => ({
+    totalCount: initialThinMeta?.ordersTotalCount ?? initialBootstrap?.orders.length ?? 0,
+    hasMore: initialThinMeta?.ordersHasMore ?? false,
+    nextCursor: initialThinMeta?.ordersNextCursor ?? null,
+  }));
+  const dishesLoadedRef = useRef<boolean>(
+    Boolean(initialBootstrap && initialBootstrap.dishes.length > 0 && !initialThinMeta?.dishesDeferred),
+  );
   const [serverOffsetMs, setServerOffsetMs] = useState(() => {
     if (!initialBootstrap?.serverNow) return 0;
     const parsed = Date.parse(initialBootstrap.serverNow);
@@ -284,6 +394,9 @@ export function App() {
   );
   const inFlightMutationsRef = useRef<number>(0);
   const deferredSseRevisionRef = useRef<number>(0);
+  const pendingSseEventsRef = useRef<Array<Partial<SseSnapshotEvent>>>([]);
+  const sseRafIdRef = useRef<number | null>(null);
+  const sseTimerIdRef = useRef<number | null>(null);
 
   // Global SCADA voice alert state (persists across all navigation tabs)
   const [voiceAlertEnabled, setVoiceAlertEnabled] = useState(false);
@@ -375,10 +488,20 @@ export function App() {
     setAnalyticsEpoch(inc.analyticsEpoch);
   }, []);
 
+  const applyIncrementalPatches = useCallback((patches: SnapshotDeltaPatch[]) => {
+    const inc = incrementalRef.current;
+    if (!inc || patches.length === 0) return;
+    for (let i = 0; i < patches.length; i++) {
+      applyDeltaToIncrementalAnalytics(inc, patches[i]);
+    }
+    setAnalyticsEpoch(inc.analyticsEpoch);
+  }, []);
+
   const applyServerSnapshot = useCallback(
     (data: AdminSnapshot) => {
       incrementalRef.current = createIncrementalAnalyticsState(data);
       setAnalyticsEpoch((e) => e + 1);
+      snapshotRef.current = data;
       setSnapshot(data);
       applyBrandThemeToDom(data.themeSpec);
       if (typeof data.revision === 'number') {
@@ -456,10 +579,131 @@ export function App() {
     return () => window.clearTimeout(timer);
   }, []);
 
-  // Live SSE synchronization across multi-client terminals (delta-patch first, deadband clock sync)
+  // Live SSE synchronization across multi-client terminals (rAF-coalesced delta-patch first, deadband clock sync)
   useEffect(() => {
     if (typeof EventSource === 'undefined') return;
     const es = new EventSource('/api/v1/events');
+
+    const cancelScheduledSseFlush = () => {
+      if (sseRafIdRef.current !== null && typeof window !== 'undefined') {
+        window.cancelAnimationFrame(sseRafIdRef.current);
+        sseRafIdRef.current = null;
+      }
+      if (sseTimerIdRef.current !== null && typeof window !== 'undefined') {
+        window.clearTimeout(sseTimerIdRef.current);
+        sseTimerIdRef.current = null;
+      }
+    };
+
+    const flushPendingSseEvents = () => {
+      const queued = pendingSseEventsRef.current.splice(0, pendingSseEventsRef.current.length);
+      if (queued.length === 0) return;
+
+      if (inFlightMutationsRef.current > 0) {
+        for (let i = 0; i < queued.length; i++) {
+          const rev = queued[i].revision;
+          if (typeof rev === 'number' && Number.isFinite(rev)) {
+            deferredSseRevisionRef.current = Math.max(deferredSseRevisionRef.current, rev);
+          }
+        }
+        return;
+      }
+
+      let workingSnapshot = snapshotRef.current;
+      let currentRev = revisionRef.current;
+      let appliedAny = false;
+      let needsFullRefetch = false;
+      let latestThemeSpec: BrandThemeSpec | undefined;
+      const appliedPatches: SnapshotDeltaPatch[] = [];
+
+      for (let i = 0; i < queued.length; i++) {
+        const meta = queued[i];
+        if (typeof meta.revision !== 'number' || !Number.isFinite(meta.revision)) {
+          continue;
+        }
+        if (!shouldRefetchForSseRevision(currentRev, meta.revision)) {
+          continue;
+        }
+
+        const canApplyDelta =
+          Boolean(workingSnapshot) &&
+          Boolean(meta.patch) &&
+          !meta.patch?.fullReset &&
+          typeof meta.prevRevision === 'number' &&
+          meta.prevRevision === currentRev;
+
+        if (canApplyDelta && workingSnapshot && meta.patch) {
+          workingSnapshot = applySnapshotDeltaPatch(
+            workingSnapshot,
+            meta.patch,
+            meta.revision,
+            meta.serverNow,
+          );
+          currentRev = meta.revision;
+          appliedAny = true;
+          appliedPatches.push(meta.patch);
+          if (meta.patch.themeSpec) {
+            latestThemeSpec = meta.patch.themeSpec;
+          }
+        } else {
+          needsFullRefetch = true;
+          break;
+        }
+      }
+
+      if (needsFullRefetch) {
+        void fetchBootstrap(true);
+        return;
+      }
+
+      if (appliedAny && workingSnapshot) {
+        revisionRef.current = currentRev;
+        snapshotRef.current = workingSnapshot;
+        if (latestThemeSpec) {
+          applyBrandThemeToDom(latestThemeSpec);
+        }
+        applyIncrementalPatches(appliedPatches);
+        setSnapshot(workingSnapshot);
+      }
+    };
+
+    const scheduleSseFlush = () => {
+      if (sseRafIdRef.current !== null || sseTimerIdRef.current !== null) {
+        return;
+      }
+      const isHidden = typeof document !== 'undefined' && document.hidden;
+      if (
+        !isHidden &&
+        typeof window !== 'undefined' &&
+        typeof window.requestAnimationFrame === 'function'
+      ) {
+        sseRafIdRef.current = window.requestAnimationFrame(() => {
+          sseRafIdRef.current = null;
+          flushPendingSseEvents();
+        });
+      } else if (typeof window !== 'undefined') {
+        sseTimerIdRef.current = window.setTimeout(() => {
+          sseTimerIdRef.current = null;
+          flushPendingSseEvents();
+        }, 16);
+      } else {
+        flushPendingSseEvents();
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (
+        typeof document !== 'undefined' &&
+        document.hidden &&
+        sseRafIdRef.current !== null &&
+        pendingSseEventsRef.current.length > 0
+      ) {
+        window.cancelAnimationFrame(sseRafIdRef.current);
+        sseRafIdRef.current = null;
+        scheduleSseFlush();
+      }
+    };
+
     es.onopen = () => {
       setSseStatus('live');
     };
@@ -482,63 +726,37 @@ export function App() {
           if (!shouldRefetchForSseRevision(revisionRef.current, meta.revision)) {
             return;
           }
-          const currentSnapshot = snapshotRef.current;
-          const canApplyDelta =
-            Boolean(currentSnapshot) &&
-            Boolean(meta.patch) &&
-            !meta.patch?.fullReset &&
-            typeof meta.prevRevision === 'number' &&
-            meta.prevRevision === revisionRef.current;
-
-          if (canApplyDelta && currentSnapshot && meta.patch) {
-            const patched = applySnapshotDeltaPatch(
-              currentSnapshot,
-              meta.patch,
-              meta.revision,
-              meta.serverNow,
-            );
-            revisionRef.current = meta.revision;
-            if (meta.patch.themeSpec) {
-              applyBrandThemeToDom(meta.patch.themeSpec);
-            }
-            applyIncrementalPatch(meta.patch);
-            setSnapshot(patched);
-          } else {
-            void fetchBootstrap(true);
-          }
+          pendingSseEventsRef.current.push(meta);
+          scheduleSseFlush();
         }
       } catch {
         // Ignore malformed SSE frame
       }
     };
     es.addEventListener('snapshot', onSnapshotEvent);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibilityChange);
+    }
     return () => {
+      cancelScheduledSseFlush();
+      pendingSseEventsRef.current.length = 0;
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+      }
       es.removeEventListener('snapshot', onSnapshotEvent);
       es.close();
     };
-  }, [fetchBootstrap, syncServerOffsetSafe, applyIncrementalPatch]);
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        if (emergencyModalOpen) {
-          setEmergencyModalOpen(false);
-        } else if (storeSheetOpen) {
-          setStoreSheetOpen(false);
-        }
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [storeSheetOpen, emergencyModalOpen]);
+  }, [fetchBootstrap, syncServerOffsetSafe, applyIncrementalPatches]);
 
   const handleAdvanceOrder = useCallback(
     async (orderId: string, nextStatus: OrderStatus) => {
-      const prevOrder = snapshotRef.current?.orders.find((o) => o.id === orderId);
-      if (prevOrder) {
+      const currentSnapshot = snapshotRef.current;
+      const prevOrder = currentSnapshot?.orders.find((o) => o.id === orderId);
+      if (currentSnapshot && prevOrder) {
         const nowIso = new Date(Date.now() + serverOffsetMsRef.current).toISOString();
+        const baseOrders = currentSnapshot.orders;
         const optimisticOrders = applyOptimisticOrderAdvance(
-          snapshotRef.current!.orders,
+          baseOrders,
           orderId,
           nextStatus,
           nowIso,
@@ -547,14 +765,17 @@ export function App() {
         if (optimisticOrder) {
           applyIncrementalPatch({ orderUpsert: optimisticOrder });
         }
-        setSnapshot((prev) =>
-          prev
-            ? {
-                ...prev,
-                orders: applyOptimisticOrderAdvance(prev.orders, orderId, nextStatus, nowIso),
-              }
-            : prev,
-        );
+        setSnapshot((prev) => {
+          if (!prev) return prev;
+          if (prev.orders === baseOrders) {
+            return { ...prev, orders: optimisticOrders };
+          }
+          if (!optimisticOrder) return prev;
+          return {
+            ...prev,
+            orders: prev.orders.map((o) => (o.id === orderId ? optimisticOrder : o)),
+          };
+        });
         showNotice(`${prevOrder.tableOrCode} 已更新为「${nextStatus}」`);
       }
       try {
@@ -589,37 +810,84 @@ export function App() {
 
   const handleCreateOrder = useCallback(
     async (payload: Parameters<typeof adminApi.createOrder>[0]) => {
-      await runTrackedMutation(async () => {
-        const { order, revision } = await adminApi.createOrder(payload);
-        syncRevision(revision);
-        applyIncrementalPatch({ orderUpsert: order });
-        setSnapshot((prev) => (prev ? { ...prev, orders: [order, ...prev.orders] } : prev));
-        showNotice(`已落单 ${order.tableOrCode}`);
-      });
+      const tempId = `opt-${Date.now()}`;
+      const optTotal = payload.items.reduce((s, it) => s + it.price * it.qty, 0);
+      const optStoreName =
+        snapshotRef.current?.stores.find((s) => s.id === payload.storeId)?.name ?? payload.storeId;
+      const optimisticOrder: AdminOrder = {
+        id: tempId,
+        storeId: payload.storeId,
+        storeName: optStoreName,
+        diningType: payload.diningType,
+        tableOrCode: payload.tableOrCode,
+        guestName: payload.guestName,
+        status: '待接单',
+        total: optTotal,
+        originalTotal: optTotal,
+        savedAmount: 0,
+        paidByBalance: false,
+        earnedPoints: 0,
+        note: payload.note,
+        items: payload.items,
+        createdAt: new Date().toISOString(),
+      };
+      setSnapshot((prev) => (prev ? { ...prev, orders: [optimisticOrder, ...prev.orders] } : prev));
+      showNotice(`已落单 ${payload.tableOrCode}`);
+      try {
+        await runTrackedMutation(async () => {
+          const { order, revision } = await adminApi.createOrder(payload);
+          syncRevision(revision);
+          applyIncrementalPatch({ orderUpsert: order });
+          setSnapshot((prev) =>
+            prev
+              ? { ...prev, orders: [order, ...prev.orders.filter((o) => o.id !== tempId && o.id !== order.id)] }
+              : prev,
+          );
+        });
+      } catch (err) {
+        setSnapshot((prev) => (prev ? { ...prev, orders: prev.orders.filter((o) => o.id !== tempId) } : prev));
+        showNotice(err instanceof Error ? err.message : '落单失败，已回滚');
+        throw err;
+      }
     },
     [runTrackedMutation, showNotice, syncRevision, applyIncrementalPatch],
   );
 
   const handleBatchUrgeOrders = useCallback(
-    async (scopeStoreId: StoreId | 'all' = storeFilterRef.current) =>
-      runTrackedMutation(async () => {
-        const res = await adminApi.batchUrgeCookingOrders(scopeStoreId);
-        syncRevision(res.revision);
-        applyIncrementalPatch({ ordersUpsert: res.orders });
-        const updatedMap = new Map(res.orders.map((o) => [o.id, o]));
-        setSnapshot((prev) =>
-          prev
-            ? {
-                ...prev,
-                orders: prev.orders.map((o) => updatedMap.get(o.id) ?? o),
-              }
-            : prev,
-        );
-        showNotice(
-          `已向后厨批量发送催菜提醒：${res.urgedCount} 单在炒（共 ${res.totalUrgedDishes} 份菜品）`,
-        );
-        return res;
-      }),
+    async (scopeStoreId: StoreId | 'all' = storeFilterRef.current) => {
+      const prevOrders = snapshotRef.current?.orders ?? [];
+      const urgedAtIso = new Date().toISOString();
+      const optimisticOrders = prevOrders.map((o) =>
+        o.status === '炒制中' && (scopeStoreId === 'all' || o.storeId === scopeStoreId)
+          ? { ...o, lastUrgedAt: urgedAtIso, urgeCount: (o.urgeCount ?? 0) + 1 }
+          : o,
+      );
+      setSnapshot((prev) => (prev ? { ...prev, orders: optimisticOrders } : prev));
+      try {
+        return await runTrackedMutation(async () => {
+          const res = await adminApi.batchUrgeCookingOrders(scopeStoreId);
+          syncRevision(res.revision);
+          applyIncrementalPatch({ ordersUpsert: res.orders });
+          const updatedMap = new Map(res.orders.map((o) => [o.id, o]));
+          setSnapshot((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  orders: prev.orders.map((o) => updatedMap.get(o.id) ?? o),
+                }
+              : prev,
+          );
+          showNotice(
+            `已向后厨批量发送催菜提醒：${res.urgedCount} 单在炒（共 ${res.totalUrgedDishes} 份菜品）`,
+          );
+          return res;
+        });
+      } catch (err) {
+        setSnapshot((prev) => (prev ? { ...prev, orders: prevOrders } : prev));
+        showNotice(err instanceof Error ? err.message : '批量催单失败，已回滚');
+        throw err;
+      }
+    },
     [runTrackedMutation, showNotice, syncRevision, applyIncrementalPatch],
   );
 
@@ -678,25 +946,42 @@ export function App() {
   );
 
   const handleBatchUpdateDishAvailability = useCallback(
-    async (ids: string[], available: boolean) =>
-      runTrackedMutation(async () => {
-        const { dishes: updatedDishes, updatedCount, skippedCount, previousStates, revision } =
-          await adminApi.batchUpdateDishAvailability(ids, available, storeFilterRef.current);
-        syncRevision(revision);
-        applyIncrementalPatch({ dishesUpsert: updatedDishes });
-        const updatedMap = new Map(updatedDishes.map((d) => [d.id, d]));
-        setSnapshot((prev) =>
-          prev
-            ? {
-                ...prev,
-                dishes: prev.dishes.map((d) => updatedMap.get(d.id) ?? d),
-              }
-            : prev,
-        );
-        const skipNote = skippedCount > 0 ? `（${skippedCount} 道原状态一致已跳过）` : '';
-        showNotice(`已批量${available ? '恢复' : '估清'} ${updatedCount} 道菜品${skipNote}`);
-        return { updatedCount, skippedCount, previousStates };
-      }),
+    async (ids: string[], available: boolean) => {
+      const idSet = new Set(ids);
+      const prevDishes = snapshotRef.current?.dishes ?? [];
+      setSnapshot((prev) =>
+        prev
+          ? {
+              ...prev,
+              dishes: prev.dishes.map((d) => (idSet.has(d.id) ? { ...d, available } : d)),
+            }
+          : prev,
+      );
+      try {
+        return await runTrackedMutation(async () => {
+          const { dishes: updatedDishes, updatedCount, skippedCount, previousStates, revision } =
+            await adminApi.batchUpdateDishAvailability(ids, available, storeFilterRef.current);
+          syncRevision(revision);
+          applyIncrementalPatch({ dishesUpsert: updatedDishes });
+          const updatedMap = new Map(updatedDishes.map((d) => [d.id, d]));
+          setSnapshot((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  dishes: prev.dishes.map((d) => updatedMap.get(d.id) ?? d),
+                }
+              : prev,
+          );
+          const skipNote = skippedCount > 0 ? `（${skippedCount} 道原状态一致已跳过）` : '';
+          showNotice(`已批量${available ? '恢复' : '估清'} ${updatedCount} 道菜品${skipNote}`);
+          return { updatedCount, skippedCount, previousStates };
+        });
+      } catch (err) {
+        setSnapshot((prev) => (prev ? { ...prev, dishes: prevDishes } : prev));
+        showNotice(err instanceof Error ? err.message : '批量更新菜品状态失败，已回滚');
+        throw err;
+      }
+    },
     [runTrackedMutation, showNotice, syncRevision, applyIncrementalPatch],
   );
 
@@ -912,8 +1197,112 @@ export function App() {
       ? '全部门店'
       : snapshot?.stores.find((s) => s.id === storeFilter)?.shortName ?? '全部门店';
 
-  // O(1) incremental projections powered by IncrementalAnalyticsState
+  // Hydrate deferred dishes catalog on thin bootstrap
+  useEffect(() => {
+    if (!snapshot || dishesLoadedRef.current) return;
+    let cancelled = false;
+    dishesLoadedRef.current = true;
+    adminApi
+      .getDishesCatalog()
+      .then((res) => {
+        if (cancelled || !Array.isArray(res.dishes)) return;
+        setSnapshot((prev) => {
+          if (!prev) return prev;
+          const next = { ...prev, dishes: res.dishes };
+          incrementalRef.current = createIncrementalAnalyticsState(next);
+          return next;
+        });
+        setAnalyticsEpoch((e) => e + 1);
+      })
+      .catch(() => {
+        dishesLoadedRef.current = false;
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [snapshot]);
+
+  const handleRequestFullOverviewBundle = useCallback(() => {
+    adminApi
+      .getOverviewView(storeFilter, overloadThresholdPct, trendMetric)
+      .then((bundle) => {
+        setOverviewBundle(bundle);
+      })
+      .catch(() => {});
+  }, [storeFilter, overloadThresholdPct, trendMetric]);
+
+  useEffect(() => {
+    if (!snapshot) return;
+    let cancelled = false;
+    adminApi
+      .getOverviewView(storeFilter, overloadThresholdPct, trendMetric)
+      .then((bundle) => {
+        if (!cancelled) setOverviewBundle(bundle);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [snapshot?.revision, storeFilter, overloadThresholdPct, trendMetric]);
+
+  const handleLoadMoreOrders = useCallback(async () => {
+    if (!ordersPageMeta.hasMore || !ordersPageMeta.nextCursor) return;
+    const page = await adminApi.getOrdersPage({
+      storeId: storeFilter,
+      limit: 30,
+      cursor: ordersPageMeta.nextCursor,
+    });
+    setOrdersPageMeta({
+      totalCount: page.totalCount,
+      hasMore: page.hasMore,
+      nextCursor: page.nextCursor,
+    });
+    setSnapshot((prev) => {
+      if (!prev) return prev;
+      const seen = new Set(prev.orders.map((o) => o.id));
+      const merged = [...prev.orders, ...page.items.filter((o) => !seen.has(o.id))];
+      return { ...prev, orders: merged };
+    });
+  }, [ordersPageMeta.hasMore, ordersPageMeta.nextCursor, storeFilter]);
+
+  const handleOrdersFiltersChange = useCallback(
+    (filters: { status?: OrderStatus | '全部' | 'all' | 'active'; diningType?: '堂食' | '自提' | '全部' | 'all'; q?: string }) => {
+      const apiStatus = filters.status === '全部' ? 'all' : filters.status;
+      const apiDiningType = filters.diningType === '全部' ? 'all' : filters.diningType;
+      void adminApi
+        .getOrdersPage({
+          storeId: storeFilter,
+          status: apiStatus,
+          diningType: apiDiningType,
+          q: filters.q,
+          limit: 30,
+        })
+        .then((page) => {
+          setOrdersPageMeta({
+            totalCount: page.totalCount,
+            hasMore: page.hasMore,
+            nextCursor: page.nextCursor,
+          });
+          if (page.items.length > 0) {
+            setSnapshot((prev) => {
+              if (!prev) return prev;
+              const byId = new Map(prev.orders.map((o) => [o.id, o]));
+              for (const item of page.items) byId.set(item.id, item);
+              return { ...prev, orders: Array.from(byId.values()) };
+            });
+          }
+        })
+        .catch(() => {});
+    },
+    [storeFilter],
+  );
+
+  // O(1) incremental projections powered by IncrementalAnalyticsState & server precomputed bundle
+  const matchingOverviewBundle =
+    overviewBundle && overviewBundle.storeFilter === storeFilter ? overviewBundle : null;
+
   const heatmapRows = useMemo(() => {
+    if (matchingOverviewBundle?.heatmapRows) return matchingOverviewBundle.heatmapRows;
     if (!snapshot) return [];
     void analyticsEpoch;
     const inc = incrementalRef.current;
@@ -921,19 +1310,40 @@ export function App() {
       return projectIncrementalStoreHeatmap(inc, snapshot.stores, overloadThresholdPct);
     }
     return computeStoreHeatmap(snapshot.stores, snapshot.orders, overloadThresholdPct);
-  }, [snapshot, overloadThresholdPct, analyticsEpoch]);
+  }, [matchingOverviewBundle, snapshot, overloadThresholdPct, analyticsEpoch]);
+
+  const overloadedStores = useMemo(
+    () => heatmapRows.filter((r) => r.busyLevel === 'overload'),
+    [heatmapRows],
+  );
 
   const precomputedOverviewMetrics = useMemo(() => {
+    if (matchingOverviewBundle?.overviewMetrics) return matchingOverviewBundle.overviewMetrics;
     if (!snapshot || !incrementalRef.current) return undefined;
     void analyticsEpoch;
     return projectIncrementalOverviewMetrics(incrementalRef.current, storeFilter);
-  }, [snapshot, storeFilter, analyticsEpoch]);
+  }, [matchingOverviewBundle, snapshot, storeFilter, analyticsEpoch]);
 
   const precomputedStoreSummaries = useMemo(() => {
+    if (matchingOverviewBundle?.storeSummaries) return matchingOverviewBundle.storeSummaries;
     if (!snapshot || !incrementalRef.current) return undefined;
     void analyticsEpoch;
     return projectIncrementalStoreSummaries(incrementalRef.current, snapshot.stores);
-  }, [snapshot, analyticsEpoch]);
+  }, [matchingOverviewBundle, snapshot, analyticsEpoch]);
+
+  const precomputedOrderDistribution = useMemo(() => {
+    if (matchingOverviewBundle?.orderDistribution) return matchingOverviewBundle.orderDistribution;
+    if (!snapshot || !incrementalRef.current) return undefined;
+    void analyticsEpoch;
+    return projectIncrementalOrderStatusDistribution(incrementalRef.current, storeFilter);
+  }, [matchingOverviewBundle, snapshot, storeFilter, analyticsEpoch]);
+
+  const precomputedStoreEfficiency = useMemo(() => {
+    if (matchingOverviewBundle?.storeEfficiency) return matchingOverviewBundle.storeEfficiency;
+    if (!snapshot || !incrementalRef.current) return undefined;
+    void analyticsEpoch;
+    return projectIncrementalStoreEfficiencyInsights(incrementalRef.current, snapshot.stores, storeFilter);
+  }, [matchingOverviewBundle, snapshot, storeFilter, analyticsEpoch]);
 
   const precomputedDishSalesTrends = useMemo(() => {
     if (!snapshot || !incrementalRef.current || activeTab !== 'dishes') return undefined;
@@ -1023,19 +1433,23 @@ export function App() {
     [voicePresetId, selectedVoiceURI],
   );
 
-  // Global SCADA hysteresis + cooldown voice & chime monitor
+  const prevVoiceAlertEnabledRef = useRef(voiceAlertEnabled);
+
+  // Global SCADA hysteresis + cooldown voice & chime monitor (audio/card only; visual overload pill stays decoupled)
   useEffect(() => {
+    const wasEnabled = prevVoiceAlertEnabledRef.current;
+    prevVoiceAlertEnabledRef.current = voiceAlertEnabled;
     if (!voiceAlertEnabled) {
-      const resetState = createInitialVoiceAlertState();
-      voiceStateRef.current = resetState;
-      setVoiceAlertState(resetState);
-      setLastAlertText('');
-      setEmergencyModalOpen(false);
-      setEmergencyTrackedStores([]);
-      setDispatchedInSession({});
-      setDispatchError('');
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
+      if (wasEnabled) {
+        const resetState = createInitialVoiceAlertState();
+        voiceStateRef.current = resetState;
+        setVoiceAlertState((prev) =>
+          isVoiceAlertStateEqual(prev, resetState) ? prev : resetState,
+        );
+        setLastAlertText('');
+        if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+          window.speechSynthesis.cancel();
+        }
       }
       return;
     }
@@ -1049,14 +1463,20 @@ export function App() {
       180_000,
       overloadThresholdPct,
     );
-    voiceStateRef.current = nextState;
-    setVoiceAlertState(nextState);
+    if (!isVoiceAlertStateEqual(voiceStateRef.current, nextState)) {
+      voiceStateRef.current = nextState;
+    }
+    setVoiceAlertState((prev) => (isVoiceAlertStateEqual(prev, nextState) ? prev : nextState));
 
     if (activeLatchedRows.length === 0) {
-      setLastAlertText('');
-      setEmergencyTrackedStores((prev) =>
-        prev.filter((id) => heatmapRows.find((r) => r.storeId === id)?.busyLevel === 'overload'),
-      );
+      setLastAlertText((prev) => (prev === '' ? prev : ''));
+      setEmergencyTrackedStores((prev) => {
+        if (prev.length === 0) return prev;
+        const filtered = prev.filter(
+          (id) => heatmapRows.find((r) => r.storeId === id)?.busyLevel === 'overload',
+        );
+        return filtered.length === prev.length ? prev : filtered;
+      });
     } else if (storesToAnnounce.length > 0) {
       const names = storesToAnnounce.map((r) => r.shortName);
       const message = buildVoiceAlertMessage(names, voicePresetId);
@@ -1329,6 +1749,14 @@ export function App() {
     showNotice(previewText);
   }, [voicePresetId, speakWithVoiceConfig, showNotice]);
 
+  const handleOpenEmergencyModal = useCallback(() => {
+    setDispatchError('');
+    setEmergencyTrackedStores((prev) =>
+      Array.from(new Set([...prev, ...overloadedStores.map((r) => r.storeId)])),
+    );
+    setEmergencyModalOpen(true);
+  }, [overloadedStores]);
+
   const handleCloseEmergencyModal = useCallback(() => {
     setEmergencyModalOpen(false);
     setEmergencyTrackedStores((prev) =>
@@ -1336,33 +1764,144 @@ export function App() {
     );
   }, [heatmapRows]);
 
+  useEffect(() => {
+    const TAB_KEYS: Record<string, NavTab> = {
+      '1': 'overview',
+      '2': 'orders',
+      '3': 'dishes',
+      '4': 'members',
+      '5': 'content',
+      '6': 'stores',
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandPaletteOpen((v) => !v);
+        return;
+      }
+      if (e.key === 'Escape') {
+        if (commandPaletteOpen) {
+          setCommandPaletteOpen(false);
+        } else if (emergencyModalOpen) {
+          handleCloseEmergencyModal();
+        } else if (storeSheetOpen) {
+          setStoreSheetOpen(false);
+        } else {
+          window.dispatchEvent(new CustomEvent('kds:escape'));
+        }
+        return;
+      }
+      if (
+        e.altKey &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.shiftKey &&
+        (e.key.toLowerCase() === 'e' || e.code === 'KeyE')
+      ) {
+        e.preventDefault();
+        if (emergencyModalOpen) {
+          handleCloseEmergencyModal();
+        } else {
+          handleOpenEmergencyModal();
+        }
+        return;
+      }
+      if (e.altKey && !e.ctrlKey && !e.metaKey && /^[0-5]$/.test(e.key)) {
+        e.preventDefault();
+        const idx = Number(e.key);
+        if (idx === 0) {
+          handleSelectStore('all');
+        } else if (snapshot?.stores[idx - 1]) {
+          handleSelectStore(snapshot.stores[idx - 1].id);
+        }
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+      if (isTyping || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (commandPaletteOpen || emergencyModalOpen || storeSheetOpen) return;
+
+      if (TAB_KEYS[e.key]) {
+        e.preventDefault();
+        handleSelectNavTab(TAB_KEYS[e.key]);
+        return;
+      }
+      if (e.key === '/') {
+        const searchEl = document.querySelector<HTMLInputElement>('[data-kds-search="true"]');
+        if (searchEl) {
+          e.preventDefault();
+          searchEl.focus();
+          searchEl.select();
+        }
+        return;
+      }
+      if (e.key.toLowerCase() === 'n') {
+        e.preventDefault();
+        handleSelectNavTab('orders');
+        window.setTimeout(() => window.dispatchEvent(new CustomEvent('kds:new-order')), 40);
+        return;
+      }
+      if (e.key.toLowerCase() === 'u') {
+        e.preventDefault();
+        void handleBatchUrgeOrders(storeFilterRef.current);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    commandPaletteOpen,
+    storeSheetOpen,
+    emergencyModalOpen,
+    snapshot?.stores,
+    handleCloseEmergencyModal,
+    handleOpenEmergencyModal,
+    handleSelectNavTab,
+    handleSelectStore,
+    handleBatchUrgeOrders,
+  ]);
+
   return (
-    <div className="min-h-dvh flex flex-col bg-[#F7F3EB] text-[#1A1715] relative overflow-x-clip">
-      {/* Whisper-Quiet Xuan-Paper Pattern Watermarks (Pure Luxury Restraint) */}
-      <img
-        src="/assets/patterns/keyfret-crest.png"
-        alt=""
+    <div className="min-h-dvh flex flex-col bg-xuan text-lacquer relative overflow-x-clip">
+      {/* Whisper-Quiet Xuan-Paper Pattern Watermarks (Inline SVG — 0 network bytes, non-LCP) */}
+      <svg
         aria-hidden="true"
-        decoding="async"
-        className="pointer-events-none select-none fixed top-14 -right-6 w-60 lg:w-72 opacity-[0.042] z-0"
-      />
-      <img
-        src="/assets/patterns/pomegranate-line.png"
-        alt=""
+        viewBox="0 0 160 96"
+        fill="none"
+        className="pointer-events-none select-none absolute top-14 -right-6 w-60 lg:w-72 h-auto text-[#8A6D3B] opacity-[0.042] z-0"
+      >
+        <path
+          d="M8 8h144v80H8V8zm14 14v52h116V22H22zm14 14h88v24H36V36zm14 10v4h60v-4H50z"
+          stroke="currentColor"
+          strokeWidth="2.2"
+        />
+      </svg>
+      <svg
         aria-hidden="true"
-        decoding="async"
-        className="pointer-events-none select-none fixed bottom-14 md:bottom-2 -left-8 w-52 lg:w-64 opacity-[0.038] z-0"
-      />
+        viewBox="0 0 120 120"
+        fill="none"
+        className="pointer-events-none select-none absolute bottom-14 md:bottom-2 -left-8 w-52 lg:w-64 h-auto text-[#8A6D3B] opacity-[0.038] z-0"
+      >
+        <path
+          d="M60 16l8 12-8 4-8-4 8-12zm0 16c22 0 38 16 38 38s-16 36-38 36-38-14-38-36 16-38 38-38zm0 14c-13 0-24 10-24 24s11 22 24 22 24-9 24-22-11-24-24-24z"
+          stroke="currentColor"
+          strokeWidth="2"
+        />
+      </svg>
 
       {/* Isolated Auto-Fade Toast Banner (0 App re-renders when showing/hiding) */}
       <ToastBanner />
 
       {/* Flagship Editorial Masthead Bar (Pure CSS Frosted Glass + Antique-Gold Hairline) */}
-      <header className="sticky top-0 z-30 h-14 md:h-[66px] yb-frost-light border-x-0 border-t-0 border-b border-[#DFD3BD]/80">
+      <header className="sticky top-0 z-30 h-14 md:h-[66px] yb-frost-light border-x-0 border-t-0 border-b border-xuan-hairline/80">
         {/* Top 2px Obsidian & Antique-Gold Lacquer Trim */}
         <div
           aria-hidden="true"
-          className="absolute top-0 inset-x-0 h-[2px] bg-gradient-to-r from-[#1A1715] via-[#B68B4C] to-[#1A1715] opacity-85"
+          className="absolute top-0 inset-x-0 h-[2px] bg-gradient-to-r from-lacquer via-gold to-lacquer opacity-85"
         />
 
         <div className="max-w-[1440px] mx-auto w-full h-full px-4 lg:px-8 flex items-center justify-between gap-2 lg:gap-4">
@@ -1377,6 +1916,9 @@ export function App() {
               <img
                 src="/assets/heshiliu-gold-horizontal.png"
                 alt="何世榴"
+                width={699}
+                height={208}
+                fetchPriority="high"
                 referrerPolicy="no-referrer"
                 decoding="async"
                 className="h-7 lg:h-8 w-auto object-contain group-hover:scale-[1.03] transition-transform"
@@ -1387,11 +1929,11 @@ export function App() {
               type="button"
               onClick={() => setStoreSheetOpen(true)}
               aria-label="切换门店"
-              className="craft-press inline-flex items-center gap-1 lg:gap-1.5 px-2.5 lg:px-3 py-1.5 rounded-full bg-[#FCFBF8]/90 hover:bg-[#FCFBF8] border border-[#D9CCB4] hover:border-[#B68B4C]/65 shadow-[0_1px_2px_rgba(26,23,21,0.05)] text-[11px] lg:text-xs text-[#3A3027] transition truncate max-w-[138px] lg:max-w-[170px] xl:max-w-[205px]"
+              className="craft-press inline-flex items-center gap-1 lg:gap-1.5 px-2.5 lg:px-3 py-1.5 rounded-full bg-xuan-paper/90 hover:bg-xuan-paper border border-[#D9CCB4] hover:border-gold/65 shadow-[0_1px_2px_rgba(26,23,21,0.05)] text-[11px] lg:text-xs text-[#3A3027] transition truncate max-w-[138px] lg:max-w-[170px] xl:max-w-[205px]"
             >
               <MapPin className="w-3.5 h-3.5 text-[var(--brand-primary)] shrink-0" strokeWidth={1.85} />
               <span className="font-serif-sc font-bold truncate">{activeStoreLabel}</span>
-              <ChevronRight className="w-3 h-3 lg:w-3.5 lg:h-3.5 text-[#B68B4C] shrink-0" />
+              <ChevronRight className="w-3 h-3 lg:w-3.5 lg:h-3.5 text-gold shrink-0" />
             </button>
 
             {/* SSE Live Synchronization Telemetry Badge */}
@@ -1413,20 +1955,20 @@ export function App() {
               }
               className={`hidden md:inline-flex items-center gap-1.5 px-2 xl:px-2.5 py-1 rounded-full border text-[11px] font-serif-sc shrink-0 transition ${
                 sseStatus === 'live'
-                  ? 'bg-[#EDF7F1]/90 border-[#2E7D5B]/30 text-[#1E5B41]'
+                  ? 'bg-[#EDF7F1]/90 border-jade/30 text-jade-deep'
                   : sseStatus === 'reconnecting'
-                    ? 'bg-[#FEF3C7]/90 border-[#B45309]/35 text-[#92400E]'
-                    : 'bg-[#F3ECE0]/90 border-[#D9CCB4] text-[#6E6050]'
+                    ? 'bg-[#FEF3C7]/90 border-gold-deep/35 text-[#92400E]'
+                    : 'bg-xuan-sand/90 border-[#D9CCB4] text-ink-variant'
               }`}
             >
               <span
                 aria-hidden="true"
                 className={`yb-live-dot shrink-0 ${
                   sseStatus === 'live'
-                    ? 'bg-[#2E7D5B] text-[#2E7D5B]'
+                    ? 'bg-jade text-jade'
                     : sseStatus === 'reconnecting'
-                      ? 'bg-[#D97706] text-[#D97706]'
-                      : 'bg-[#B68B4C] text-[#B68B4C]'
+                      ? 'bg-gold text-gold'
+                      : 'bg-gold text-gold'
                 }`}
               />
               <span className="hidden xl:inline font-bold tracking-[0.02em]">
@@ -1449,7 +1991,7 @@ export function App() {
                 className="yb-dock-pill w-1/6 h-full"
                 style={{ transform: `translateX(${activeNavIndex * 100}%)` }}
               >
-                <div className="w-full h-full rounded-full bg-gradient-to-b from-[#29231E] to-[#161311] shadow-[0_3px_10px_-2px_rgba(26,23,21,0.45),inset_0_1px_0_rgba(226,194,133,0.28)] border border-[#D7B477]/42" />
+                <div className="w-full h-full rounded-full bg-gradient-to-b from-lacquer-raised to-lacquer-deep shadow-[0_3px_10px_-2px_rgba(26,23,21,0.45),inset_0_1px_0_rgba(226,194,133,0.28)] border border-gold-light/42" />
               </div>
             </div>
             {NAV_ITEMS.map((item) => {
@@ -1464,12 +2006,12 @@ export function App() {
                   onClick={() => handleSelectNavTab(item.id)}
                   aria-current={active ? 'page' : undefined}
                   className={`relative z-10 h-8 lg:h-9 flex items-center justify-center gap-1.5 rounded-full text-xs lg:text-[13px] font-serif-sc font-bold transition-colors whitespace-nowrap ${
-                    active ? 'text-[#FAF7F2]' : 'text-[#625546] hover:text-[#1A1715]'
+                    active ? 'text-on-lacquer' : 'text-[#625546] hover:text-lacquer'
                   }`}
                 >
                   <Icon
                     className={`w-3.5 h-3.5 shrink-0 transition-colors ${
-                      active ? 'text-[#E2C285]' : ''
+                      active ? 'text-gold-soft' : ''
                     }`}
                     strokeWidth={1.8}
                   />
@@ -1479,8 +2021,33 @@ export function App() {
             })}
           </nav>
 
-          {/* Right: Global SCADA Voice Toggle + Live Kitchen Counter Shortcut */}
-          <div className="flex items-center gap-2 shrink-0">
+          {/* Right: Cmd+K Trigger + Decoupled Overload Incident Pill + Global SCADA Voice Toggle + Live Kitchen Counter Shortcut */}
+          <div className="flex items-center gap-1.5 lg:gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setCommandPaletteOpen(true)}
+              title="全局命令面板 (Cmd/Ctrl+K)"
+              className="craft-press hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs bg-xuan-paper border border-xuan-hairline text-ink-variant hover:text-ink hover:border-gold transition whitespace-nowrap"
+            >
+              <span className="font-mono-num text-[11px]">⌘K</span>
+            </button>
+            {overloadedStores.length > 0 && (
+              <button
+                type="button"
+                data-testid="global-overload-pill"
+                onPointerEnter={() => void loadEmergencyCenterModal()}
+                onFocus={() => void loadEmergencyCenterModal()}
+                onClick={handleOpenEmergencyModal}
+                title={`紧急调配中心（Alt+E）· 当前 ${overloadedStores.length} 家门店超负荷`}
+                aria-label={`紧急调配：当前 ${overloadedStores.length} 家门店超负荷（快捷键 Alt+E）`}
+                className="craft-press inline-flex items-center gap-1.5 px-2.5 lg:px-3 py-1.5 rounded-full text-xs font-serif-sc font-bold bg-vermilion hover:bg-vermilion-deep text-on-lacquer border border-[#F59B92]/45 shadow-[0_2px_10px_rgba(181,50,38,0.32)] transition whitespace-nowrap"
+              >
+                <span className="yb-live-dot shrink-0 bg-[#FDE68A] text-[#FDE68A]" aria-hidden="true" />
+                <span aria-hidden="true">🔥</span>
+                <span className="font-mono-num tabular-nums">{overloadedStores.length}家超负荷</span>
+                <span className="hidden xl:inline text-[#FDE68A]">· 紧急调配</span>
+              </button>
+            )}
             <button
               type="button"
               role="switch"
@@ -1490,20 +2057,22 @@ export function App() {
               className={`craft-press hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-serif-sc font-bold border transition whitespace-nowrap ${
                 voiceAlertEnabled
                   ? 'yb-btn-lacquer'
-                  : 'bg-[#FCFBF8]/85 border-[#D8CBB3] text-[#6E6050] hover:text-[#1A1715] hover:border-[#B68B4C]/60'
+                  : 'bg-xuan-paper/85 border-[#D8CBB3] text-ink-variant hover:text-lacquer hover:border-gold/60'
               }`}
             >
               {voiceAlertEnabled ? (
-                <Volume2 className="w-3.5 h-3.5 text-[#E2C285] shrink-0" strokeWidth={1.8} />
+                <Volume2 className="w-3.5 h-3.5 text-gold-soft shrink-0" strokeWidth={1.8} />
               ) : (
-                <VolumeX className="w-3.5 h-3.5 text-[#8E8173] shrink-0" strokeWidth={1.8} />
+                <VolumeX className="w-3.5 h-3.5 text-ink-faint shrink-0" strokeWidth={1.8} />
               )}
-              <span className="hidden lg:inline">播报</span>
+              <span className={overloadedStores.length > 0 ? 'hidden xl:inline' : 'hidden lg:inline'}>
+                播报
+              </span>
               <span
                 className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono-num tabular-nums ${
                   voiceAlertEnabled
-                    ? 'bg-[#B53226] text-[#FAF7F2]'
-                    : 'bg-[#EFE8D8] text-[#786D61]'
+                    ? 'bg-vermilion text-on-lacquer'
+                    : 'bg-xuan-sand text-ink-muted'
                 }`}
               >
                 {voiceAlertEnabled ? 'ON' : 'OFF'}
@@ -1516,7 +2085,7 @@ export function App() {
               className={`craft-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-serif-sc font-bold transition whitespace-nowrap ${
                 pendingKitchenCount > 0
                   ? 'yb-btn-vermilion'
-                  : 'bg-[#FCFBF8]/85 border border-[#D8CBB3] text-[#6E6050] hover:text-[#1A1715] hover:border-[#B68B4C]/60'
+                  : 'bg-xuan-paper/85 border border-[#D8CBB3] text-ink-variant hover:text-lacquer hover:border-gold/60'
               }`}
             >
               <ChefHat className="w-3.5 h-3.5 shrink-0" strokeWidth={1.8} />
@@ -1532,26 +2101,28 @@ export function App() {
       {voiceAlertEnabled && (unackedOverloadRows.length > 0 || activeSnoozeQueue.length > 0) && (
         <section
           aria-label="门店语音告警与动态静音队列"
-          className="relative z-20 bg-[#F3ECE0]/90 backdrop-blur-md border-b border-[#DFD3BD] px-4 lg:px-8 py-3"
+          className="relative z-20 bg-xuan-sand/90 backdrop-blur-md border-b border-xuan-hairline px-4 lg:px-8 py-3"
         >
           <div className="max-w-[1440px] mx-auto space-y-2.5">
             {unackedOverloadRows.length > 0 && (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-                {unackedOverloadRows.map((row) => (
-                  <OverloadAlertCard
-                    key={row.storeId}
-                    row={row}
-                    todayOrders={snapshot?.orders ?? EMPTY_ORDERS}
-                    dishes={snapshot?.dishes ?? EMPTY_DISHES}
-                    latchedAtMs={voiceAlertState.latchedAt?.[row.storeId]}
-                    overloadThresholdPct={overloadThresholdPct}
-                    serverOffsetMs={serverOffsetMs}
-                    isShaking={shakingAlert?.storeId === row.storeId}
-                    onInspect={handleInspectOverloadAlert}
-                    onSnooze={handleSnoozeStore}
-                  />
-                ))}
-              </div>
+              <Suspense fallback={null}>
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {unackedOverloadRows.map((row) => (
+                    <OverloadAlertCard
+                      key={row.storeId}
+                      row={row}
+                      todayOrders={snapshot?.orders ?? EMPTY_ORDERS}
+                      dishes={snapshot?.dishes ?? EMPTY_DISHES}
+                      latchedAtMs={voiceAlertState.latchedAt?.[row.storeId]}
+                      overloadThresholdPct={overloadThresholdPct}
+                      serverOffsetMs={serverOffsetMs}
+                      isShaking={shakingAlert?.storeId === row.storeId}
+                      onInspect={handleInspectOverloadAlert}
+                      onSnooze={handleSnoozeStore}
+                    />
+                  ))}
+                </div>
+              </Suspense>
             )}
             {unackedOverloadRows.length > 0 && !emergencyModalOpen && (
               <div className="flex justify-end">
@@ -1560,7 +2131,7 @@ export function App() {
                   onClick={() => setEmergencyModalOpen(true)}
                   className="craft-press inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full yb-btn-lacquer text-[11px] font-serif-sc font-bold transition"
                 >
-                  <AlertTriangle className="w-3.5 h-3.5 text-[#E2C285]" />
+                  <AlertTriangle className="w-3.5 h-3.5 text-gold-soft" />
                   打开紧急处理中心 ({unackedOverloadRows.length})
                 </button>
               </div>
@@ -1573,25 +2144,25 @@ export function App() {
                 className="yb-card-xuan flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 rounded-[10px] text-xs"
               >
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="inline-flex items-center gap-1 font-serif-sc font-bold text-[#4C3F31] text-[11px]">
-                    <Clock className="w-3.5 h-3.5 text-[#B68B4C]" />
+                  <span className="inline-flex items-center gap-1 font-serif-sc font-bold text-ink-strong text-[11px]">
+                    <Clock className="w-3.5 h-3.5 text-gold" />
                     动态静音队列 ({activeSnoozeQueue.length})
                   </span>
                   {activeSnoozeQueue.map((item) => (
                     <span
                       key={item.storeId}
                       data-testid={`snooze-item-${item.storeId}`}
-                      className="inline-flex items-center gap-1.5 pl-2.5 pr-1 py-0.5 rounded-full bg-[#F7F3EB] border border-[#DFD3BD] text-[11px] text-[#4C3F31]"
+                      className="inline-flex items-center gap-1.5 pl-2.5 pr-1 py-0.5 rounded-full bg-xuan border border-xuan-hairline text-[11px] text-ink-strong"
                     >
                       <span className="font-serif-sc font-bold">{item.shortName}</span>
-                      <span className="font-mono-num tabular-nums text-[#786D61]">
+                      <span className="font-mono-num tabular-nums text-ink-muted">
                         余 {item.remainingMinutes}m
                       </span>
                       <button
                         type="button"
                         onClick={() => handleUnsnoozeStore(item.storeId, item.shortName)}
                         aria-label={`恢复 ${item.shortName} 语音告警`}
-                        className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-serif-sc font-bold text-[#B53226] hover:bg-[#FDF1F0] transition"
+                        className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-serif-sc font-bold text-vermilion hover:bg-vermilion-soft transition"
                       >
                         <RotateCcw className="w-2.5 h-2.5" />
                         恢复
@@ -1599,7 +2170,7 @@ export function App() {
                     </span>
                   ))}
                 </div>
-                <span className="text-[11px] text-[#786D61]">
+                <span className="text-[11px] text-ink-muted">
                   单店独立静音 15 分钟 · 到期自动移出队列
                 </span>
               </div>
@@ -1654,6 +2225,10 @@ export function App() {
                     precomputedHeatmapRows={heatmapRows}
                     precomputedOverviewMetrics={precomputedOverviewMetrics}
                     precomputedStoreSummaries={precomputedStoreSummaries}
+                    precomputedBundle={matchingOverviewBundle ?? undefined}
+                    trendMetric={trendMetric}
+                    onChangeTrendMetric={setTrendMetric}
+                    onRequestFullOverviewBundle={handleRequestFullOverviewBundle}
                     members={snapshot.members}
                     signageBoards={snapshot.signageBoards}
                     collabTasks={snapshot.collabTasks}
@@ -1690,6 +2265,12 @@ export function App() {
                     storeFilter={storeFilter}
                     serverOffsetMs={serverOffsetMs}
                     isActive
+                    precomputedDistribution={precomputedOrderDistribution}
+                    precomputedEfficiency={precomputedStoreEfficiency}
+                    ordersTotalCount={ordersPageMeta.totalCount}
+                    ordersHasMore={ordersPageMeta.hasMore}
+                    onLoadMoreOrders={handleLoadMoreOrders}
+                    onFiltersChange={handleOrdersFiltersChange}
                     overdueOnly={ordersOverdueOnly}
                     focusOverdueNonce={ordersFocusNonce}
                     onOverdueOnlyChange={setOrdersOverdueOnly}
@@ -1766,7 +2347,7 @@ export function App() {
       {/* Mobile Bottom Dock Bar aligned with He Shi Liu Customer App (Frosted Xuan + Lacquer Capsule) */}
       <nav
         aria-label="底部导航"
-        className="md:hidden fixed bottom-0 inset-x-0 h-[62px] yb-frost-light border-x-0 border-b-0 border-t border-[#DFD3BD] px-2 flex items-center z-30"
+        className="md:hidden fixed bottom-0 inset-x-0 h-[62px] yb-frost-light border-x-0 border-b-0 border-t border-xuan-hairline px-2 flex items-center z-30"
       >
         <div className="yb-gold-rule absolute top-0 left-0 right-0 opacity-75" />
         <div className="relative grid grid-cols-6 w-full h-11 items-center">
@@ -1775,7 +2356,7 @@ export function App() {
               className="yb-dock-pill w-1/6 h-full px-0.5"
               style={{ transform: `translateX(${activeNavIndex * 100}%)` }}
             >
-              <div className="w-full h-full rounded-full bg-gradient-to-b from-[#28221D] to-[#161311] border border-[#D7B477]/42 shadow-[0_3px_10px_-2px_rgba(26,23,21,0.45)]" />
+              <div className="w-full h-full rounded-full bg-gradient-to-b from-[#28221D] to-lacquer-deep border border-gold-light/42 shadow-[0_3px_10px_-2px_rgba(26,23,21,0.45)]" />
             </div>
           </div>
           {NAV_ITEMS.map((item) => {
@@ -1788,11 +2369,11 @@ export function App() {
                 onClick={() => handleSelectNavTab(item.id)}
                 aria-current={active ? 'page' : undefined}
                 className={`relative z-10 flex flex-col items-center justify-center gap-0.5 h-full text-[11px] font-serif-sc font-bold transition-colors ${
-                  active ? 'text-[#FAF7F2]' : 'text-[#625546]'
+                  active ? 'text-on-lacquer' : 'text-[#625546]'
                 }`}
               >
                 <Icon
-                  className={`w-4 h-4 ${active ? 'text-[#E2C285]' : ''}`}
+                  className={`w-4 h-4 ${active ? 'text-gold-soft' : ''}`}
                   strokeWidth={1.75}
                 />
                 <span>{item.label}</span>
@@ -1811,17 +2392,21 @@ export function App() {
           className="yb-backdrop-enter fixed inset-0 bg-[#120F0D]/60 backdrop-blur-[5px] z-50 flex items-end md:items-center md:justify-center md:p-6"
           onClick={(e) => e.target === e.currentTarget && setStoreSheetOpen(false)}
         >
-          <div className="yb-modal-enter w-full md:max-w-lg rounded-t-[20px] md:rounded-[18px] bg-[#FAF6EE] text-[#1A1715] border-t md:border border-[#C9A86A]/45 shadow-[0_14px_34px_rgba(10,8,6,0.34),0_32px_68px_-16px_rgba(10,8,6,0.62)] max-h-[82vh] flex flex-col relative overflow-hidden">
+          <div className="yb-modal-enter w-full md:max-w-lg rounded-t-[20px] md:rounded-[18px] bg-xuan-warm text-lacquer border-t md:border border-[#C9A86A]/45 shadow-[0_14px_34px_rgba(10,8,6,0.34),0_32px_68px_-16px_rgba(10,8,6,0.62)] max-h-[82vh] flex flex-col relative overflow-hidden">
             {/* Obsidian-Lacquer Header */}
-            <div className="relative px-5 py-4 bg-gradient-to-r from-[#1A1715] via-[#241D18] to-[#1A1715] text-[#FAF7F2] flex items-center justify-between overflow-hidden">
-              <img
-                src="/assets/patterns/keyfret-crest.png"
-                alt=""
+            <div className="relative px-5 py-4 bg-gradient-to-r from-lacquer via-[#241D18] to-lacquer text-on-lacquer flex items-center justify-between overflow-hidden">
+              <svg
                 aria-hidden="true"
-                loading="lazy"
-                decoding="async"
-                className="pointer-events-none select-none absolute right-6 -top-3 w-32 opacity-[0.1] mix-blend-screen"
-              />
+                viewBox="0 0 160 96"
+                fill="none"
+                className="pointer-events-none select-none absolute right-6 -top-3 w-32 h-auto text-gold-soft opacity-[0.1]"
+              >
+                <path
+                  d="M8 8h144v80H8V8zm14 14v52h116V22H22zm14 14h88v24H36V36z"
+                  stroke="currentColor"
+                  strokeWidth="2.2"
+                />
+              </svg>
               <div className="relative z-10">
                 <h2
                   id="store-sheet-title"
@@ -1837,14 +2422,14 @@ export function App() {
                 type="button"
                 onClick={() => setStoreSheetOpen(false)}
                 aria-label="关闭门店选择"
-                className="craft-press relative z-10 w-8 h-8 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-[#E2C285]/25 flex items-center justify-center text-[#E2C285] transition"
+                className="craft-press relative z-10 w-8 h-8 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-gold-soft/25 flex items-center justify-center text-gold-soft transition"
               >
                 <X className="w-4 h-4" />
               </button>
               <div className="yb-gold-rule absolute bottom-0 left-0 right-0" />
             </div>
 
-            <div className="flex-1 overflow-y-auto overscroll-contain p-4 space-y-2.5 bg-[#F7F3EB] relative z-10">
+            <div className="flex-1 overflow-y-auto overscroll-contain p-4 space-y-2.5 bg-xuan relative z-10">
               <button
                 type="button"
                 onClick={() => {
@@ -1853,21 +2438,21 @@ export function App() {
                 }}
                 className={`craft-press w-full text-left p-3.5 rounded-[12px] border transition flex items-center justify-between gap-3 ${
                   storeFilter === 'all'
-                    ? 'border-[var(--brand-primary)] bg-[#FCFBF8] ring-1 ring-[var(--brand-primary)]/25 shadow-[var(--shadow-xuan-md)]'
-                    : 'border-[#E2D9C8] bg-[#FCFBF8]/75 hover:bg-[#FCFBF8] hover:border-[#B68B4C]/55'
+                    ? 'border-[var(--brand-primary)] bg-xuan-paper ring-1 ring-[var(--brand-primary)]/25 shadow-[var(--shadow-xuan-md)]'
+                    : 'border-xuan-border bg-xuan-paper/75 hover:bg-xuan-paper hover:border-gold/55'
                 }`}
               >
                 <div>
                   <div className="flex items-center gap-2">
-                    <span className="font-serif-sc font-bold text-sm text-[#1A1715]">全部门店</span>
+                    <span className="font-serif-sc font-bold text-sm text-lacquer">全部门店</span>
                     <span className="yb-seal-gold text-[10px]">全域统筹</span>
                   </div>
-                  <div className="text-xs text-[#786D61] mt-1 font-mono-num tabular-nums">
+                  <div className="text-xs text-ink-muted mt-1 font-mono-num tabular-nums">
                     {snapshot.stores.length} 家直营门店 · {snapshot.dishes.length} 道在册菜品
                   </div>
                 </div>
                 {storeFilter === 'all' && (
-                  <span className="w-6 h-6 rounded-full bg-[#B53226]/12 border border-[#B53226]/35 flex items-center justify-center shrink-0">
+                  <span className="w-6 h-6 rounded-full bg-vermilion/12 border border-vermilion/35 flex items-center justify-center shrink-0">
                     <Check className="w-3.5 h-3.5 text-[var(--brand-primary)]" strokeWidth={2.5} />
                   </span>
                 )}
@@ -1886,20 +2471,20 @@ export function App() {
                     }}
                     className={`craft-press w-full text-left p-3.5 rounded-[12px] border transition flex items-center justify-between gap-3 ${
                       active
-                        ? 'border-[var(--brand-primary)] bg-[#FCFBF8] ring-1 ring-[var(--brand-primary)]/25 shadow-[var(--shadow-xuan-md)]'
-                        : 'border-[#E2D9C8] bg-[#FCFBF8]/75 hover:bg-[#FCFBF8] hover:border-[#B68B4C]/55'
+                        ? 'border-[var(--brand-primary)] bg-xuan-paper ring-1 ring-[var(--brand-primary)]/25 shadow-[var(--shadow-xuan-md)]'
+                        : 'border-xuan-border bg-xuan-paper/75 hover:bg-xuan-paper hover:border-gold/55'
                     }`}
                   >
                     <div className="min-w-0">
-                      <div className="font-serif-sc font-bold text-sm text-[#1A1715] truncate">
+                      <div className="font-serif-sc font-bold text-sm text-lacquer truncate">
                         {st.name}
                       </div>
-                      <div className="text-xs text-[#786D61] mt-1 font-mono-num tabular-nums truncate">
+                      <div className="text-xs text-ink-muted mt-1 font-mono-num tabular-nums truncate">
                         {st.city} · {dishCount} 道菜 · 人均 ¥{st.perCapita}
                       </div>
                     </div>
                     {active && (
-                      <span className="w-6 h-6 rounded-full bg-[#B53226]/12 border border-[#B53226]/35 flex items-center justify-center shrink-0">
+                      <span className="w-6 h-6 rounded-full bg-vermilion/12 border border-vermilion/35 flex items-center justify-center shrink-0">
                         <Check className="w-3.5 h-3.5 text-[var(--brand-primary)]" strokeWidth={2.5} />
                       </span>
                     )}
@@ -1910,6 +2495,74 @@ export function App() {
           </div>
         </div>
       )}
+      {/* Inline Live-Load Store Pill Rail (Desktop/Tablet) */}
+      {snapshot && heatmapRows.length > 0 && (
+        <div className="hidden md:block border-b border-xuan-border bg-xuan-warm/90 px-4 py-1.5 relative z-20">
+          <div className="max-w-[1440px] mx-auto flex items-center gap-1.5 overflow-x-auto">
+            <button
+              type="button"
+              onClick={() => handleSelectStore('all')}
+              className={`px-2.5 py-0.5 rounded-full text-[11px] font-serif-sc font-bold whitespace-nowrap transition-colors ${
+                storeFilter === 'all'
+                  ? 'bg-lacquer text-gold-soft'
+                  : 'bg-xuan-paper border border-xuan-hairline text-ink-variant hover:text-ink'
+              }`}
+            >
+              全部门店
+            </button>
+            {heatmapRows.map((row) => {
+              const active = storeFilter === row.storeId;
+              const isOver = row.busyLevel === 'overload';
+              return (
+                <button
+                  key={row.storeId}
+                  type="button"
+                  onClick={() => handleSelectStore(row.storeId)}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-serif-sc font-bold whitespace-nowrap border transition-colors ${
+                    active
+                      ? 'bg-lacquer text-on-lacquer border-gold'
+                      : isOver
+                        ? 'bg-vermilion-soft text-vermilion border-vermilion/40'
+                        : 'bg-xuan-paper text-ink-variant border-xuan-hairline hover:text-ink'
+                  }`}
+                >
+                  <span>{row.shortName}</span>
+                  <span className="font-mono-num tabular-nums text-[10px] opacity-85">
+                    {row.loadPct}% · {row.activeCount}单
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Global Cmd/Ctrl+K Command Palette (Lazy-loaded on open) */}
+      {commandPaletteOpen && snapshot && (
+        <Suspense fallback={null}>
+          <CommandPalette
+            open={commandPaletteOpen}
+            onClose={() => setCommandPaletteOpen(false)}
+            activeTab={activeTab}
+            onSelectTab={handleSelectNavTab}
+            storeFilter={storeFilter}
+            stores={snapshot.stores}
+            heatmapRows={heatmapRows}
+            dishes={snapshot.dishes}
+            overdueCount={snapshot.orders.filter((o) => o.status === '炒制中').length}
+            overloadedCount={overloadedStores.length}
+            onSelectStore={handleSelectStore}
+            onToggleDishSoldOut={(dish) => void handleUpdateDish(dish.id, { available: !dish.available })}
+            onOpenNewOrder={() => {
+              handleSelectNavTab('orders');
+              window.setTimeout(() => window.dispatchEvent(new CustomEvent('kds:new-order')), 40);
+            }}
+            onBatchUrge={() => void handleBatchUrgeOrders(storeFilterRef.current)}
+            onOpenEmergency={handleOpenEmergencyModal}
+          />
+        </Suspense>
+      )}
+
       {/* Topmost Centered Store Emergency Handling Center Modal (Lazy-loaded on open) */}
       {emergencyModalOpen && (
         <Suspense fallback={null}>

@@ -1,4 +1,72 @@
-@import "tailwindcss";
+@import "tailwindcss" source(none);
+@source ".";
+@source "../index.html";
+
+/* ==========================================================================
+   Semantic @theme Color Tokens (UI v2.0 — Eastern Xuan-Paper / Obsidian Lacquer)
+   Replaces hundreds of scattered `bg-[#...]` / `text-[#...]` / `border-[#...]`
+   arbitrary utilities with single-instance theme colors, so Tailwind emits ONE
+   rule per token (plus its opacity modifiers) instead of one per hex literal.
+   ========================================================================== */
+@theme {
+  /* Xuan-paper canvas ladder */
+  --color-xuan: #F7F3EB;
+  --color-xuan-paper: #FCFBF8;
+  --color-xuan-warm: #FAF6EE;
+  --color-xuan-sand: #EFE8D8;
+  --color-xuan-border: #E5DCCB;
+  --color-xuan-hairline: #DFD3BD;
+  --color-xuan-sheen: #FDFBF6;
+
+  /* Obsidian lacquer anchors */
+  --color-lacquer: #1A1715;
+  --color-lacquer-deep: #161311;
+  --color-lacquer-raised: #29231E;
+  --color-lacquer-mid: #241D18;
+
+  /* Ink hierarchy (on Xuan paper) */
+  --color-ink: #1A1715;
+  --color-ink-strong: #4C3F31;
+  --color-ink-soft: #5C5145;
+  --color-ink-muted: #786D61;
+  --color-ink-faint: #8E8173;
+  --color-ink-ghost: #9A8E80;
+  --color-ink-variant: #6E6050;
+
+  /* On-lacquer inks */
+  --color-on-lacquer: #FAF7F2;
+  --color-on-lacquer-muted: #C6B8A6;
+  --color-on-lacquer-faint: #B6A896;
+
+  /* Antique salt-gold */
+  --color-gold: #B68B4C;
+  --color-gold-soft: #E2C285;
+  --color-gold-light: #D7B477;
+  --color-gold-deep: #8C6429;
+  --color-gold-foil: #F3DFAF;
+
+  /* Vermilion (focal CTA — keep <= 10% viewport area) */
+  --color-vermilion: #B53226;
+  --color-vermilion-deep: #9E261C;
+  --color-vermilion-soft: #FDF1F0;
+  --color-vermilion-blush: #FDECE9;
+
+  /* Bamboo jade (healthy / open / in-stock) */
+  --color-jade: #2E7D5B;
+  --color-jade-deep: #1E5B41;
+  --color-jade-soft: #EEF7F2;
+  --color-jade-bright: #46B883;
+
+  /* Amber warning */
+  --color-amber-warn: #B45309;
+  --color-amber-soft: #FDF4E5;
+  --color-amber-bright: #D97706;
+  --color-amber-ochre: #C58A2A;
+
+  /* Long-cycle comparison accent (last-week baseline) */
+  --color-indigo-baseline: #3B5B8C;
+  --color-indigo-soft: #EEF3FA;
+}
 
 :root {
   /* Xuan-Paper Warm Canvas & Ink Hierarchy (UI v2.0) */
@@ -82,7 +150,6 @@
     font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
-    text-rendering: optimizeLegibility;
   }
 
   body {
@@ -91,7 +158,7 @@
     background-image:
       radial-gradient(960px 420px at 14% -6%, rgba(226, 194, 133, 0.13) 0%, transparent 65%),
       radial-gradient(760px 380px at 92% 4%, rgba(182, 139, 76, 0.08) 0%, transparent 62%);
-    background-attachment: fixed;
+    background-repeat: no-repeat;
     color: var(--on-surface);
     min-height: 100dvh;
   }
@@ -338,6 +405,103 @@
     border-color: rgba(226, 194, 133, 0.56);
     background: linear-gradient(180deg, #322A24 0%, #1D1815 100%);
   }
+
+  /* ----------------------------------------------------------------------
+     Consolidated Gradient Surfaces
+     Each arbitrary `bg-gradient-to-* from-[#..] via-[#..] to-[#..]` triple costs
+     ~3 generated Tailwind rules (~1.0 KB raw). These single-class equivalents
+     collapse 21 repeated gradient triples into 21 static declarations.
+     ---------------------------------------------------------------------- */
+
+  /* Section header band (used on every panel/card header) */
+  .yb-band-header {
+    background-image: linear-gradient(90deg, #FAF6EE 0%, #FDFBF6 50%, #FAF6EE 100%);
+  }
+
+  /* Obsidian-lacquer header band (modals / sheets) */
+  .yb-band-lacquer {
+    background-image: linear-gradient(90deg, #1A1715 0%, #241D18 50%, #1A1715 100%);
+  }
+
+  /* Lacquer CTA / formula summary bar */
+  .yb-band-lacquer-soft {
+    background-image: linear-gradient(90deg, #1A1715 0%, #28211C 100%);
+  }
+
+  /* Top 2px obsidian & antique-gold lacquer trim */
+  .yb-band-trim {
+    background-image: linear-gradient(90deg, #1A1715 0%, #B68B4C 50%, #1A1715 100%);
+  }
+
+  /* Sliding nav capsule / dock pill (obsidian lacquer) */
+  .yb-capsule-lacquer {
+    background-image: linear-gradient(180deg, #29231E 0%, #161311 100%);
+  }
+
+  /* Store heat cell surfaces (idle / moderate / busy / overload) */
+  .yb-heat-idle {
+    background-image: linear-gradient(180deg, #FAFDFB 0%, #F0F7F3 100%);
+  }
+
+  .yb-heat-moderate {
+    background-image: linear-gradient(180deg, #FDFCF9 0%, #F8F2E7 100%);
+  }
+
+  .yb-heat-busy {
+    background-image: linear-gradient(180deg, #FFFCF5 0%, #FDF6E8 100%);
+  }
+
+  .yb-heat-overload {
+    background-image: linear-gradient(180deg, #FFF6F5 0%, #FDF2F0 100%);
+  }
+
+  /* Store heat top accent bars */
+  .yb-accent-idle {
+    background-image: linear-gradient(90deg, #2E7D5B 0%, #56A884 100%);
+  }
+
+  .yb-accent-moderate {
+    background-image: linear-gradient(90deg, #B68B4C 0%, #D9BC84 100%);
+  }
+
+  .yb-accent-busy {
+    background-image: linear-gradient(90deg, #C58A2A 0%, #E2C285 100%);
+  }
+
+  .yb-accent-overload {
+    background-image: linear-gradient(90deg, #C83E30 0%, #B53226 50%, #E0685A 100%);
+  }
+
+  /* Store heat load bars */
+  .yb-bar-idle {
+    background-image: linear-gradient(90deg, #3D966F 0%, #2E7D5B 100%);
+  }
+
+  .yb-bar-moderate {
+    background-image: linear-gradient(90deg, #C9A66B 0%, #B68B4C 100%);
+  }
+
+  .yb-bar-busy {
+    background-image: linear-gradient(90deg, #C58A2A 0%, #B45309 100%);
+  }
+
+  .yb-bar-overload {
+    background-image: linear-gradient(90deg, #C83E30 0%, #B53226 100%);
+  }
+
+  /* Vertical antique-gold hairline divider (masthead) */
+  .yb-divider-gold-v {
+    background-image: linear-gradient(180deg, transparent 0%, rgba(201, 168, 106, 0.7) 50%, transparent 100%);
+  }
+
+  /* Chart crosshair gradients */
+  .yb-crosshair-gold {
+    background-image: linear-gradient(180deg, rgba(182, 139, 76, 0.15) 0%, rgba(182, 139, 76, 0.8) 50%, rgba(182, 139, 76, 0.15) 100%);
+  }
+
+  .yb-crosshair-vermilion {
+    background-image: linear-gradient(180deg, rgba(182, 139, 76, 0.15) 0%, rgba(181, 50, 38, 0.7) 50%, rgba(182, 139, 76, 0.2) 100%);
+  }
 }
 
 /* Editorial Antique-Gold Hairline Rules */
@@ -399,52 +563,51 @@
   animation: ybSilkShimmer 0.9s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
-/* Live Telemetry Breathing Dot */
-@keyframes ybPulseGlow {
-  0%, 100% {
-    opacity: 1;
+/* Live Telemetry Breathing Dot (GPU compositor-only: transform + opacity;
+   5 × 2.4s pulses packed into one 12s cycle to cut React root animationiteration dispatches 5x) */
+@keyframes ybPulseRing {
+  0%, 20%, 40%, 60%, 80% {
+    opacity: 0.65;
     transform: scale(1);
-    box-shadow: 0 0 0 0 currentColor;
   }
-  55% {
-    opacity: 0.78;
-    transform: scale(1.08);
-    box-shadow: 0 0 0 5px transparent;
+  14%, 34%, 54%, 74%, 94% {
+    opacity: 0;
+    transform: scale(2.4);
+  }
+  19.9%, 39.9%, 59.9%, 79.9%, 99.9% {
+    opacity: 0;
+    transform: scale(2.4);
+  }
+  19.95%, 39.95%, 59.95%, 79.95%, 100% {
+    opacity: 0;
+    transform: scale(1);
   }
 }
 
 .yb-live-dot {
+  position: relative;
   display: inline-block;
   width: 7px;
   height: 7px;
   border-radius: 9999px;
-  animation: ybPulseGlow 2.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  contain: layout style;
 }
 
-/* Staggered Editorial Reveal Animation */
-@keyframes ybStaggerReveal {
-  from {
-    opacity: 0;
-    transform: translate3d(0, 10px, 0);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
-  }
+.yb-live-dot::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  background-color: currentColor;
+  pointer-events: none;
+  animation: ybPulseRing 12s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  will-change: transform, opacity;
 }
 
+/* Instant Editorial Display (no opacity:0 entrance delay blocking LCP) */
 .yb-stagger-item {
-  animation: ybStaggerReveal 0.38s cubic-bezier(0.22, 1, 0.36, 1) backwards;
-  animation-delay: calc(var(--stagger-index, 0) * 42ms);
+  opacity: 1;
 }
-
-.yb-stagger-item:nth-child(2) { animation-delay: calc(var(--stagger-index, 1) * 42ms); }
-.yb-stagger-item:nth-child(3) { animation-delay: calc(var(--stagger-index, 2) * 42ms); }
-.yb-stagger-item:nth-child(4) { animation-delay: calc(var(--stagger-index, 3) * 42ms); }
-.yb-stagger-item:nth-child(5) { animation-delay: calc(var(--stagger-index, 4) * 42ms); }
-.yb-stagger-item:nth-child(6) { animation-delay: calc(var(--stagger-index, 5) * 42ms); }
-.yb-stagger-item:nth-child(7) { animation-delay: calc(var(--stagger-index, 6) * 42ms); }
-.yb-stagger-item:nth-child(8) { animation-delay: calc(var(--stagger-index, 7) * 42ms); }
 
 /* Authentic He Shi Liu Wave Strip — inline 240B SVG */
 .wave-strip {
@@ -568,7 +731,7 @@
 }
 
 .yb-view-enter {
-  animation: ybFadeSlide 0.22s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  opacity: 1;
 }
 
 .yb-modal-enter {
@@ -673,11 +836,13 @@
   .yb-backdrop-enter,
   .yb-stagger-item,
   .yb-live-dot,
+  .yb-live-dot::after,
   .yb-alert-shake,
   .yb-order-highlight {
     transition: none !important;
     animation: none !important;
   }
+  .yb-live-dot::after,
   .yb-shimmer-accent::after {
     display: none;
   }

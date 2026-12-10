@@ -1,0 +1,928 @@
+import { after, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import zlib from 'node:zlib';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { createInitialSnapshot } from '../data/seedData';
+import { applySnapshotDeltaPatch, computeOverviewMetrics } from '../lib/adminLogic';
+import {
+  getBootstrapInlineScript,
+  getDb,
+  getSerializedOverviewViewAsync,
+  getSerializedReadEndpointAsync,
+  persistDb,
+  queryPaginatedOrders,
+  resetStoreRuntimeForTest,
+} from './storeDb';
+import type {
+  AdminOrder,
+  AdminSnapshot,
+  OrderStatus,
+  OverviewPrecomputedBundle,
+  PaginatedOrdersResponse,
+  SseSnapshotEvent,
+  ThinAdminBootstrap,
+} from '../types/admin';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const REPO_ROOT = path.resolve(__dirname, '..', '..');
+const SERVER_ENTRY = path.join(REPO_ROOT, 'server.ts');
+const TSX_CLI = path.join(REPO_ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs');
+
+const tempDirsToCleanup: string[] = [];
+
+function registerTempDir(dir: string): string {
+  tempDirsToCleanup.push(dir);
+  return dir;
+}
+
+function getFreePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.on('error', reject);
+    srv.listen(0, '127.0.0.1', () => {
+      const addr = srv.address();
+      if (!addr || typeof addr === 'string') {
+        srv.close(() => reject(new Error('Failed to bind ephemeral port')));
+        return;
+      }
+      const { port } = addr;
+      srv.close(() => resolve(port));
+    });
+  });
+}
+
+function httpRequest(
+  port: number,
+  reqPath: string,
+  opts: {
+    method?: string;
+    headers?: Record<string, string>;
+    body?: string;
+    agent?: http.Agent;
+  } = {},
+): Promise<{
+  statusCode: number;
+  headers: http.IncomingHttpHeaders;
+  body: Buffer;
+}> {
+  return new Promise((resolve, reject) => {
+    const req = http.request(
+      {
+        hostname: '127.0.0.1',
+        port,
+        path: reqPath,
+        method: opts.method ?? 'GET',
+        headers: opts.headers,
+        agent: opts.agent,
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (chunk) => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
+        res.on('end', () => {
+          resolve({
+            statusCode: res.statusCode ?? 0,
+            headers: res.headers,
+            body: Buffer.concat(chunks),
+          });
+        });
+      },
+    );
+    req.on('error', reject);
+    if (opts.body) req.write(opts.body);
+    req.end();
+  });
+}
+
+async function waitForHealth(port: number, proc: ChildProcess, timeoutMs = 15_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (proc.exitCode !== null) {
+      throw new Error(`Server exited early with code ${proc.exitCode}`);
+    }
+    try {
+      const res = await httpRequest(port, '/api/v1/health');
+      if (res.statusCode === 200) return;
+    } catch {
+      // Server still booting
+    }
+    await new Promise((r) => setTimeout(r, 40));
+  }
+  throw new Error(`Timed out waiting for server on port ${port}`);
+}
+
+async function startIsolatedServer(
+  cwd: string,
+  extraEnv: Record<string, string> = {},
+): Promise<{ port: number; proc: ChildProcess; stop: () => Promise<void>; stopHard: () => Promise<void> }> {
+  const port = await getFreePort();
+  const proc = spawn(process.execPath, [TSX_CLI, SERVER_ENTRY], {
+    cwd,
+    env: {
+      ...process.env,
+      NODE_ENV: 'production',
+      PORT: String(port),
+      ...extraEnv,
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+
+  let stderrBuf = '';
+  proc.stderr?.on('data', (d) => {
+    stderrBuf += d.toString('utf-8');
+  });
+
+  try {
+    await waitForHealth(port, proc);
+  } catch (err) {
+    proc.kill();
+    throw new Error(`${err instanceof Error ? err.message : String(err)}\nstderr:\n${stderrBuf}`);
+  }
+
+  const stopWithSignal = (signal: NodeJS.Signals) =>
+    new Promise<void>((resolve) => {
+      if (proc.exitCode !== null) {
+        resolve();
+        return;
+      }
+      const timer = setTimeout(() => {
+        try {
+          proc.kill('SIGKILL');
+        } catch {
+          // ignore
+        }
+        resolve();
+      }, 3_000);
+      proc.once('exit', () => {
+        clearTimeout(timer);
+        resolve();
+      });
+      proc.kill(signal);
+    });
+
+  return {
+    port,
+    proc,
+    stop: () => stopWithSignal('SIGTERM'),
+    stopHard: () => stopWithSignal('SIGKILL'),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 2,000-order fixture (newest-first, like the live orders array)
+// ---------------------------------------------------------------------------
+
+function buildOrders2000(mutate?: (orders: AdminOrder[]) => void): AdminOrder[] {
+  const seed = createInitialSnapshot();
+  const storeIds = seed.stores.map((s) => s.id);
+  const storeNames = new Map(seed.stores.map((s) => [s.id, s.name] as const));
+  const baseTime = Date.parse('2026-12-10T04:00:00.000Z');
+  const activeCycle: OrderStatus[] = ['待接单', '炒制中', '待取餐'];
+
+  const orders: AdminOrder[] = Array.from({ length: 2000 }, (_, i) => {
+    const storeId = storeIds[i % storeIds.length];
+    const total = 88 + (i % 5) * 20;
+    return {
+      id: `HSL-261210-${String(5000 - i).padStart(4, '0')}`,
+      storeId,
+      storeName: storeNames.get(storeId)!,
+      tableOrCode: `A${String((i % 50) + 1).padStart(2, '0')}`,
+      diningType: i % 5 === 0 ? '自提' : '堂食',
+      guestName: `食客${i}`,
+      createdAt: '2026-12-10 12:00',
+      createdAtIso: new Date(baseTime - i * 60_000).toISOString(),
+      status: i < 10 ? activeCycle[i % 3] : i % 97 === 0 ? '已取消' : '已完成',
+      originalTotal: total + 20,
+      savedAmount: 20,
+      total,
+      paidByBalance: i % 3 === 0,
+      earnedPoints: total,
+      note: i % 2 === 0 ? '微辣少油' : '加葱',
+      items: [
+        {
+          dishId: `${storeId}-01`,
+          name: '自贡鲜锅兔',
+          photo: '/assets/dishes/hsl-01.jpg',
+          spec: '标准份',
+          price: total - 20,
+          qty: 1,
+        },
+        {
+          dishId: `${storeId}-02`,
+          name: '开水白菜',
+          photo: '/assets/dishes/hsl-02.jpg',
+          spec: '标准份',
+          price: 20,
+          qty: 1,
+        },
+      ],
+    };
+  });
+  mutate?.(orders);
+  return orders;
+}
+
+function writeDbFile(tmpDir: string, orders: AdminOrder[], revision = 100): AdminSnapshot {
+  const db: AdminSnapshot = {
+    ...createInitialSnapshot(),
+    orders,
+    revision,
+    serverNow: '2026-12-10T04:00:00.000Z',
+  };
+  fs.mkdirSync(path.join(tmpDir, '.data'), { recursive: true });
+  fs.writeFileSync(path.join(tmpDir, '.data', 'heshiliu-db.json'), JSON.stringify(db), 'utf-8');
+  return db;
+}
+
+function makeTmpServerEnv(): { tmpDir: string; tmpDist: string } {
+  const tmpDir = registerTempDir(fs.mkdtempSync(path.join(os.tmpdir(), 'hsl-phase2-')));
+  const tmpDist = path.join(tmpDir, 'dist');
+  fs.mkdirSync(tmpDist, { recursive: true });
+  fs.writeFileSync(
+    path.join(tmpDist, 'index.html'),
+    '<!doctype html><html><head><script type="module" src="/assets/index-p2.js"></script></head><body><div id="root"></div></body></html>',
+    'utf-8',
+  );
+  return { tmpDir, tmpDist };
+}
+
+function extractBootJson(html: string): ThinAdminBootstrap {
+  const marker = '<script id="__HSL_BOOT__" type="application/json">';
+  const start = html.indexOf(marker);
+  assert.ok(start !== -1, 'GET / must embed #__HSL_BOOT__ payload');
+  const jsonStart = start + marker.length;
+  const jsonEnd = html.indexOf('</script>', jsonStart);
+  assert.ok(jsonEnd > jsonStart, 'boot script must terminate properly');
+  return JSON.parse(html.slice(jsonStart, jsonEnd)) as ThinAdminBootstrap;
+}
+
+function buildOrderPayload(seq: number): string {
+  return JSON.stringify({
+    storeId: 'zigong-yan',
+    tableOrCode: `T-${seq}`,
+    guestName: `食客${seq}`,
+    items: [
+      {
+        dishId: 'zigong-yan-01',
+        name: '冷吃牛肉',
+        price: 68,
+        qty: 1,
+      },
+    ],
+  });
+}
+
+interface ParsedSseFrame {
+  id?: string;
+  event?: string;
+  data: string;
+}
+
+interface SseClientHandle {
+  frames: ParsedSseFrame[];
+  events: SseSnapshotEvent[];
+  waitForRevision: (targetRev: number, timeoutMs?: number) => Promise<void>;
+  close: () => void;
+}
+
+function connectSseClient(port: number): Promise<SseClientHandle> {
+  return new Promise((resolve, reject) => {
+    const frames: ParsedSseFrame[] = [];
+    const events: SseSnapshotEvent[] = [];
+    const waiters: Array<() => void> = [];
+    let buffer = '';
+    let closed = false;
+    const notifyWaiters = () => {
+      const pending = waiters.splice(0, waiters.length);
+      for (const fn of pending) fn();
+    };
+    const req = http.request(
+      {
+        hostname: '127.0.0.1',
+        port,
+        path: '/api/v1/events',
+        method: 'GET',
+        headers: { Accept: 'text/event-stream' },
+      },
+      (res) => {
+        if (res.statusCode !== 200) {
+          reject(new Error(`SSE connect failed with status ${res.statusCode}`));
+          return;
+        }
+        res.setEncoding('utf-8');
+        res.on('data', (chunk: string) => {
+          buffer += chunk;
+          let idx: number;
+          while ((idx = buffer.indexOf('\n\n')) !== -1) {
+            const rawBlock = buffer.slice(0, idx);
+            buffer = buffer.slice(idx + 2);
+            const lines = rawBlock.split('\n');
+            let id: string | undefined;
+            let event: string | undefined;
+            const dataLines: string[] = [];
+            for (const line of lines) {
+              if (line.startsWith('id:')) id = line.slice(3).trim();
+              else if (line.startsWith('event:')) event = line.slice(6).trim();
+              else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
+            }
+            if (dataLines.length > 0) {
+              const data = dataLines.join('\n');
+              frames.push({ id, event, data });
+              if (event === 'snapshot') {
+                events.push(JSON.parse(data) as SseSnapshotEvent);
+              }
+              notifyWaiters();
+            }
+          }
+        });
+        res.on('end', () => {
+          closed = true;
+          notifyWaiters();
+        });
+        res.on('close', () => {
+          closed = true;
+          notifyWaiters();
+        });
+        const handle: SseClientHandle = {
+          frames,
+          events,
+          waitForRevision(targetRev: number, timeoutMs = 8_000) {
+            return new Promise<void>((resWait, rejWait) => {
+              const check = () => {
+                const latest = events.length > 0 ? events[events.length - 1].revision : -1;
+                if (latest >= targetRev) {
+                  clearTimeout(timer);
+                  resWait();
+                  return true;
+                }
+                if (closed) {
+                  clearTimeout(timer);
+                  rejWait(new Error(`SSE closed at rev ${latest} before reaching ${targetRev}`));
+                  return true;
+                }
+                return false;
+              };
+              const timer = setTimeout(() => {
+                const latest = events.length > 0 ? events[events.length - 1].revision : -1;
+                rejWait(new Error(`Timed out waiting for SSE rev ${targetRev}, latest=${latest}`));
+              }, timeoutMs);
+              const loop = () => {
+                if (!check()) waiters.push(loop);
+              };
+              loop();
+            });
+          },
+          close() {
+            closed = true;
+            req.destroy();
+            res.destroy();
+          },
+        };
+        resolve(handle);
+      },
+    );
+    req.on('error', (err) => {
+      if (!closed) reject(err);
+    });
+    req.end();
+  });
+}
+
+after(async () => {
+  await resetStoreRuntimeForTest({ flushFirst: false });
+  for (const dir of tempDirsToCleanup) {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // Best-effort cleanup
+    }
+  }
+});
+
+describe('Phase 2B — Thin GET / bootstrap & /api/v1/bootstrap?mode=thin', () => {
+  it('serves thin < 85 KB raw / < 20 KB br HTML at N=2,000 with a valid ThinAdminBootstrap, and keeps bare bootstrap backward-compatible', async () => {
+    const { tmpDir, tmpDist } = makeTmpServerEnv();
+    const fixtureOrders = buildOrders2000();
+    writeDbFile(tmpDir, fixtureOrders, 100);
+
+    let srv: Awaited<ReturnType<typeof startIsolatedServer>> | null = null;
+    try {
+      srv = await startIsolatedServer(tmpDir, { HSL_DIST_DIR: tmpDist });
+
+      // --- GET / identity: raw size gate + ThinAdminBootstrap shape ---
+      const htmlRes = await httpRequest(srv.port, '/');
+      assert.equal(htmlRes.statusCode, 200);
+      assert.ok(
+        htmlRes.body.byteLength < 85 * 1024,
+        `Thin GET / raw HTML must be < 85 KB at N=2,000, got ${htmlRes.body.byteLength}B`,
+      );
+      const boot = extractBootJson(htmlRes.body.toString('utf-8'));
+      assert.equal(boot.dishesDeferred, true);
+      assert.deepEqual(boot.dishes, []);
+      assert.equal('yesterdayOrders' in boot, false, 'Thin bootstrap must not carry yesterdayOrders');
+      assert.equal('orders' in boot, false, 'Thin bootstrap must use activeOrders, not a full orders dump');
+      assert.equal(boot.ordersTotalCount, 2000);
+      assert.equal(boot.ordersHasMore, true);
+      assert.equal(boot.ordersNextCursor, String(boot.activeOrders.length));
+      assert.equal(boot.activeOrders.length, 30, '10 active + 20 newest terminal top-up to 30');
+      const bootIds = boot.activeOrders.map((o) => o.id);
+      assert.equal(new Set(bootIds).size, bootIds.length, 'activeOrders must be deduplicated');
+      for (let i = 0; i < 10; i++) {
+        assert.ok(bootIds.includes(fixtureOrders[i].id), `active order ${fixtureOrders[i].id} must be included`);
+      }
+      assert.equal(boot.activeOrders[0].id, fixtureOrders[0].id, 'newest-first order must be preserved');
+      assert.ok(boot.precomputedAll, 'precomputedAll bundle must be present');
+      assert.equal(boot.precomputedAll.storeFilter, 'all');
+      assert.equal(boot.precomputedAll.metric, 'portions');
+      assert.ok(boot.precomputedAll.overviewMetrics.totalRevenue > 0);
+      assert.equal(boot.precomputedAll.orderDistribution.totalCount, 2000);
+      assert.deepEqual(boot.precomputedAll.dishSalesTrends, {}, 'SSR thin bundle defers dish sales trends');
+      assert.deepEqual(boot.precomputedAll.forecastSlotDispatch, {}, 'SSR thin bundle defers forecast slot dispatch');
+      assert.equal(boot.revision, 100);
+
+      // --- GET / Brotli size gate ---
+      const htmlBr = await httpRequest(srv.port, '/', { headers: { 'Accept-Encoding': 'br' } });
+      assert.equal(htmlBr.statusCode, 200);
+      assert.equal(htmlBr.headers['content-encoding'], 'br');
+      assert.ok(
+        htmlBr.body.byteLength < 20 * 1024,
+        `Thin GET / Brotli must be < 20 KB at N=2,000, got ${htmlBr.body.byteLength}B`,
+      );
+      const decodedHtml = zlib.brotliDecompressSync(htmlBr.body).toString('utf-8');
+      assert.equal(extractBootJson(decodedHtml).ordersTotalCount, 2000);
+
+      // --- /api/v1/bootstrap?mode=thin with early 304 ---
+      const thinRes = await httpRequest(srv.port, '/api/v1/bootstrap?mode=thin');
+      assert.equal(thinRes.statusCode, 200);
+      const thinEtag = String(thinRes.headers.etag || '');
+      assert.ok(thinEtag.includes('-thin-100"'), `Unexpected thin bootstrap ETag: ${thinEtag}`);
+      const thinBody = JSON.parse(thinRes.body.toString('utf-8')) as ThinAdminBootstrap;
+      assert.equal(thinBody.dishesDeferred, true);
+      assert.equal(thinBody.ordersTotalCount, 2000);
+      assert.equal(thinBody.ordersHasMore, true);
+      assert.ok(thinBody.precomputedAll.overviewMetrics);
+      const thin304 = await httpRequest(srv.port, '/api/v1/bootstrap?mode=thin', {
+        headers: { 'If-None-Match': thinEtag },
+      });
+      assert.equal(thin304.statusCode, 304);
+      assert.equal(thin304.body.byteLength, 0);
+
+      // --- Bare /api/v1/bootstrap stays 100% backward-compatible (full snapshot) ---
+      const bareRes = await httpRequest(srv.port, '/api/v1/bootstrap');
+      assert.equal(bareRes.statusCode, 200);
+      const bareBoot = JSON.parse(bareRes.body.toString('utf-8')) as AdminSnapshot;
+      assert.equal(bareBoot.revision, 100);
+      assert.equal(bareBoot.orders.length, 2000);
+      assert.ok(bareBoot.dishes.length > 0, 'bare bootstrap keeps the full dishes catalog');
+      assert.ok(Array.isArray(bareBoot.yesterdayOrders), 'bare bootstrap keeps yesterdayOrders');
+
+      // --- /api/v1/dishes now carries revision (filtered + unfiltered) ---
+      const dishesAll = JSON.parse(
+        (await httpRequest(srv.port, '/api/v1/dishes')).body.toString('utf-8'),
+      ) as { dishes: AdminSnapshot['dishes']; revision?: number };
+      assert.equal(typeof dishesAll.revision, 'number');
+      assert.ok(dishesAll.dishes.length > 0);
+      const dishesFiltered = JSON.parse(
+        (await httpRequest(srv.port, '/api/v1/dishes?storeId=zigong-yan')).body.toString('utf-8'),
+      ) as { dishes: AdminSnapshot['dishes']; revision?: number };
+      assert.equal(typeof dishesFiltered.revision, 'number');
+      assert.ok(dishesFiltered.dishes.length > 0);
+      assert.ok(dishesFiltered.dishes.every((d) => d.storeId === 'zigong-yan'));
+    } finally {
+      if (srv) await srv.stop();
+    }
+  });
+
+  it('keeps post-write cold GET / under 1.5 ms after warm-up + a POST /api/v1/orders mutation', async () => {
+    const { tmpDir, tmpDist } = makeTmpServerEnv();
+    writeDbFile(tmpDir, buildOrders2000(), 100);
+
+    let srv: Awaited<ReturnType<typeof startIsolatedServer>> | null = null;
+    const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+    try {
+      srv = await startIsolatedServer(tmpDir, { HSL_DIST_DIR: tmpDist });
+
+      // Warm-up over a reused keep-alive socket: server caches + client socket both hot
+      const warm1 = await httpRequest(srv.port, '/', { agent });
+      assert.equal(warm1.statusCode, 200);
+      const warm2 = await httpRequest(srv.port, '/', { agent });
+      assert.equal(warm2.statusCode, 200);
+
+      const createRes = await httpRequest(srv.port, '/api/v1/orders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: buildOrderPayload(991),
+        agent,
+      });
+      assert.equal(createRes.statusCode, 201, createRes.body.toString('utf-8'));
+      const created = JSON.parse(createRes.body.toString('utf-8')) as { order: AdminOrder };
+
+      // Cold GET / (no If-None-Match, full 200 body) immediately after the write invalidated caches
+      const t0 = performance.now();
+      const coldRes = await httpRequest(srv.port, '/', { agent });
+      const elapsedMs = performance.now() - t0;
+      assert.equal(coldRes.statusCode, 200);
+      console.log(`[Phase2B] post-write cold GET / latency: ${elapsedMs.toFixed(3)}ms`);
+      assert.ok(elapsedMs < 1.5, `Post-write cold GET / must be < 1.5 ms, got ${elapsedMs.toFixed(3)}ms`);
+
+      const bootAfterWrite = extractBootJson(coldRes.body.toString('utf-8'));
+      assert.equal(bootAfterWrite.activeOrders[0].id, created.order.id, 'new order must lead the thin bootstrap');
+      // At the 2,000 cap the POST evicts the oldest terminal order, so the total stays capped
+      assert.equal(bootAfterWrite.ordersTotalCount, 2000);
+    } finally {
+      agent.destroy();
+      if (srv) await srv.stop();
+    }
+  });
+});
+
+describe('Phase 2B — GET /api/v1/views/overview full bundle, metric & ETag', () => {
+  it('returns the complete OverviewPrecomputedBundle for storeId/threshold/metric with early-304 ETags', async () => {
+    const { tmpDir, tmpDist } = makeTmpServerEnv();
+    const fixtureOrders = buildOrders2000();
+    writeDbFile(tmpDir, fixtureOrders, 100);
+
+    let srv: Awaited<ReturnType<typeof startIsolatedServer>> | null = null;
+    try {
+      srv = await startIsolatedServer(tmpDir, { HSL_DIST_DIR: tmpDist });
+
+      const resAll = await httpRequest(srv.port, '/api/v1/views/overview');
+      assert.equal(resAll.statusCode, 200);
+      const etagAll = String(resAll.headers.etag || '');
+      assert.ok(etagAll.includes('-ov-100-all-85"'), `portions ETag must keep legacy format, got: ${etagAll}`);
+      const bundleAll = JSON.parse(resAll.body.toString('utf-8')) as OverviewPrecomputedBundle;
+      assert.equal(bundleAll.storeFilter, 'all');
+      assert.equal(bundleAll.overloadThresholdPct, 85);
+      assert.equal(bundleAll.metric, 'portions');
+      assert.ok(bundleAll.overviewMetrics.totalRevenue > 0);
+      assert.equal(bundleAll.heatmapRows.length, 5);
+      assert.equal(bundleAll.storeSummaries.length, 5);
+      assert.ok(Object.keys(bundleAll.dishSalesTrends).length > 0, 'HTTP overview includes dish sales trends');
+      assert.equal(bundleAll.orderDistribution.totalCount, 2000);
+      assert.equal(bundleAll.throughputTrend.metric, 'portions');
+      assert.equal(bundleAll.throughputComparison.scopeStoreId, 'all');
+      assert.ok(bundleAll.throughputForecast.points.length > 0);
+      assert.equal(bundleAll.aiStockingPlan.storePlans.length, 5);
+      assert.equal(bundleAll.storeEfficiency.stores.length, 5);
+      assert.ok(Object.keys(bundleAll.forecastSlotDispatch).length > 0, 'HTTP overview includes forecast slot dispatch');
+      assert.ok(Array.isArray(bundleAll.overdueOrders));
+
+      const res304 = await httpRequest(srv.port, '/api/v1/views/overview', {
+        headers: { 'If-None-Match': etagAll },
+      });
+      assert.equal(res304.statusCode, 304);
+      assert.equal(res304.body.byteLength, 0);
+
+      // Cross-check bundle metrics against a fresh full-scan recomputation from the bare snapshot
+      const bare = JSON.parse(
+        (await httpRequest(srv.port, '/api/v1/bootstrap')).body.toString('utf-8'),
+      ) as AdminSnapshot;
+      const expectedAll = computeOverviewMetrics(bare.dishes, bare.orders, bare.members, 'all');
+      assert.equal(bundleAll.overviewMetrics.totalRevenue, expectedAll.totalRevenue);
+      assert.equal(bundleAll.overviewMetrics.validOrderCount, expectedAll.validOrderCount);
+
+      // metric=orders + explicit store/threshold (75 is inside the [70,140] clamp range)
+      const resOrders = await httpRequest(
+        srv.port,
+        '/api/v1/views/overview?storeId=zigong-yan&threshold=75&metric=orders',
+      );
+      assert.equal(resOrders.statusCode, 200);
+      const etagOrders = String(resOrders.headers.etag || '');
+      assert.ok(etagOrders.includes('-ov-100-zigong-yan-75-orders"'), `orders ETag must append -orders, got: ${etagOrders}`);
+      const bundleOrders = JSON.parse(resOrders.body.toString('utf-8')) as OverviewPrecomputedBundle;
+      assert.equal(bundleOrders.storeFilter, 'zigong-yan');
+      assert.equal(bundleOrders.overloadThresholdPct, 75);
+      assert.equal(bundleOrders.metric, 'orders');
+      assert.equal(bundleOrders.throughputTrend.metric, 'orders');
+      const expectedStore = computeOverviewMetrics(bare.dishes, bare.orders, bare.members, 'zigong-yan');
+      assert.equal(bundleOrders.overviewMetrics.totalRevenue, expectedStore.totalRevenue);
+      assert.equal(bundleOrders.overviewMetrics.validOrderCount, expectedStore.validOrderCount);
+      assert.equal(
+        bundleOrders.orderDistribution.totalCount,
+        fixtureOrders.filter((o) => o.storeId === 'zigong-yan').length,
+      );
+
+      const resOrders304 = await httpRequest(
+        srv.port,
+        '/api/v1/views/overview?storeId=zigong-yan&threshold=75&metric=orders',
+        { headers: { 'If-None-Match': etagOrders } },
+      );
+      assert.equal(resOrders304.statusCode, 304);
+    } finally {
+      if (srv) await srv.stop();
+    }
+  });
+});
+
+describe('Phase 2B — GET /api/v1/orders indexed pagination & filters', () => {
+  it('paginates with limit/cursor/status/storeId/diningType/q and keeps bare GET 100% backward-compatible', async () => {
+    const { tmpDir, tmpDist } = makeTmpServerEnv();
+    const fixtureOrders = buildOrders2000((orders) => {
+      orders[42].guestName = 'ZZQ-找我';
+      orders[7].items[0].name = '绝密菜品XYZ';
+    });
+    writeDbFile(tmpDir, fixtureOrders, 100);
+
+    let srv: Awaited<ReturnType<typeof startIsolatedServer>> | null = null;
+    try {
+      srv = await startIsolatedServer(tmpDir, { HSL_DIST_DIR: tmpDist });
+      const getPage = async (qs: string): Promise<PaginatedOrdersResponse> => {
+        const res = await httpRequest(srv!.port, `/api/v1/orders?${qs}`);
+        assert.equal(res.statusCode, 200, res.body.toString('utf-8').slice(0, 200));
+        return JSON.parse(res.body.toString('utf-8')) as PaginatedOrdersResponse;
+      };
+
+      // Bare GET stays exactly { orders }
+      const bareRes = await httpRequest(srv.port, '/api/v1/orders');
+      assert.equal(bareRes.statusCode, 200);
+      const bare = JSON.parse(bareRes.body.toString('utf-8')) as { orders: AdminOrder[]; items?: unknown };
+      assert.equal(bare.items, undefined);
+      assert.equal(bare.orders.length, 2000);
+      assert.equal(bare.orders[0].id, fixtureOrders[0].id);
+
+      // Basic pagination walk
+      const page1 = await getPage('limit=30');
+      assert.equal(page1.revision, 100);
+      assert.equal(page1.items.length, 30);
+      assert.equal(page1.totalCount, 2000);
+      assert.equal(page1.hasMore, true);
+      assert.equal(page1.nextCursor, '30');
+      assert.equal(page1.items[0].id, fixtureOrders[0].id);
+      assert.equal(page1.distribution.totalCount, 2000);
+      assert.equal(page1.distribution.completed, fixtureOrders.filter((o) => o.status === '已完成').length);
+      assert.equal(page1.distribution.cancelled, fixtureOrders.filter((o) => o.status === '已取消').length);
+
+      const page2 = await getPage('limit=30&cursor=30');
+      assert.equal(page2.items.length, 30);
+      assert.equal(page2.items[0].id, fixtureOrders[30].id);
+      const page1Ids = new Set(page1.items.map((o) => o.id));
+      assert.ok(page2.items.every((o) => !page1Ids.has(o.id)), 'pages must be disjoint');
+
+      // Tail page
+      const tail = await getPage('limit=5&cursor=1998');
+      assert.equal(tail.items.length, 2);
+      assert.equal(tail.hasMore, false);
+      assert.equal(tail.nextCursor, null);
+
+      // Limit clamping
+      assert.equal((await getPage('limit=0')).items.length, 1);
+      assert.equal((await getPage('limit=999')).items.length, 100);
+
+      // status=active / exact status
+      const active = await getPage('status=active&limit=100');
+      const expectedActive = fixtureOrders.filter((o) =>
+        o.status === '待接单' || o.status === '炒制中' || o.status === '待取餐',
+      );
+      assert.equal(active.totalCount, expectedActive.length);
+      assert.ok(active.items.every((o) => o.status !== '已完成' && o.status !== '已取消'));
+
+      const completed = await getPage(`status=${encodeURIComponent('已完成')}&limit=100`);
+      assert.equal(completed.totalCount, fixtureOrders.filter((o) => o.status === '已完成').length);
+      assert.ok(completed.items.every((o) => o.status === '已完成'));
+
+      // storeId filter: items + distribution follow the store scope
+      const byStore = await getPage('storeId=zigong-yan&limit=100');
+      assert.equal(byStore.totalCount, fixtureOrders.filter((o) => o.storeId === 'zigong-yan').length);
+      assert.ok(byStore.items.every((o) => o.storeId === 'zigong-yan'));
+      assert.equal(byStore.distribution.totalCount, byStore.totalCount);
+
+      // diningType filter
+      const pickup = await getPage(`diningType=${encodeURIComponent('自提')}&limit=100`);
+      assert.equal(pickup.totalCount, fixtureOrders.filter((o) => o.diningType === '自提').length);
+      assert.ok(pickup.items.every((o) => o.diningType === '自提'));
+
+      // q: guestName substring (case-insensitive) and item-name substring
+      const byGuest = await getPage('q=zzq');
+      assert.equal(byGuest.totalCount, 1);
+      assert.equal(byGuest.items[0].id, fixtureOrders[42].id);
+      const byItem = await getPage('q=xyz');
+      assert.equal(byItem.totalCount, 1);
+      assert.equal(byItem.items[0].id, fixtureOrders[7].id);
+
+      // Revision-based ETag + early 304 on the paginated variant
+      const pageRes = await httpRequest(srv.port, '/api/v1/orders?limit=30');
+      assert.equal(pageRes.statusCode, 200);
+      const pageEtag = String(pageRes.headers.etag || '');
+      assert.ok(pageEtag.includes('-orders-page-100-'), `Unexpected paginated ETag: ${pageEtag}`);
+      const page304 = await httpRequest(srv.port, '/api/v1/orders?limit=30', {
+        headers: { 'If-None-Match': pageEtag },
+      });
+      assert.equal(page304.statusCode, 304);
+      assert.equal(page304.body.byteLength, 0);
+    } finally {
+      if (srv) await srv.stop();
+    }
+  });
+});
+
+describe('Phase 2B — 2,000 -> 2,050 eviction parity (SSE, WAL, restart, zero drift)', () => {
+  it('evicts the 50 oldest terminal orders through every channel with 0 phantom orders and 0 revenue drift', async () => {
+    const { tmpDir, tmpDist } = makeTmpServerEnv();
+    const fixtureOrders = buildOrders2000((orders) => {
+      for (const order of orders) {
+        order.status = '已完成';
+        order.total = 50 + (orders.indexOf(order) % 7) * 10;
+        order.originalTotal = order.total;
+        order.savedAmount = 0;
+        order.items = [{ ...order.items[0], price: order.total }];
+      }
+    });
+    const expectedEvictedIds = new Set(fixtureOrders.slice(1950).map((o) => o.id));
+    assert.equal(expectedEvictedIds.size, 50);
+    writeDbFile(tmpDir, fixtureOrders, 100);
+
+    let srv: Awaited<ReturnType<typeof startIsolatedServer>> | null = null;
+    let srvAfterRestart: Awaited<ReturnType<typeof startIsolatedServer>> | null = null;
+    const sseClients: SseClientHandle[] = [];
+    try {
+      srv = await startIsolatedServer(tmpDir, { HSL_DIST_DIR: tmpDist });
+
+      // Client snapshot before the burst (drives applySnapshotDeltaPatch parity)
+      const bootBefore = JSON.parse(
+        (await httpRequest(srv.port, '/api/v1/bootstrap')).body.toString('utf-8'),
+      ) as AdminSnapshot;
+      assert.equal(bootBefore.revision, 100);
+
+      const sse = await connectSseClient(srv.port);
+      sseClients.push(sse);
+      await sse.waitForRevision(100);
+
+      const createdIds: string[] = [];
+      for (let k = 1; k <= 50; k++) {
+        const res = await httpRequest(srv.port, '/api/v1/orders', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: buildOrderPayload(2000 + k),
+        });
+        assert.equal(res.statusCode, 201, res.body.toString('utf-8'));
+        const created = JSON.parse(res.body.toString('utf-8')) as { order: AdminOrder; revision: number };
+        createdIds.push(created.order.id);
+        assert.equal(created.revision, 100 + k);
+      }
+
+      await sse.waitForRevision(150);
+
+      // SSE channel: coalesced/single frames must carry the full evicted set exactly once each
+      const sseEvicted = new Set<string>();
+      let clientSnap: AdminSnapshot = bootBefore;
+      for (const evt of sse.events.slice(1)) {
+        assert.ok(evt.patch && !evt.patch.fullReset, 'eviction burst must stay incremental, not fullReset');
+        for (const id of evt.patch?.evictedOrderIds ?? []) {
+          assert.ok(!sseEvicted.has(id), `evicted id ${id} emitted twice over SSE`);
+          sseEvicted.add(id);
+        }
+        clientSnap = applySnapshotDeltaPatch(clientSnap, evt.patch!, evt.revision, evt.serverNow);
+      }
+      assert.deepEqual([...sseEvicted].sort(), [...expectedEvictedIds].sort(), 'SSE evictedOrderIds parity');
+      assert.equal(clientSnap.orders.length, 2000, 'client snapshot must stay capped at 2,000');
+      const clientIds = new Set(clientSnap.orders.map((o) => o.id));
+      for (const id of expectedEvictedIds) assert.ok(!clientIds.has(id), `phantom order ${id} survived on client`);
+      for (const id of createdIds) assert.ok(clientIds.has(id), `created order ${id} missing on client`);
+
+      // Server truth before restart + zero revenue drift vs fresh full-scan recomputation
+      const overviewBefore = JSON.parse(
+        (await httpRequest(srv.port, '/api/v1/views/overview?metric=portions')).body.toString('utf-8'),
+      ) as OverviewPrecomputedBundle;
+      const bareAfter = JSON.parse(
+        (await httpRequest(srv.port, '/api/v1/bootstrap')).body.toString('utf-8'),
+      ) as AdminSnapshot;
+      assert.equal(bareAfter.orders.length, 2000);
+      const expectedMetrics = computeOverviewMetrics(bareAfter.dishes, bareAfter.orders, bareAfter.members, 'all');
+      assert.equal(overviewBefore.overviewMetrics.totalRevenue, expectedMetrics.totalRevenue, 'revenue drift before restart');
+      assert.equal(
+        overviewBefore.overviewMetrics.validOrderCount,
+        expectedMetrics.validOrderCount,
+        'validOrderCount drift before restart',
+      );
+
+      // Let the async WAL group-commit land, then crash hard (no graceful flush):
+      // restart must recover purely from snapshot + WAL replay, evictions included.
+      await new Promise((r) => setTimeout(r, 500));
+      await srv.stopHard();
+      srv = null;
+      sse.close();
+
+      // WAL channel: every evicted id must be persisted in WAL patches
+      const walEvicted = new Set<string>();
+      for (const name of fs.readdirSync(path.join(tmpDir, '.data'))) {
+        if (!/^heshiliu-wal-\d+\.ndjson$/.test(name) && name !== 'heshiliu-wal.ndjson') continue;
+        const raw = fs.readFileSync(path.join(tmpDir, '.data', name), 'utf-8');
+        for (const line of raw.split('\n')) {
+          const trimmed = line.trim();
+          if (!trimmed) continue;
+          const rec = JSON.parse(trimmed) as {
+            patch?: { evictedOrderIds?: string[] };
+          };
+          for (const id of rec.patch?.evictedOrderIds ?? []) walEvicted.add(id);
+        }
+      }
+      assert.deepEqual([...walEvicted].sort(), [...expectedEvictedIds].sort(), 'WAL evictedOrderIds parity');
+
+      // Restart: WAL replay must reproduce the exact capped state with 0 drift
+      srvAfterRestart = await startIsolatedServer(tmpDir, { HSL_DIST_DIR: tmpDist });
+      const overviewAfter = JSON.parse(
+        (await httpRequest(srvAfterRestart.port, '/api/v1/views/overview?metric=portions')).body.toString('utf-8'),
+      ) as OverviewPrecomputedBundle;
+      assert.equal(overviewAfter.overviewMetrics.totalRevenue, overviewBefore.overviewMetrics.totalRevenue, 'revenue drift after WAL replay');
+      assert.equal(
+        overviewAfter.overviewMetrics.validOrderCount,
+        overviewBefore.overviewMetrics.validOrderCount,
+        'validOrderCount drift after WAL replay',
+      );
+
+      const bareRestarted = JSON.parse(
+        (await httpRequest(srvAfterRestart.port, '/api/v1/bootstrap')).body.toString('utf-8'),
+      ) as AdminSnapshot;
+      assert.equal(bareRestarted.orders.length, 2000);
+      const restartedIds = new Set(bareRestarted.orders.map((o) => o.id));
+      for (const id of expectedEvictedIds) assert.ok(!restartedIds.has(id), `phantom order ${id} resurrected after restart`);
+      for (const id of createdIds) assert.ok(restartedIds.has(id), `created order ${id} lost after restart`);
+
+      const thinRestarted = JSON.parse(
+        (await httpRequest(srvAfterRestart.port, '/api/v1/bootstrap?mode=thin')).body.toString('utf-8'),
+      ) as ThinAdminBootstrap;
+      assert.equal(thinRestarted.ordersTotalCount, 2000);
+    } finally {
+      for (const client of sseClients) client.close();
+      if (srv) await srv.stop();
+      if (srvAfterRestart) await srvAfterRestart.stop();
+    }
+  });
+});
+
+describe('Phase 2B — Mixed write+read RSS discipline at 2,000 orders (in-process)', () => {
+  it('keeps RSS delta < 20 MB over 50 write+read cycles', async () => {
+    const dataDir = registerTempDir(fs.mkdtempSync(path.join(os.tmpdir(), 'hsl-phase2-rss-')));
+    const fixtureOrders = buildOrders2000();
+    const seedDb: AdminSnapshot = {
+      ...createInitialSnapshot(),
+      orders: fixtureOrders,
+      revision: 100,
+      serverNow: '2026-12-10T04:00:00.000Z',
+    };
+    fs.mkdirSync(dataDir, { recursive: true });
+    fs.writeFileSync(path.join(dataDir, 'heshiliu-db.json'), JSON.stringify(seedDb), 'utf-8');
+
+    await resetStoreRuntimeForTest({ dataDir, flushFirst: false });
+    const loaded = getDb();
+    assert.equal(loaded.orders.length, 2000);
+
+    const runCycle = async (seq: number): Promise<void> => {
+      const db = getDb();
+      const newOrder: AdminOrder = {
+        ...db.orders[0],
+        id: `HSL-261210-RSS-${String(seq).padStart(3, '0')}`,
+        status: '待接单',
+        guestName: `RSS客户${seq}`,
+        createdAtIso: new Date().toISOString(),
+      };
+      const evicted = db.orders[db.orders.length - 1];
+      const nextOrders = [newOrder, ...db.orders.slice(0, -1)];
+      persistDb({ ...db, orders: nextOrders }, { orderUpsert: newOrder, evictedOrderIds: [evicted.id] });
+
+      // Mixed reads across every Phase 2B surface (thin inline bootstrap, paginated orders,
+      // full overview bundles in both metrics, compressed dishes catalog)
+      getBootstrapInlineScript();
+      queryPaginatedOrders({ limit: 30, cursor: '30' });
+      queryPaginatedOrders({ status: 'active', limit: 30 });
+      queryPaginatedOrders({ q: 'rss客户', limit: 100 });
+      await getSerializedOverviewViewAsync('all', 85, 'identity', 'portions');
+      await getSerializedOverviewViewAsync('all', 70, 'identity', 'orders');
+      await getSerializedReadEndpointAsync('dishes', 'br');
+    };
+
+    const settle = async (): Promise<void> => {
+      // Let async WAL writes drain and young-generation churn be reclaimed before sampling RSS,
+      // mirroring steady-state server operation between requests.
+      await new Promise((r) => setTimeout(r, 250));
+      for (let i = 0; i < 5; i++) {
+        await new Promise((r) => setImmediate(r));
+      }
+    };
+
+    // Two warm-up cycles absorb one-time cache allocations before the baseline snapshot
+    await runCycle(0);
+    await runCycle(1);
+    await settle();
+
+    const rssBefore = process.memoryUsage().rss;
+    for (let seq = 2; seq < 52; seq++) {
+      await runCycle(seq);
+    }
+    await settle();
+    const rssAfter = process.memoryUsage().rss;
+    const deltaMB = (rssAfter - rssBefore) / (1024 * 1024);
+    console.log(
+      `[Phase2B] RSS delta over 50 mixed cycles: ${deltaMB.toFixed(2)} MB (${(rssBefore / 1048576).toFixed(1)} -> ${(rssAfter / 1048576).toFixed(1)} MB)`,
+    );
+    assert.ok(deltaMB < 20, `RSS delta must be < 20 MB over 50 cycles, got ${deltaMB.toFixed(2)} MB`);
+    assert.equal(getDb().orders.length, 2000);
+  });
+});

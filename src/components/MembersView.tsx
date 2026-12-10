@@ -52,13 +52,13 @@ interface MembersViewProps {
 function getTierBadgeClass(level: 1 | 2 | 3 | 4): string {
   switch (level) {
     case 4:
-      return 'bg-[#1A1715] text-[#E2C285] border border-[#B68B4C]/55 shadow-xs';
+      return 'bg-lacquer text-gold-soft border border-gold/55 shadow-xs';
     case 3:
       return 'yb-seal-gold';
     case 2:
-      return 'bg-[#F3ECE0] text-[#6B4F25] border border-[#D4C09B]';
+      return 'bg-xuan-sand text-[#6B4F25] border border-[#D4C09B]';
     default:
-      return 'bg-[#F5F0E6] text-[#6E6050] border border-[#E2D9C8]';
+      return 'bg-[#F5F0E6] text-ink-variant border border-xuan-border';
   }
 }
 
@@ -281,7 +281,7 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
           className="pointer-events-none select-none absolute -right-3 -top-2 w-28 opacity-[0.14] mix-blend-multiply"
         />
         <div className="relative z-10 flex flex-wrap items-center gap-3">
-          <h1 className="font-serif-sc text-xl sm:text-2xl font-bold tracking-[0.06em] text-[#1A1715]">
+          <h1 className="font-serif-sc text-xl sm:text-2xl font-bold tracking-[0.06em] text-lacquer">
             盐引会员
           </h1>
           <span className="yb-seal-gold text-[11px]">
@@ -316,15 +316,15 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
             className="pointer-events-none select-none absolute -right-3 -bottom-3 w-20 opacity-[0.11] invert"
           />
           <div className="relative z-10 flex items-center justify-between gap-2">
-            <span className="text-[11px] font-medium tracking-[0.04em] text-[#C8BEB0]">
+            <span className="text-[11px] font-medium tracking-[0.04em] text-on-lacquer-muted">
               储值沉淀总池
             </span>
-            <Wallet className="w-3.5 h-3.5 text-[#E2C285]" strokeWidth={1.75} />
+            <Wallet className="w-3.5 h-3.5 text-gold-soft" strokeWidth={1.75} />
           </div>
           <div className="relative z-10 mt-1.5 font-mono-num tabular-nums text-2xl font-bold yb-text-gold-foil">
             ¥{tierSummary.totalBalance.toLocaleString('zh-CN')}
           </div>
-          <div className="relative z-10 mt-1.5 text-[11px] text-[#B5A999] font-mono-num tabular-nums truncate">
+          <div className="relative z-10 mt-1.5 text-[11px] text-on-lacquer-faint font-mono-num tabular-nums truncate">
             本金 ¥{tierSummary.totalPrincipal.toLocaleString('zh-CN')} · 赠金 ¥
             {tierSummary.totalBonus.toLocaleString('zh-CN')}
           </div>
@@ -333,20 +333,20 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
         {/* Active Salt Pass & Total Members */}
         <div className="yb-card-elevated yb-stagger-item px-4 py-3.5 flex flex-col justify-between">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-medium text-[#6E6050]">在册盐引会员</span>
-            <Users className="w-3.5 h-3.5 text-[#B68B4C]" strokeWidth={1.75} />
+            <span className="text-[11px] font-medium text-ink-variant">在册盐引会员</span>
+            <Users className="w-3.5 h-3.5 text-gold" strokeWidth={1.75} />
           </div>
           <div className="mt-1.5 flex items-baseline gap-2">
-            <span className="font-mono-num tabular-nums text-2xl font-bold text-[#1A1715]">
+            <span className="font-mono-num tabular-nums text-2xl font-bold text-lacquer">
               {tierSummary.totalCount}
             </span>
             <span className="yb-seal-gold text-[10px]">
               持卡 {tierSummary.activePlanCount} 位 ({tierSummary.planRatePct}%)
             </span>
           </div>
-          <div className="mt-1.5 h-1 w-full rounded-full bg-[#EFE8D8] overflow-hidden">
+          <div className="mt-1.5 h-1 w-full rounded-full bg-xuan-sand overflow-hidden">
             <div
-              className="h-full rounded-full bg-gradient-to-r from-[#B68B4C] to-[#E2C285]"
+              className="h-full rounded-full bg-gradient-to-r from-gold to-gold-soft"
               style={{ width: `${tierSummary.planRatePct}%` }}
             />
           </div>
@@ -355,18 +355,18 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
         {/* High Tier V3-V4 Composition */}
         <div className="yb-card-elevated yb-stagger-item px-4 py-3.5 flex flex-col justify-between">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-medium text-[#6E6050]">高阶尊享 (V3–V4)</span>
-            <Award className="w-3.5 h-3.5 text-[#B68B4C]" strokeWidth={1.75} />
+            <span className="text-[11px] font-medium text-ink-variant">高阶尊享 (V3–V4)</span>
+            <Award className="w-3.5 h-3.5 text-gold" strokeWidth={1.75} />
           </div>
           <div className="mt-1.5 flex items-baseline gap-2">
-            <span className="font-mono-num tabular-nums text-2xl font-bold text-[#1A1715]">
+            <span className="font-mono-num tabular-nums text-2xl font-bold text-lacquer">
               {tierSummary.highTierCount}
             </span>
-            <span className="text-[11px] font-mono-num tabular-nums text-[#786D61]">
+            <span className="text-[11px] font-mono-num tabular-nums text-ink-muted">
               占比 {tierSummary.highTierPct}%
             </span>
           </div>
-          <div className="mt-1.5 text-[11px] text-[#786D61] truncate">
+          <div className="mt-1.5 text-[11px] text-ink-muted truncate">
             黑金盐引 88 折 · 传世盐督 85 折
           </div>
         </div>
@@ -374,16 +374,16 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
         {/* Points & Coupons Pool */}
         <div className="yb-card-elevated yb-stagger-item px-4 py-3.5 flex flex-col justify-between">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-medium text-[#6E6050]">盐晶积分 &amp; 礼券</span>
-            <Sparkles className="w-3.5 h-3.5 text-[#B68B4C]" strokeWidth={1.75} />
+            <span className="text-[11px] font-medium text-ink-variant">盐晶积分 &amp; 礼券</span>
+            <Sparkles className="w-3.5 h-3.5 text-gold" strokeWidth={1.75} />
           </div>
           <div className="mt-1.5 flex items-baseline gap-2">
-            <span className="font-mono-num tabular-nums text-2xl font-bold text-[#1A1715]">
+            <span className="font-mono-num tabular-nums text-2xl font-bold text-lacquer">
               {tierSummary.totalPoints.toLocaleString('zh-CN')}
             </span>
-            <span className="text-[11px] text-[#786D61]">盐晶</span>
+            <span className="text-[11px] text-ink-muted">盐晶</span>
           </div>
-          <div className="mt-1.5 text-[11px] font-mono-num tabular-nums text-[#2E7D5B] font-medium">
+          <div className="mt-1.5 text-[11px] font-mono-num tabular-nums text-jade font-medium">
             待核销礼券 {tierSummary.unusedCouponCount} 张
           </div>
         </div>
@@ -391,7 +391,7 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
 
       {/* Filters & Search */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-1 p-1 bg-[#EFE8D8] border border-[#DFD3BD] rounded-full self-start shadow-2xs">
+        <div className="flex items-center gap-1 p-1 bg-xuan-sand border border-xuan-hairline rounded-full self-start shadow-2xs">
           {(
             [
               { id: 'all', label: '全部会员', count: tierSummary.totalCount },
@@ -405,14 +405,14 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
               onClick={() => setPlanFilter(tab.id)}
               className={`craft-press inline-flex items-center gap-1.5 px-3.5 py-1 text-xs font-serif-sc font-bold rounded-full whitespace-nowrap ${
                 planFilter === tab.id
-                  ? 'bg-[#1A1715] text-[#FAF7F2] shadow-xs'
-                  : 'text-[#6E6050] hover:text-[#1A1715]'
+                  ? 'bg-lacquer text-on-lacquer shadow-xs'
+                  : 'text-ink-variant hover:text-lacquer'
               }`}
             >
               <span>{tab.label}</span>
               <span
                 className={`font-mono-num tabular-nums text-[10px] ${
-                  planFilter === tab.id ? 'text-[#E2C285]' : 'text-[#8E8173]'
+                  planFilter === tab.id ? 'text-gold-soft' : 'text-ink-faint'
                 }`}
               >
                 {tab.count}
@@ -424,7 +424,7 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
         <label className="relative flex items-center w-full sm:w-72">
           <span className="sr-only">搜索会员姓名、手机号或卡号</span>
           <Search
-            className="w-3.5 h-3.5 text-[#8E8173] absolute left-3.5 pointer-events-none"
+            className="w-3.5 h-3.5 text-ink-faint absolute left-3.5 pointer-events-none"
             strokeWidth={1.75}
           />
           <input
@@ -432,17 +432,17 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="搜姓名 / 手机号 / 卡号"
-            className="w-full h-9 pl-9 pr-3.5 text-base sm:text-xs bg-[#FCFBF8] border border-[#DDD1BC] focus:border-[#B68B4C] rounded-full text-[#1A1715] placeholder:text-[#9A8E80] shadow-2xs transition-colors"
+            className="w-full h-9 pl-9 pr-3.5 text-base sm:text-xs bg-xuan-paper border border-xuan-hairline focus:border-gold rounded-full text-lacquer placeholder:text-ink-ghost shadow-2xs transition-colors"
           />
         </label>
       </div>
 
       {/* Member Table + Obsidian-Lacquer Salt Pass Card & Ledger */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
-        <section className="xl:col-span-7 yb-card-elevated overflow-hidden">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        <section className="lg:col-span-7 yb-card-elevated overflow-hidden">
           {filteredMembers.length === 0 ? (
             <div className="p-12 text-center space-y-2">
-              <div className="mx-auto w-10 h-10 rounded-full bg-[#EFE8D8] flex items-center justify-center text-[#8E8173]">
+              <div className="mx-auto w-10 h-10 rounded-full bg-xuan-sand flex items-center justify-center text-ink-faint">
                 <Users className="w-4 h-4" strokeWidth={1.75} />
               </div>
               <p className="text-sm text-[var(--on-surface-muted)]">暂无符合条件的会员记录。</p>
@@ -451,7 +451,7 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
-                  <tr className="border-b border-[#E5DCCB] bg-[#F5EFE3]/85 text-[11px] tracking-[0.04em] text-[#6E6050]">
+                  <tr className="border-b border-xuan-border bg-[#F5EFE3]/85 text-[11px] tracking-[0.04em] text-ink-variant">
                     <th className="py-3 px-4 font-serif-sc font-bold">会员与卡号</th>
                     <th className="py-3 px-3 font-serif-sc font-bold">等级与盐引卡</th>
                     <th className="py-3 px-3 font-serif-sc font-bold text-right">储值余额</th>
@@ -459,7 +459,7 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
                     <th className="py-3 px-4 font-serif-sc font-bold text-right">常去门店</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#ECE3D3] text-sm">
+                <tbody className="divide-y divide-xuan-border text-sm">
                   {filteredMembers.map((member) => {
                     const tier = computeMemberTier(member.growth);
                     const isSelected = selectedMember?.id === member.id;
@@ -495,17 +495,17 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
                               aria-hidden="true"
                               className={`w-9 h-9 rounded-full shrink-0 flex items-center justify-center font-serif-sc text-sm font-bold ${
                                 tier.level >= 3
-                                  ? 'bg-[#1A1715] text-[#E2C285] ring-1 ring-[#B68B4C]/60'
-                                  : 'bg-[#EFE8D8] text-[#4C3F31] ring-1 ring-[#D9CCB6]'
+                                  ? 'bg-lacquer text-gold-soft ring-1 ring-gold/60'
+                                  : 'bg-xuan-sand text-ink-strong ring-1 ring-[#D9CCB6]'
                               }`}
                             >
                               {member.name.slice(0, 1)}
                             </span>
                             <div>
-                              <div className="font-serif-sc font-bold text-[#1A1715]">
+                              <div className="font-serif-sc font-bold text-lacquer">
                                 {member.name}
                               </div>
-                              <div className="font-mono-num tabular-nums text-[11px] text-[#786D61] mt-0.5">
+                              <div className="font-mono-num tabular-nums text-[11px] text-ink-muted mt-0.5">
                                 {member.phone} · {member.cardNo}
                               </div>
                             </div>
@@ -523,12 +523,12 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
                               <span className="opacity-75">· {tier.discountLabel}</span>
                             </span>
                           </div>
-                          <div className="mt-1 text-[11px] text-[#786D61]">
+                          <div className="mt-1 text-[11px] text-ink-muted">
                             {member.activePlan ? (
-                              <span className="inline-flex items-center gap-1 text-[#2E7D5B] font-medium">
-                                <span className="w-1.5 h-1.5 rounded-full bg-[#2E7D5B]" />
+                              <span className="inline-flex items-center gap-1 text-jade font-medium">
+                                <span className="w-1.5 h-1.5 rounded-full bg-jade" />
                                 {member.activePlan.name}
-                                <span className="font-mono-num tabular-nums text-[#786D61] font-normal">
+                                <span className="font-mono-num tabular-nums text-ink-muted font-normal">
                                   至 {member.activePlan.expireAt}
                                 </span>
                               </span>
@@ -537,14 +537,14 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
                             )}
                           </div>
                         </td>
-                        <td className="py-3.5 px-3 text-right font-mono-num tabular-nums font-bold text-[#1A1715]">
+                        <td className="py-3.5 px-3 text-right font-mono-num tabular-nums font-bold text-lacquer">
                           ¥{member.balance.toLocaleString('zh-CN')}
                         </td>
-                        <td className="py-3.5 px-3 text-right font-mono-num tabular-nums font-medium text-[#7D5B29]">
+                        <td className="py-3.5 px-3 text-right font-mono-num tabular-nums font-medium text-gold-deep">
                           {member.points.toLocaleString('zh-CN')}
                         </td>
-                        <td className="py-3.5 px-4 text-right text-xs text-[#6E6050] whitespace-nowrap">
-                          <span className="inline-block px-2 py-0.5 rounded-full bg-[#F2ECE0] border border-[#E5DCCB]">
+                        <td className="py-3.5 px-4 text-right text-xs text-ink-variant whitespace-nowrap">
+                          <span className="inline-block px-2 py-0.5 rounded-full bg-xuan-sand border border-xuan-border">
                             {storeMap[member.homeStoreId]}
                           </span>
                         </td>
@@ -558,7 +558,7 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
         </section>
 
         {/* Right Obsidian-Lacquer Salt Pass Card & Member Operations */}
-        <aside className="xl:col-span-5 yb-card-elevated overflow-hidden divide-y divide-[#E7DEC9]">
+        <aside className="lg:col-span-5 yb-card-elevated overflow-hidden divide-y divide-xuan-border">
           {selectedMember ? (
             <>
               {(() => {
@@ -567,11 +567,11 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
                 return (
                   <div className="p-4 sm:p-5 space-y-4">
                     {/* Authentic He Shi Liu Obsidian-Lacquer & Brushed Salt-Gold Foil Salt Pass Card (No red stamp per UI guidelines) */}
-                    <div className="yb-card-lacquer yb-shimmer-accent relative overflow-hidden p-5 ring-1 ring-inset ring-[#E2C285]/22">
+                    <div className="yb-card-lacquer yb-shimmer-accent relative overflow-hidden p-5 ring-1 ring-inset ring-gold-soft/22">
                       {/* Brushed gold inner double hairline frame */}
                       <div
                         aria-hidden="true"
-                        className="pointer-events-none absolute inset-2 rounded-[10px] border border-[#E2C285]/16"
+                        className="pointer-events-none absolute inset-2 rounded-[10px] border border-gold-soft/16"
                       />
                       <img
                         src="/assets/patterns/pomegranate-line.png"
@@ -582,26 +582,26 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
 
                       <div className="relative z-10 flex items-start justify-between gap-3">
                         <div className="min-w-0">
-                          <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#E2C285]/12 border border-[#E2C285]/35 text-[11px] font-serif-sc font-bold text-[#E2C285]">
-                            <Crown className="w-3 h-3 text-[#E2C285]" strokeWidth={1.9} />
+                          <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-gold-soft/12 border border-gold-soft/35 text-[11px] font-serif-sc font-bold text-gold-soft">
+                            <Crown className="w-3 h-3 text-gold-soft" strokeWidth={1.9} />
                             <span className="font-mono-num tabular-nums">{tier.code}</span>
                             <span>
                               {tier.name} · {tier.discountLabel}
                             </span>
                           </div>
-                          <h2 className="mt-2 font-serif-sc text-2xl font-bold tracking-[0.04em] text-[#FAF7F2]">
+                          <h2 className="mt-2 font-serif-sc text-2xl font-bold tracking-[0.04em] text-on-lacquer">
                             {selectedMember.name}
                           </h2>
-                          <div className="mt-0.5 text-[11px] text-[#C8BEB0] font-mono-num tabular-nums tracking-[0.04em]">
+                          <div className="mt-0.5 text-[11px] text-on-lacquer-muted font-mono-num tabular-nums tracking-[0.04em]">
                             {selectedMember.cardNo} · {selectedMember.phone}
                           </div>
                         </div>
 
                         <div className="text-right space-y-1 shrink-0">
-                          <div className="inline-block px-2 py-0.5 rounded-[5px] bg-white/[0.06] border border-[#E2C285]/20 text-[11px] text-[#EAE0D0]">
+                          <div className="inline-block px-2 py-0.5 rounded-[5px] bg-white/[0.06] border border-gold-soft/20 text-[11px] text-[#EAE0D0]">
                             {storeMap[selectedMember.homeStoreId]}
                           </div>
-                          <div className="text-[11px] font-serif-sc text-[#E2C285]">
+                          <div className="text-[11px] font-serif-sc text-gold-soft">
                             偏好 · {selectedMember.tastePref}
                           </div>
                         </div>
@@ -611,8 +611,8 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
 
                       <div className="relative z-10 grid grid-cols-3 gap-3 text-xs">
                         <div>
-                          <div className="text-[10px] tracking-[0.04em] text-[#B5A999]">储值余额</div>
-                          <div className="mt-1 font-mono-num tabular-nums text-lg font-bold text-[#FAF7F2]">
+                          <div className="text-[10px] tracking-[0.04em] text-on-lacquer-faint">储值余额</div>
+                          <div className="mt-1 font-mono-num tabular-nums text-lg font-bold text-on-lacquer">
                             ¥{selectedMember.balance.toLocaleString('zh-CN')}
                           </div>
                           <div className="mt-0.5 font-mono-num tabular-nums text-[10px] text-[#A89C8B]">
@@ -620,7 +620,7 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
                           </div>
                         </div>
                         <div>
-                          <div className="text-[10px] tracking-[0.04em] text-[#B5A999]">盐晶积分</div>
+                          <div className="text-[10px] tracking-[0.04em] text-on-lacquer-faint">盐晶积分</div>
                           <div className="mt-1 font-mono-num tabular-nums text-lg font-bold yb-text-gold-foil">
                             {selectedMember.points.toLocaleString('zh-CN')}
                           </div>
@@ -629,10 +629,10 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
                           </div>
                         </div>
                         <div>
-                          <div className="text-[10px] tracking-[0.04em] text-[#B5A999]">可用礼券</div>
-                          <div className="mt-1 font-mono-num tabular-nums text-lg font-bold text-[#FAF7F2]">
+                          <div className="text-[10px] tracking-[0.04em] text-on-lacquer-faint">可用礼券</div>
+                          <div className="mt-1 font-mono-num tabular-nums text-lg font-bold text-on-lacquer">
                             {unusedCoupons}{' '}
-                            <span className="text-xs font-normal text-[#C8BEB0]">张</span>
+                            <span className="text-xs font-normal text-on-lacquer-muted">张</span>
                           </div>
                           <div className="mt-0.5 text-[10px] text-[#A89C8B]">
                             {selectedMember.activePlan ? selectedMember.activePlan.name : '未开通权益卡'}
@@ -643,7 +643,7 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
                       <div className="relative z-10 mt-4 space-y-1.5">
                         <div className="flex items-center justify-between text-[10px] text-[#C2B6A6] font-mono-num tabular-nums">
                           <span>成长值 {selectedMember.growth.toLocaleString('zh-CN')}</span>
-                          <span className="text-[#E2C285]">
+                          <span className="text-gold-soft">
                             {tier.nextThreshold
                               ? `距下一级 ${tier.nextThreshold.toLocaleString('zh-CN')} (${tier.progressPct}%)`
                               : '已达最高殿堂等级'}
@@ -660,11 +660,11 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
 
                     {/* Quick Salt Pass Plan assignment */}
                     <div className="yb-card-xuan px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5 text-xs text-[#6E6050]">
-                        <Sparkles className="w-3.5 h-3.5 text-[#B68B4C]" strokeWidth={1.75} />
+                      <div className="flex items-center gap-1.5 text-xs text-ink-variant">
+                        <Sparkles className="w-3.5 h-3.5 text-gold" strokeWidth={1.75} />
                         <span>
                           盐引卡：
-                          <strong className="font-serif-sc text-[#1A1715]">
+                          <strong className="font-serif-sc text-lacquer">
                             {selectedMember.activePlan?.name ?? '未开通'}
                           </strong>
                         </span>
@@ -688,8 +688,8 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
                               }}
                               className={`craft-press px-2.5 py-1 text-xs rounded-full whitespace-nowrap transition-all ${
                                 isCurrent
-                                  ? 'yb-btn-lacquer text-[#E2C285] font-serif-sc font-bold'
-                                  : 'bg-[#FCFBF8] border border-[#DFD3BD] text-[#6E6050] hover:border-[#B68B4C] hover:text-[#1A1715]'
+                                  ? 'yb-btn-lacquer text-gold-soft font-serif-sc font-bold'
+                                  : 'bg-xuan-paper border border-xuan-hairline text-ink-variant hover:border-gold hover:text-lacquer'
                               }`}
                             >
                               {plan.label}
@@ -703,8 +703,8 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
               })()}
 
               {/* Member Operations: Recharge / Coupon / Points */}
-              <div className="p-4 sm:p-5 space-y-4 bg-[#FAF6EE]/45">
-                <div className="flex items-center p-1 bg-[#EFE8D8] border border-[#DFD3BD] rounded-full">
+              <div className="p-4 sm:p-5 space-y-4 bg-xuan-warm/45">
+                <div className="flex items-center p-1 bg-xuan-sand border border-xuan-hairline rounded-full">
                   {(
                     [
                       { id: 'recharge', label: '储值入账', icon: Coins },
@@ -724,13 +724,13 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
                         }}
                         className={`craft-press flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 text-xs font-serif-sc font-bold rounded-full whitespace-nowrap ${
                           actionTab === t.id
-                            ? 'bg-[#1A1715] text-[#FAF7F2] shadow-xs'
-                            : 'text-[#6E6050] hover:text-[#1A1715]'
+                            ? 'bg-lacquer text-on-lacquer shadow-xs'
+                            : 'text-ink-variant hover:text-lacquer'
                         }`}
                       >
                         <Icon
                           className={`w-3.5 h-3.5 ${
-                            actionTab === t.id ? 'text-[#E2C285]' : 'text-[#8E8173]'
+                            actionTab === t.id ? 'text-gold-soft' : 'text-ink-faint'
                           }`}
                           strokeWidth={1.8}
                         />
@@ -758,8 +758,8 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
                             }}
                             className={`craft-press py-2 px-2 text-center rounded-[10px] border transition-all ${
                               selected
-                                ? 'bg-[#1A1715] border-[#B68B4C] text-[#FAF7F2] shadow-sm'
-                                : 'bg-[#FCFBF8] border-[#E2D9C8] text-[#4C3F31] hover:border-[#B68B4C]'
+                                ? 'bg-lacquer border-gold text-on-lacquer shadow-sm'
+                                : 'bg-xuan-paper border-xuan-border text-ink-strong hover:border-gold'
                             }`}
                           >
                             <div className="font-mono-num tabular-nums text-xs font-bold">
@@ -767,7 +767,7 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
                             </div>
                             <div
                               className={`mt-0.5 font-mono-num tabular-nums text-[10px] ${
-                                selected ? 'text-[#E2C285]' : 'text-[#9A743B]'
+                                selected ? 'text-gold-soft' : 'text-[#9A743B]'
                               }`}
                             >
                               赠 ¥{preset.bonus}
@@ -781,7 +781,7 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
                       <div>
                         <label
                           htmlFor="recharge-principal"
-                          className="block text-xs font-medium text-[#6E6050] mb-1"
+                          className="block text-xs font-medium text-ink-variant mb-1"
                         >
                           实收本金（元）
                         </label>
@@ -791,13 +791,13 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
                           min="1"
                           value={principalInput}
                           onChange={(e) => setPrincipalInput(e.target.value)}
-                          className="w-full px-3 py-2 font-mono-num tabular-nums text-base sm:text-xs bg-[#FCFBF8] border border-[#DFD3BD] focus:border-[#B68B4C] rounded-[8px] transition-colors"
+                          className="w-full px-3 py-2 font-mono-num tabular-nums text-base sm:text-xs bg-xuan-paper border border-xuan-hairline focus:border-gold rounded-[8px] transition-colors"
                         />
                       </div>
                       <div>
                         <label
                           htmlFor="recharge-bonus"
-                          className="block text-xs font-medium text-[#6E6050] mb-1"
+                          className="block text-xs font-medium text-ink-variant mb-1"
                         >
                           赠金（元）
                         </label>
@@ -807,7 +807,7 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
                           min="0"
                           value={bonusInput}
                           onChange={(e) => setBonusInput(e.target.value)}
-                          className="w-full px-3 py-2 font-mono-num tabular-nums text-base sm:text-xs bg-[#FCFBF8] border border-[#DFD3BD] focus:border-[#B68B4C] rounded-[8px] transition-colors"
+                          className="w-full px-3 py-2 font-mono-num tabular-nums text-base sm:text-xs bg-xuan-paper border border-xuan-hairline focus:border-gold rounded-[8px] transition-colors"
                         />
                       </div>
                     </div>
@@ -825,7 +825,7 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
                     <div>
                       <label
                         htmlFor="coupon-title"
-                        className="block text-xs font-medium text-[#6E6050] mb-1"
+                        className="block text-xs font-medium text-ink-variant mb-1"
                       >
                         礼券名称
                       </label>
@@ -834,14 +834,14 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
                         type="text"
                         value={couponTitle}
                         onChange={(e) => setCouponTitle(e.target.value)}
-                        className="w-full px-3 py-2 text-base sm:text-xs bg-[#FCFBF8] border border-[#DFD3BD] focus:border-[#B68B4C] rounded-[8px] transition-colors"
+                        className="w-full px-3 py-2 text-base sm:text-xs bg-xuan-paper border border-xuan-hairline focus:border-gold rounded-[8px] transition-colors"
                       />
                     </div>
                     <div className="grid grid-cols-2 gap-3">
                       <div>
                         <label
                           htmlFor="coupon-amount"
-                          className="block text-xs font-medium text-[#6E6050] mb-1"
+                          className="block text-xs font-medium text-ink-variant mb-1"
                         >
                           减免面额（元）
                         </label>
@@ -851,13 +851,13 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
                           min="1"
                           value={couponAmount}
                           onChange={(e) => setCouponAmount(e.target.value)}
-                          className="w-full px-3 py-2 font-mono-num tabular-nums text-base sm:text-xs bg-[#FCFBF8] border border-[#DFD3BD] focus:border-[#B68B4C] rounded-[8px] transition-colors"
+                          className="w-full px-3 py-2 font-mono-num tabular-nums text-base sm:text-xs bg-xuan-paper border border-xuan-hairline focus:border-gold rounded-[8px] transition-colors"
                         />
                       </div>
                       <div>
                         <label
                           htmlFor="coupon-min"
-                          className="block text-xs font-medium text-[#6E6050] mb-1"
+                          className="block text-xs font-medium text-ink-variant mb-1"
                         >
                           使用门槛（元）
                         </label>
@@ -867,7 +867,7 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
                           min="0"
                           value={couponMinSpend}
                           onChange={(e) => setCouponMinSpend(e.target.value)}
-                          className="w-full px-3 py-2 font-mono-num tabular-nums text-base sm:text-xs bg-[#FCFBF8] border border-[#DFD3BD] focus:border-[#B68B4C] rounded-[8px] transition-colors"
+                          className="w-full px-3 py-2 font-mono-num tabular-nums text-base sm:text-xs bg-xuan-paper border border-xuan-hairline focus:border-gold rounded-[8px] transition-colors"
                         />
                       </div>
                     </div>
@@ -886,7 +886,7 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
                       <div>
                         <label
                           htmlFor="points-delta"
-                          className="block text-xs font-medium text-[#6E6050] mb-1"
+                          className="block text-xs font-medium text-ink-variant mb-1"
                         >
                           增减盐晶
                         </label>
@@ -895,13 +895,13 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
                           type="number"
                           value={pointsDelta}
                           onChange={(e) => setPointsDelta(e.target.value)}
-                          className="w-full px-3 py-2 font-mono-num tabular-nums text-base sm:text-xs bg-[#FCFBF8] border border-[#DFD3BD] focus:border-[#B68B4C] rounded-[8px] transition-colors"
+                          className="w-full px-3 py-2 font-mono-num tabular-nums text-base sm:text-xs bg-xuan-paper border border-xuan-hairline focus:border-gold rounded-[8px] transition-colors"
                         />
                       </div>
                       <div className="col-span-2">
                         <label
                           htmlFor="points-reason"
-                          className="block text-xs font-medium text-[#6E6050] mb-1"
+                          className="block text-xs font-medium text-ink-variant mb-1"
                         >
                           变更事由
                         </label>
@@ -910,7 +910,7 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
                           type="text"
                           value={pointsReason}
                           onChange={(e) => setPointsReason(e.target.value)}
-                          className="w-full px-3 py-2 text-base sm:text-xs bg-[#FCFBF8] border border-[#DFD3BD] focus:border-[#B68B4C] rounded-[8px] transition-colors"
+                          className="w-full px-3 py-2 text-base sm:text-xs bg-xuan-paper border border-xuan-hairline focus:border-gold rounded-[8px] transition-colors"
                         />
                       </div>
                     </div>
@@ -926,7 +926,7 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
                 {actionError && (
                   <p
                     role="alert"
-                    className="px-3 py-2 rounded-[8px] bg-[#FDECEB] border border-[#B53226]/30 text-xs text-[var(--status-danger)] font-medium"
+                    className="px-3 py-2 rounded-[8px] bg-[#FDECEB] border border-vermilion/30 text-xs text-[var(--status-danger)] font-medium"
                   >
                     {actionError}
                   </p>
@@ -934,7 +934,7 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
                 {actionNotice && (
                   <p
                     role="status"
-                    className="px-3 py-2 rounded-[8px] bg-[#E7F3EC] border border-[#2E7D5B]/30 text-xs text-[#1E5B41] font-medium"
+                    className="px-3 py-2 rounded-[8px] bg-jade-soft border border-jade/30 text-xs text-jade-deep font-medium"
                   >
                     {actionNotice}
                   </p>
@@ -944,10 +944,10 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
               {/* Recent member ledger logs */}
               <div className="p-4 sm:p-5">
                 <div className="flex items-center justify-between mb-3">
-                  <span className="font-serif-sc text-xs font-bold text-[#1A1715]">
+                  <span className="font-serif-sc text-xs font-bold text-lacquer">
                     近期账户流水
                   </span>
-                  <span className="font-mono-num tabular-nums text-[11px] px-2 py-0.5 rounded-full bg-[#F2ECE0] text-[#6E6050]">
+                  <span className="font-mono-num tabular-nums text-[11px] px-2 py-0.5 rounded-full bg-xuan-sand text-ink-variant">
                     {selectedMember.logs.length} 笔
                   </span>
                 </div>
@@ -955,10 +955,10 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
                   {selectedMember.logs.map((log) => {
                     const dotColor =
                       log.category === 'balance'
-                        ? 'bg-[#B53226]'
+                        ? 'bg-vermilion'
                         : log.category === 'points'
-                          ? 'bg-[#B68B4C]'
-                          : 'bg-[#2E7D5B]';
+                          ? 'bg-gold'
+                          : 'bg-jade';
                     return (
                       <li
                         key={log.id}
@@ -970,13 +970,13 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
                             className={`mt-1.5 w-1.5 h-1.5 rounded-full shrink-0 ${dotColor}`}
                           />
                           <div className="min-w-0">
-                            <div className="text-[#1A1715] font-medium truncate">{log.title}</div>
-                            <div className="font-mono-num tabular-nums text-[11px] text-[#8E8173]">
+                            <div className="text-lacquer font-medium truncate">{log.title}</div>
+                            <div className="font-mono-num tabular-nums text-[11px] text-ink-faint">
                               {log.time}
                             </div>
                           </div>
                         </div>
-                        <span className="font-mono-num tabular-nums font-semibold text-[#7D5B29] whitespace-nowrap shrink-0">
+                        <span className="font-mono-num tabular-nums font-semibold text-gold-deep whitespace-nowrap shrink-0">
                           {log.delta}
                         </span>
                       </li>
@@ -999,12 +999,12 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
           role="dialog"
           aria-modal="true"
           aria-labelledby="add-member-title"
-          className="yb-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-[#120E0B]/55 backdrop-blur-sm p-4"
+          className="yb-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-lacquer-deep/55 backdrop-blur-sm p-4"
         >
           <div className="yb-card-elevated yb-modal-enter w-full max-w-md rounded-[var(--radius-dialog)] overflow-hidden shadow-2xl">
-            <div className="yb-card-lacquer rounded-none border-0 border-b border-[#B68B4C]/35 px-6 py-4 flex items-center justify-between">
+            <div className="yb-card-lacquer rounded-none border-0 border-b border-gold/35 px-6 py-4 flex items-center justify-between">
               <div className="flex items-center gap-2.5">
-                <span className="w-7 h-7 rounded-full bg-[#E2C285]/14 border border-[#E2C285]/35 flex items-center justify-center text-[#E2C285]">
+                <span className="w-7 h-7 rounded-full bg-gold-soft/14 border border-gold-soft/35 flex items-center justify-center text-gold-soft">
                   <Crown className="w-3.5 h-3.5" strokeWidth={1.9} />
                 </span>
                 <div>
@@ -1014,14 +1014,14 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
                   >
                     门店登记新会员
                   </h2>
-                  <p className="text-[11px] text-[#B5A999]">发放盐引电子卡 · 五店积分通兑</p>
+                  <p className="text-[11px] text-on-lacquer-faint">发放盐引电子卡 · 五店积分通兑</p>
                 </div>
               </div>
               <button
                 type="button"
                 aria-label="关闭登记会员弹窗"
                 onClick={() => setShowAddModal(false)}
-                className="craft-press p-1.5 rounded-full text-[#C8BEB0] hover:text-[#FAF7F2] hover:bg-white/10"
+                className="craft-press p-1.5 rounded-full text-on-lacquer-muted hover:text-on-lacquer hover:bg-white/10"
               >
                 <X className="w-5 h-5" strokeWidth={1.75} />
               </button>
@@ -1031,7 +1031,7 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
               <div>
                 <label
                   htmlFor="member-name"
-                  className="block text-xs font-medium text-[#6E6050] mb-1"
+                  className="block text-xs font-medium text-ink-variant mb-1"
                 >
                   会员姓名 *
                 </label>
@@ -1041,13 +1041,13 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
                   value={newName}
                   onChange={(e) => setNewName(e.target.value)}
                   placeholder="如：唐先生"
-                  className="w-full px-3 py-2 text-base sm:text-sm bg-[#F7F3EB] border border-[#DFD3BD] focus:border-[#B68B4C] rounded-[var(--radius-control)] transition-colors"
+                  className="w-full px-3 py-2 text-base sm:text-sm bg-xuan border border-xuan-hairline focus:border-gold rounded-[var(--radius-control)] transition-colors"
                 />
               </div>
               <div>
                 <label
                   htmlFor="member-phone"
-                  className="block text-xs font-medium text-[#6E6050] mb-1"
+                  className="block text-xs font-medium text-ink-variant mb-1"
                 >
                   手机号码 *
                 </label>
@@ -1057,14 +1057,14 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
                   value={newPhone}
                   onChange={(e) => setNewPhone(e.target.value)}
                   placeholder="11 位手机号"
-                  className="w-full px-3 py-2 font-mono-num tabular-nums text-base sm:text-sm bg-[#F7F3EB] border border-[#DFD3BD] focus:border-[#B68B4C] rounded-[var(--radius-control)] transition-colors"
+                  className="w-full px-3 py-2 font-mono-num tabular-nums text-base sm:text-sm bg-xuan border border-xuan-hairline focus:border-gold rounded-[var(--radius-control)] transition-colors"
                 />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label
                     htmlFor="member-store"
-                    className="block text-xs font-medium text-[#6E6050] mb-1"
+                    className="block text-xs font-medium text-ink-variant mb-1"
                   >
                     开卡门店
                   </label>
@@ -1072,7 +1072,7 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
                     id="member-store"
                     value={newStoreId}
                     onChange={(e) => setNewStoreId(e.target.value as StoreId)}
-                    className="w-full px-3 py-2 text-base sm:text-sm bg-[#F7F3EB] border border-[#DFD3BD] focus:border-[#B68B4C] rounded-[var(--radius-control)] transition-colors"
+                    className="w-full px-3 py-2 text-base sm:text-sm bg-xuan border border-xuan-hairline focus:border-gold rounded-[var(--radius-control)] transition-colors"
                   >
                     {stores.map((s) => (
                       <option key={s.id} value={s.id}>
@@ -1084,7 +1084,7 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
                 <div>
                   <label
                     htmlFor="member-taste"
-                    className="block text-xs font-medium text-[#6E6050] mb-1"
+                    className="block text-xs font-medium text-ink-variant mb-1"
                   >
                     口味偏好
                   </label>
@@ -1092,7 +1092,7 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
                     id="member-taste"
                     value={newTaste}
                     onChange={(e) => setNewTaste(e.target.value as MemberRecord['tastePref'])}
-                    className="w-full px-3 py-2 text-base sm:text-sm bg-[#F7F3EB] border border-[#DFD3BD] focus:border-[#B68B4C] rounded-[var(--radius-control)] transition-colors"
+                    className="w-full px-3 py-2 text-base sm:text-sm bg-xuan border border-xuan-hairline focus:border-gold rounded-[var(--radius-control)] transition-colors"
                   >
                     <option value="清鲜微辛">清鲜微辛</option>
                     <option value="盐商鲜麻">盐商鲜麻</option>
@@ -1103,7 +1103,7 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
               <div>
                 <label
                   htmlFor="member-recharge"
-                  className="block text-xs font-medium text-[#6E6050] mb-1"
+                  className="block text-xs font-medium text-ink-variant mb-1"
                 >
                   首充储值金额（元，填 0 为仅开卡）
                 </label>
@@ -1113,24 +1113,24 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
                   min="0"
                   value={newInitialRecharge}
                   onChange={(e) => setNewInitialRecharge(e.target.value)}
-                  className="w-full px-3 py-2 font-mono-num tabular-nums text-base sm:text-sm bg-[#F7F3EB] border border-[#DFD3BD] focus:border-[#B68B4C] rounded-[var(--radius-control)] transition-colors"
+                  className="w-full px-3 py-2 font-mono-num tabular-nums text-base sm:text-sm bg-xuan border border-xuan-hairline focus:border-gold rounded-[var(--radius-control)] transition-colors"
                 />
               </div>
 
               {addError && (
                 <p
                   role="alert"
-                  className="px-3 py-2 rounded-[8px] bg-[#FDECEB] border border-[#B53226]/30 text-xs text-[var(--status-danger)] font-medium"
+                  className="px-3 py-2 rounded-[8px] bg-[#FDECEB] border border-vermilion/30 text-xs text-[var(--status-danger)] font-medium"
                 >
                   {addError}
                 </p>
               )}
 
-              <div className="flex justify-end gap-2.5 pt-4 border-t border-[#E5DCCB]">
+              <div className="flex justify-end gap-2.5 pt-4 border-t border-xuan-border">
                 <button
                   type="button"
                   onClick={() => setShowAddModal(false)}
-                  className="craft-press px-4 py-2 text-xs font-medium text-[#6E6050] bg-[#F7F3EB] border border-[#DFD3BD] hover:border-[#B68B4C] rounded-full"
+                  className="craft-press px-4 py-2 text-xs font-medium text-ink-variant bg-xuan border border-xuan-hairline hover:border-gold rounded-full"
                 >
                   取消
                 </button>

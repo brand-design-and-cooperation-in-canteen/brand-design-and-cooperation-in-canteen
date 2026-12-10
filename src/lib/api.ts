@@ -8,6 +8,8 @@ import type {
   DishCategory,
   MemberRecord,
   OrderStatus,
+  OverviewPrecomputedBundle,
+  PaginatedOrdersResponse,
   RestockOrderRecord,
   SaltPlanId,
   SignageBoard,
@@ -15,10 +17,12 @@ import type {
   StaffDispatchRecord,
   StoreId,
   StoreProfile,
+  ThinAdminBootstrap,
 } from '../types/admin';
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 12_000;
 let inFlightBootstrapPromise: Promise<AdminSnapshot> | null = null;
+let inFlightThinBootstrapPromise: Promise<ThinAdminBootstrap> | null = null;
 
 function createIdempotencyKey(): string {
   if (typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.randomUUID === 'function') {
@@ -84,6 +88,52 @@ export const adminApi = {
     });
     inFlightBootstrapPromise = promise;
     return promise;
+  },
+
+  getThinBootstrap: () => {
+    if (inFlightThinBootstrapPromise) return inFlightThinBootstrapPromise;
+    const promise = requestJson<ThinAdminBootstrap>('/api/v1/bootstrap?mode=thin').finally(() => {
+      if (inFlightThinBootstrapPromise === promise) {
+        inFlightThinBootstrapPromise = null;
+      }
+    });
+    inFlightThinBootstrapPromise = promise;
+    return promise;
+  },
+
+  getOverviewView: (
+    storeId: StoreId | 'all' = 'all',
+    overloadThresholdPct = 85,
+    metric: 'portions' | 'orders' = 'portions',
+  ) =>
+    requestJson<OverviewPrecomputedBundle>(
+      `/api/v1/views/overview?storeId=${encodeURIComponent(storeId)}&threshold=${overloadThresholdPct}&metric=${metric}`,
+    ),
+
+  getDishesCatalog: (storeId?: StoreId | 'all') =>
+    requestJson<{ dishes: AdminDish[]; revision?: number }>(
+      storeId ? `/api/v1/dishes?storeId=${encodeURIComponent(storeId)}` : '/api/v1/dishes',
+    ),
+
+  getOrdersPage: (params: {
+    storeId?: StoreId | 'all';
+    status?: OrderStatus | 'all' | 'active';
+    diningType?: '堂食' | '自提' | 'all';
+    q?: string;
+    limit?: number;
+    cursor?: string | null;
+  }) => {
+    const search = new URLSearchParams();
+    if (params.storeId !== undefined) search.set('storeId', params.storeId);
+    if (params.status !== undefined) search.set('status', params.status);
+    if (params.diningType !== undefined) search.set('diningType', params.diningType);
+    if (params.q !== undefined) search.set('q', params.q);
+    if (params.limit !== undefined) search.set('limit', String(params.limit));
+    if (params.cursor !== undefined && params.cursor !== null) search.set('cursor', params.cursor);
+    const queryString = search.toString();
+    return requestJson<PaginatedOrdersResponse>(
+      queryString ? `/api/v1/orders?${queryString}` : '/api/v1/orders',
+    );
   },
 
   updateStore: (id: StoreId, patch: Partial<StoreProfile>) =>

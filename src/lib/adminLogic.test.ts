@@ -40,10 +40,21 @@ import {
   getNextOrderStatus,
   getOrderActionLabel,
   isOrderCurrentlyOverdue,
+  parseOrderHour,
+  parseOrderTimestampMs,
+  projectCompleteOverviewBundle,
+  projectIncrementalAiStockingPlan,
   projectIncrementalDishSalesTrends,
+  projectIncrementalForecastSlotDispatchPlan,
+  projectIncrementalOrderStatusDistribution,
+  projectIncrementalOverdueOrders,
   projectIncrementalOverviewMetrics,
+  projectIncrementalStoreEfficiencyInsights,
   projectIncrementalStoreHeatmap,
   projectIncrementalStoreSummaries,
+  projectIncrementalThroughputComparison,
+  projectIncrementalThroughputForecast,
+  projectIncrementalThroughputTrend,
   rankAndFilterSpeechVoices,
   resolveSpeechSynthesisConfig,
   restoreDishAvailabilityBatch,
@@ -2140,7 +2151,7 @@ test('applySnapshotDeltaPatch applies incremental SSE mutations immutably withou
   assert.equal(patched2.themeSpec.seedColor, '#2E7D5B');
 });
 
-test('WeakMap memoized analytics return identical cached outputs for same refs and recompute on new refs', () => {
+test('IncrementalAnalyticsState epoch-keyed projection cache returns identical cached outputs and invalidates on delta mutations', () => {
   const stores = [sampleStore];
   const orders1: AdminOrder[] = [
     {
@@ -2161,13 +2172,16 @@ test('WeakMap memoized analytics return identical cached outputs for same refs a
     },
   ];
 
-  const hmA = computeStoreHeatmap(stores, orders1, 85);
-  const hmB = computeStoreHeatmap(stores, orders1, 85);
-  assert.equal(hmA, hmB, 'same input refs hit WeakMap cache');
+  const state = createIncrementalAnalyticsState({ stores, orders: orders1 });
+  const hmA = projectIncrementalStoreHeatmap(state, stores, 85);
+  const hmB = projectIncrementalStoreHeatmap(state, stores, 85);
+  assert.equal(hmA, hmB, 'same analyticsEpoch & stores ref hit projection cache');
 
-  const orders2 = [...orders1, { ...orders1[0], id: 'WM-2', status: '待接单' as const }];
-  const hmC = computeStoreHeatmap(stores, orders2, 85);
-  assert.notEqual(hmC, hmA, 'new orders ref invalidates cache');
+  applyDeltaToIncrementalAnalytics(state, {
+    orderUpsert: { ...orders1[0], id: 'WM-2', status: '待接单' as const },
+  });
+  const hmC = projectIncrementalStoreHeatmap(state, stores, 85);
+  assert.notEqual(hmC, hmA, 'delta mutation advances analyticsEpoch and invalidates cache');
   assert.equal(hmC[0].activeCount, 2);
 });
 
@@ -2527,7 +2541,6 @@ test('non-analytical order mutations (batchUrgeCookingOrders / note) short-circu
   const baseDb = getDb();
   const stores = baseDb.stores;
   const dishes = baseDb.dishes;
-  const members = baseDb.members;
   const yesterdayOrders = baseDb.yesterdayOrders ?? [];
 
   const orders2000: AdminOrder[] = Array.from({ length: 2000 }, (_, i) => {
@@ -2540,83 +2553,68 @@ test('non-analytical order mutations (batchUrgeCookingOrders / note) short-circu
     };
   });
 
-  // Prime incremental state and projections
-  let incState = createIncrementalAnalyticsState({
+  // Prime single unified incremental state and all projections
+  const incState = createIncrementalAnalyticsState({
     ...baseDb,
     orders: orders2000,
+    yesterdayOrders,
   });
   const epoch0 = incState.analyticsEpoch;
-  const metrics0 = computeOverviewMetrics(dishes, orders2000, members, 'all');
-  const heatmap0 = computeStoreHeatmap(stores, orders2000, 85);
-  const forecast0 = computeThroughputForecast(stores, orders2000, yesterdayOrders, 'all', 'portions', 18);
-  const stocking0 = computeAiStockingPlan(stores, dishes, orders2000, yesterdayOrders, 'all');
-  const dispatch0 = computeForecastSlotDispatchPlan(
-    stores,
-    orders2000,
-    yesterdayOrders,
-    19,
-    'all',
-    85,
-    18,
-  );
-  const trends0 = computeDishSalesTrends(dishes, orders2000, 'all');
+  const trafficEpoch0 = incState.trafficEpoch;
+  const metrics0 = projectIncrementalOverviewMetrics(incState, 'all');
+  const heatmap0 = projectIncrementalStoreHeatmap(incState, stores, 85);
+  const forecast0 = projectIncrementalThroughputForecast(incState, stores, 'all', 'portions', 18);
+  const stocking0 = projectIncrementalAiStockingPlan(incState, stores, dishes, 'all');
+  const dispatch0 = projectIncrementalForecastSlotDispatchPlan(incState, stores, 19, 'all', 85, 18);
+  const trends0 = projectIncrementalDishSalesTrends(incState, dishes, 'all');
+  const eff0 = projectIncrementalStoreEfficiencyInsights(incState, stores, 'all');
+  const dist0 = projectIncrementalOrderStatusDistribution(incState, 'all');
 
-  // Execute batch urge on all cooking orders in the 2,000-order array
+  // Execute batch urge on all cooking orders in the 2,000-order array (including JSON-cloned items!)
   const urgeRes = batchUrgeCookingOrders(orders2000, 'all', '2026-12-08 19:10');
   assert.ok(urgeRes.urgedCount > 0);
-  const ordersAfterUrge = urgeRes.orders;
+  const sseClonedUrged: AdminOrder[] = JSON.parse(JSON.stringify(urgeRes.updatedOrders));
 
+  const t0 = performance.now();
   applyDeltaToIncrementalAnalytics(incState, {
-    ordersUpsert: urgeRes.updatedOrders,
+    ordersUpsert: sseClonedUrged,
   });
   assert.equal(
     incState.analyticsEpoch,
     epoch0,
     'analyticsEpoch must remain unchanged when only urgeCount/lastUrgedAt mutate',
   );
+  assert.equal(incState.trafficEpoch, trafficEpoch0);
 
-  const t0 = performance.now();
-  const metrics1 = computeOverviewMetrics(dishes, ordersAfterUrge, members, 'all');
-  const heatmap1 = computeStoreHeatmap(stores, ordersAfterUrge, 85);
-  const forecast1 = computeThroughputForecast(
-    stores,
-    ordersAfterUrge,
-    yesterdayOrders,
-    'all',
-    'portions',
-    18,
-  );
-  const stocking1 = computeAiStockingPlan(stores, dishes, ordersAfterUrge, yesterdayOrders, 'all');
-  const dispatch1 = computeForecastSlotDispatchPlan(
-    stores,
-    ordersAfterUrge,
-    yesterdayOrders,
-    19,
-    'all',
-    85,
-    18,
-  );
-  const trends1 = computeDishSalesTrends(dishes, ordersAfterUrge, 'all');
+  const metrics1 = projectIncrementalOverviewMetrics(incState, 'all');
+  const heatmap1 = projectIncrementalStoreHeatmap(incState, stores, 85);
+  const forecast1 = projectIncrementalThroughputForecast(incState, stores, 'all', 'portions', 18);
+  const stocking1 = projectIncrementalAiStockingPlan(incState, stores, dishes, 'all');
+  const dispatch1 = projectIncrementalForecastSlotDispatchPlan(incState, stores, 19, 'all', 85, 18);
+  const trends1 = projectIncrementalDishSalesTrends(incState, dishes, 'all');
+  const eff1 = projectIncrementalStoreEfficiencyInsights(incState, stores, 'all');
+  const dist1 = projectIncrementalOrderStatusDistribution(incState, 'all');
   const elapsedMs = performance.now() - t0;
 
-  // All 6 analytical projections must hit cache and return identical object references
+  // All 8 analytical projections hit O(1) epoch cache and return identical references
   assert.equal(metrics1, metrics0);
   assert.equal(heatmap1, heatmap0);
   assert.equal(forecast1, forecast0);
   assert.equal(stocking1, stocking0);
   assert.equal(dispatch1, dispatch0);
   assert.equal(trends1, trends0);
+  assert.equal(eff1, eff0);
+  assert.equal(dist1, dist0);
   assert.ok(
     elapsedMs < 15,
-    `Expected incremental O(Δ) index + O(1) cache hits to finish under 15ms, got ${elapsedMs.toFixed(3)}ms`,
+    `Expected incremental O(Δ) update + O(1) cache hits to finish under 15ms, got ${elapsedMs.toFixed(3)}ms`,
   );
 });
 
-test('pure WIP status transitions (待接单 -> 炒制中 -> 待取餐 -> 已完成) preserve trafficToken O(1) cache while updating WIP metrics accurately', () => {
+test('pure WIP status transitions (待接单 -> 炒制中 -> 待取餐 -> 已完成) preserve trafficEpoch O(1) cache while updating WIP metrics accurately', () => {
   const baseDb = getDb();
   const stores = baseDb.stores;
   const dishes = baseDb.dishes;
-  const members = baseDb.members;
   const yesterdayOrders = baseDb.yesterdayOrders ?? [];
 
   const orders500: AdminOrder[] = Array.from({ length: 500 }, (_, i) => {
@@ -2629,75 +2627,56 @@ test('pure WIP status transitions (待接单 -> 炒制中 -> 待取餐 -> 已完
     };
   });
 
-  const metricsBefore = computeOverviewMetrics(dishes, orders500, members, 'all');
-  const heatmapBefore = computeStoreHeatmap(stores, orders500, 85);
-  const forecastBefore = computeThroughputForecast(
-    stores,
-    orders500,
+  const incState = createIncrementalAnalyticsState({
+    ...baseDb,
+    orders: orders500,
     yesterdayOrders,
-    'all',
-    'portions',
-    18,
-  );
-  const stockingBefore = computeAiStockingPlan(
-    stores,
-    dishes,
-    orders500,
-    yesterdayOrders,
-    'all',
-  );
-  const trendsBefore = computeDishSalesTrends(dishes, orders500, 'all');
+  });
+  const trafficEpoch0 = incState.trafficEpoch;
 
-  // Advance order 0 from '待接单' -> '炒制中' -> '已完成'
-  const ordersCooking = orders500.slice();
-  ordersCooking[0] = { ...orders500[0], status: '炒制中' };
+  const metricsBefore = projectIncrementalOverviewMetrics(incState, 'all');
+  const heatmapBefore = projectIncrementalStoreHeatmap(incState, stores, 85);
+  const forecastBefore = projectIncrementalThroughputForecast(incState, stores, 'all', 'portions', 18);
+  const stockingBefore = projectIncrementalAiStockingPlan(incState, stores, dishes, 'all');
+  const trendsBefore = projectIncrementalDishSalesTrends(incState, dishes, 'all');
 
-  const metricsCooking = computeOverviewMetrics(dishes, ordersCooking, members, 'all');
-  const heatmapCooking = computeStoreHeatmap(stores, ordersCooking, 85);
-  const forecastCooking = computeThroughputForecast(
-    stores,
-    ordersCooking,
-    yesterdayOrders,
-    'all',
-    'portions',
-    18,
+  // Advance order 0 from '待接单' -> '炒制中' (even with SSE JSON-cloned payload)
+  const orderCooking: AdminOrder = JSON.parse(
+    JSON.stringify({ ...orders500[0], status: '炒制中' }),
   );
-  const stockingCooking = computeAiStockingPlan(
-    stores,
-    dishes,
-    ordersCooking,
-    yesterdayOrders,
-    'all',
-  );
-  const trendsCooking = computeDishSalesTrends(dishes, ordersCooking, 'all');
+  applyDeltaToIncrementalAnalytics(incState, { orderUpsert: orderCooking });
+  assert.equal(incState.trafficEpoch, trafficEpoch0, 'pure WIP transition keeps trafficEpoch invariant');
 
-  // Traffic projections depend only on trafficToken, so they return the exact same reference
+  const metricsCooking = projectIncrementalOverviewMetrics(incState, 'all');
+  const heatmapCooking = projectIncrementalStoreHeatmap(incState, stores, 85);
+  const forecastCooking = projectIncrementalThroughputForecast(incState, stores, 'all', 'portions', 18);
+  const stockingCooking = projectIncrementalAiStockingPlan(incState, stores, dishes, 'all');
+  const trendsCooking = projectIncrementalDishSalesTrends(incState, dishes, 'all');
+
+  // Traffic projections depend only on trafficEpoch, so they return exact same cached reference
   assert.equal(forecastCooking, forecastBefore);
   assert.equal(stockingCooking, stockingBefore);
   assert.equal(trendsCooking, trendsBefore);
 
-  // WIP heatmap updates rawLoadPct (cooking weight 1.0 > pending weight 0.65)
+  // WIP heatmap updates rawLoadPct (cooking base 120 > pending base 100)
   const targetStoreId = orders500[0].storeId;
   const storeHeatBefore = heatmapBefore.find((r) => r.storeId === targetStoreId)!;
   const storeHeatCooking = heatmapCooking.find((r) => r.storeId === targetStoreId)!;
   assert.equal(storeHeatCooking.activeCount, storeHeatBefore.activeCount);
   assert.ok(storeHeatCooking.rawLoadPct >= storeHeatBefore.rawLoadPct);
   assert.equal(metricsCooking.pendingKitchenCount, metricsBefore.pendingKitchenCount);
+  assert.equal(incState.activeCookingById.has(orderCooking.id), true);
 
   // Now complete order 0 ('炒制中' -> '已完成')
-  const ordersDone = ordersCooking.slice();
-  ordersDone[0] = { ...ordersCooking[0], status: '已完成' };
-  const metricsDone = computeOverviewMetrics(dishes, ordersDone, members, 'all');
-  const heatmapDone = computeStoreHeatmap(stores, ordersDone, 85);
+  const orderDone: AdminOrder = { ...orderCooking, status: '已完成' };
+  applyDeltaToIncrementalAnalytics(incState, { orderUpsert: orderDone });
+  assert.equal(incState.trafficEpoch, trafficEpoch0);
+  assert.equal(incState.activeCookingById.has(orderDone.id), false);
+
+  const metricsDone = projectIncrementalOverviewMetrics(incState, 'all');
+  const heatmapDone = projectIncrementalStoreHeatmap(incState, stores, 85);
   const storeHeatDone = heatmapDone.find((r) => r.storeId === targetStoreId)!;
-  const forecastDone = computeThroughputForecast(
-    stores,
-    ordersDone,
-    yesterdayOrders,
-    'all',
-    'portions',
-    18,
-  );
+  const forecastDone = projectIncrementalThroughputForecast(incState, stores, 'all', 'portions', 18);
   assert.equal(forecastDone, forecastBefore);
   assert.equal(storeHeatDone.activeCount, storeHeatBefore.activeCount - 1);
   assert.equal(storeHeatDone.completedCount, storeHeatBefore.completedCount + 1);
@@ -2748,6 +2727,393 @@ test('domain-partitioned server cache keeps unrelated endpoints 100% cached acro
 
   resetDb();
   flushDbNow();
+});
+
+test('Phase 2 eviction parity: 0..2,500 orders crossing 2,000 cap stay 100% equal to full scan across all 12 projections', () => {
+  resetDb();
+  const seedDb = getDb();
+  const MAX_RETAINED = 2000;
+  let snap: AdminSnapshot = {
+    ...seedDb,
+    stores: [...seedDb.stores],
+    dishes: [...seedDb.dishes],
+    orders: [],
+    yesterdayOrders: [...(seedDb.yesterdayOrders ?? [])],
+    members: [...seedDb.members],
+  };
+  const inc = createIncrementalAnalyticsState(snap);
+  const nowMs = Date.parse('2026-12-08T11:30:00.000Z'); // 19:30 Asia/Shanghai
+  const checkpoints = new Set([500, 1500, 2000, 2001, 2250, 2500]);
+
+  const assertFullParity = (label: string) => {
+    assert.equal(
+      inc.todayOrdersById.size,
+      snap.orders.length,
+      `todayOrdersById bounded at ${label}`,
+    );
+    const filters: Array<StoreId | 'all'> = ['all', snap.stores[0].id, snap.stores[3].id];
+    for (const filter of filters) {
+      assert.deepEqual(
+        projectIncrementalOverviewMetrics(inc, filter),
+        computeOverviewMetrics(snap.dishes, snap.orders, snap.members, filter),
+        `overviewMetrics mismatch (${filter}) at ${label}`,
+      );
+      assert.deepEqual(
+        projectIncrementalOrderStatusDistribution(inc, filter),
+        computeOrderStatusDistribution(snap.orders, filter),
+        `orderDistribution mismatch (${filter}) at ${label}`,
+      );
+      assert.deepEqual(
+        projectIncrementalDishSalesTrends(inc, snap.dishes, filter),
+        computeDishSalesTrends(snap.dishes, snap.orders, filter),
+        `dishSalesTrends mismatch (${filter}) at ${label}`,
+      );
+      assert.deepEqual(
+        projectIncrementalThroughputTrend(inc, snap.stores, filter, 'portions'),
+        computeStoreThroughputTrend(snap.stores, snap.orders, filter, 'portions'),
+        `throughputTrend mismatch (${filter}) at ${label}`,
+      );
+      assert.deepEqual(
+        projectIncrementalThroughputComparison(inc, snap.stores, filter, 'portions'),
+        computeStoreThroughputComparison(
+          snap.stores,
+          snap.orders,
+          snap.yesterdayOrders ?? [],
+          filter,
+          'portions',
+        ),
+        `throughputComparison mismatch (${filter}) at ${label}`,
+      );
+      assert.deepEqual(
+        projectIncrementalThroughputForecast(inc, snap.stores, filter, 'portions'),
+        computeThroughputForecast(
+          snap.stores,
+          snap.orders,
+          snap.yesterdayOrders ?? [],
+          filter,
+          'portions',
+        ),
+        `throughputForecast mismatch (${filter}) at ${label}`,
+      );
+      assert.deepEqual(
+        projectIncrementalAiStockingPlan(inc, snap.stores, snap.dishes, filter),
+        computeAiStockingPlan(
+          snap.stores,
+          snap.dishes,
+          snap.orders,
+          snap.yesterdayOrders ?? [],
+          filter,
+        ),
+        `aiStockingPlan mismatch (${filter}) at ${label}`,
+      );
+      assert.deepEqual(
+        projectIncrementalStoreEfficiencyInsights(inc, snap.stores, filter),
+        computeStoreEfficiencyInsights(snap.stores, snap.orders, filter, snap.dishes),
+        `storeEfficiency mismatch (${filter}) at ${label}`,
+      );
+      assert.deepEqual(
+        projectIncrementalOverdueOrders(inc, filter, nowMs),
+        filterOverdueOrdersForStore(snap.orders, filter, nowMs, snap.dishes),
+        `overdueOrders mismatch (${filter}) at ${label}`,
+      );
+    }
+    assert.deepEqual(
+      projectIncrementalStoreHeatmap(inc, snap.stores, 85),
+      computeStoreHeatmap(snap.stores, snap.orders, 85),
+      `heatmap mismatch at ${label}`,
+    );
+    assert.deepEqual(
+      projectIncrementalStoreSummaries(inc, snap.stores),
+      computeStoreSummaries(snap.stores, snap.dishes, snap.orders),
+      `storeSummaries mismatch at ${label}`,
+    );
+
+    // Complete bundle parity check
+    const bundle = projectCompleteOverviewBundle(inc, snap, 'all', nowMs, 85, 'portions');
+    assert.deepEqual(
+      bundle.overviewMetrics,
+      computeOverviewMetrics(snap.dishes, snap.orders, snap.members, 'all'),
+    );
+    assert.deepEqual(bundle.heatmapRows, computeStoreHeatmap(snap.stores, snap.orders, 85));
+    assert.deepEqual(bundle.storeSummaries, computeStoreSummaries(snap.stores, snap.dishes, snap.orders));
+    assert.deepEqual(bundle.dishSalesTrends, computeDishSalesTrends(snap.dishes, snap.orders, 'all'));
+    assert.deepEqual(bundle.orderDistribution, computeOrderStatusDistribution(snap.orders, 'all'));
+    assert.deepEqual(bundle.overdueOrders, filterOverdueOrdersForStore(snap.orders, 'all', nowMs, snap.dishes));
+    const slotHours = Object.keys(bundle.forecastSlotDispatch).map(Number);
+    assert.ok(slotHours.length > 0);
+    for (const h of slotHours) {
+      assert.deepEqual(
+        bundle.forecastSlotDispatch[h],
+        computeForecastSlotDispatchPlan(
+          snap.stores,
+          snap.orders,
+          snap.yesterdayOrders ?? [],
+          h,
+          'all',
+          85,
+          bundle.throughputForecast.anchorHour,
+        ),
+        `forecastSlotDispatch[${h}] mismatch at ${label}`,
+      );
+    }
+  };
+
+  const statuses: AdminOrder['status'][] = ['待接单', '炒制中', '待取餐', '已完成', '已取消'];
+  const decimalPrices = [19.99, 58.1, 68.7, 84.25, 118.33];
+  let evictDeltaMs = 0;
+  let evictOps = 0;
+
+  for (let i = 1; i <= 2500; i++) {
+    const store = snap.stores[i % snap.stores.length];
+    const storeDishes = snap.dishes.filter((d) => d.storeId === store.id);
+    const dish = storeDishes[i % storeDishes.length] ?? snap.dishes[0];
+    const qty = 1 + (i % 3);
+    const unitPrice = decimalPrices[i % decimalPrices.length];
+    const total = Math.round(unitPrice * qty * 100) / 100;
+    const hour = 11 + (i % 12);
+    const status = statuses[i % statuses.length];
+    const newOrder: AdminOrder = {
+      id: `EVICT-ORD-${i}`,
+      storeId: store.id,
+      storeName: store.name,
+      tableOrCode: `T-${i % 40}`,
+      diningType: i % 2 === 0 ? '堂食' : '自提',
+      guestName: `客${i}`,
+      createdAt: `2026-12-08 ${String(hour).padStart(2, '0')}:${String(i % 60).padStart(2, '0')}`,
+      status,
+      originalTotal: total,
+      savedAmount: 0,
+      total,
+      paidByBalance: i % 3 === 0,
+      earnedPoints: Math.round(total),
+      prepMinutes: 12,
+      items: [
+        {
+          dishId: dish.id,
+          name: dish.name,
+          photo: dish.photo,
+          spec: '标准',
+          price: unitPrice,
+          qty,
+        },
+      ],
+    };
+
+    const evictedOrderIds: string[] = [];
+    if (snap.orders.length >= MAX_RETAINED) {
+      // Evict oldest order at tail of array (matching server retention cap)
+      evictedOrderIds.push(snap.orders[snap.orders.length - 1].id);
+    }
+    const patch =
+      evictedOrderIds.length > 0
+        ? { orderUpsert: newOrder, evictedOrderIds }
+        : { orderUpsert: newOrder };
+
+    snap = applySnapshotDeltaPatch(snap, patch, i);
+    const t0 = performance.now();
+    applyDeltaToIncrementalAnalytics(inc, patch);
+    if (evictedOrderIds.length > 0) {
+      evictDeltaMs += performance.now() - t0;
+      evictOps += 1;
+    }
+
+    if (checkpoints.has(i)) {
+      assertFullParity(`step=${i}`);
+    }
+  }
+
+  assert.equal(snap.orders.length, MAX_RETAINED);
+  assert.equal(inc.todayOrdersById.size, MAX_RETAINED);
+  assert.ok(evictOps === 500);
+  const avgEvictMs = evictDeltaMs / evictOps;
+  assert.ok(
+    avgEvictMs < 0.25,
+    `Expected O(1) incremental insert+evict < 0.25ms avg, got ${avgEvictMs.toFixed(4)}ms`,
+  );
+});
+
+test('Phase 2 integer cents & wipUnitsX100: 1,000 shuffled add/advance/cancel/evict cycles end at exact zero with zero IEEE-754 drift', () => {
+  resetDb();
+  const seedDb = getDb();
+  const emptySnap: AdminSnapshot = {
+    ...seedDb,
+    orders: [],
+    yesterdayOrders: [],
+    members: seedDb.members.map((m) => ({ ...m, balance: 0 })),
+  };
+  const inc = createIncrementalAnalyticsState(emptySnap);
+
+  // Deterministic LCG PRNG for reproducible non-LIFO shuffled mutations
+  let seed = 987654321;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+
+  const trickyPrices = [0.1, 0.2, 19.99, 33.33, 68.7, 84.25, 118.95, 299.99];
+  const activePool: AdminOrder[] = [];
+  let nextId = 1;
+
+  // 1,000 shuffled mutations mixing inserts, WIP advances, edits, cancels, and evictions
+  for (let step = 0; step < 1000; step++) {
+    const roll = rand();
+    if (roll < 0.48 || activePool.length === 0) {
+      const store = seedDb.stores[Math.floor(rand() * seedDb.stores.length)];
+      const dish = seedDb.dishes.find((d) => d.storeId === store.id) ?? seedDb.dishes[0];
+      const price = trickyPrices[Math.floor(rand() * trickyPrices.length)];
+      const qty = 1 + Math.floor(rand() * 4);
+      const total = Math.round(price * qty * 100) / 100;
+      const ord: AdminOrder = {
+        id: `DRIFT-${nextId++}`,
+        storeId: store.id,
+        storeName: store.name,
+        tableOrCode: `D-${step}`,
+        diningType: '堂食',
+        guestName: '精度测试',
+        createdAt: `2026-12-08 ${String(11 + (step % 12)).padStart(2, '0')}:15`,
+        status: rand() < 0.5 ? '待接单' : '炒制中',
+        originalTotal: total,
+        savedAmount: 0,
+        total,
+        paidByBalance: false,
+        earnedPoints: 0,
+        items: [
+          {
+            dishId: dish.id,
+            name: dish.name,
+            photo: '',
+            spec: '标准',
+            price,
+            qty,
+          },
+        ],
+      };
+      activePool.push(ord);
+      applyDeltaToIncrementalAnalytics(inc, { orderUpsert: ord });
+    } else if (roll < 0.72) {
+      // Advance a random order through WIP statuses
+      const idx = Math.floor(rand() * activePool.length);
+      const target = activePool[idx];
+      const nextSt: AdminOrder['status'] =
+        target.status === '待接单'
+          ? '炒制中'
+          : target.status === '炒制中'
+            ? '待取餐'
+            : '已完成';
+      const updated: AdminOrder = { ...target, status: nextSt };
+      activePool[idx] = updated;
+      applyDeltaToIncrementalAnalytics(inc, { orderUpsert: updated });
+    } else if (roll < 0.86) {
+      // Cancel a random order (non-LIFO order)
+      const idx = Math.floor(rand() * activePool.length);
+      const target = activePool[idx];
+      const cancelled: AdminOrder = { ...target, status: '已取消' };
+      activePool[idx] = cancelled;
+      applyDeltaToIncrementalAnalytics(inc, { orderUpsert: cancelled });
+    } else {
+      // Evict a random order (non-LIFO)
+      const idx = Math.floor(rand() * activePool.length);
+      const [evicted] = activePool.splice(idx, 1);
+      applyDeltaToIncrementalAnalytics(inc, { evictedOrderIds: [evicted.id] });
+    }
+  }
+
+  // Drain all remaining orders in shuffled non-LIFO order via alternating cancel & evict
+  while (activePool.length > 0) {
+    const idx = Math.floor(rand() * activePool.length);
+    const [target] = activePool.splice(idx, 1);
+    if (activePool.length % 2 === 0 && target.status !== '已取消') {
+      applyDeltaToIncrementalAnalytics(inc, { orderUpsert: { ...target, status: '已取消' } });
+    }
+    applyDeltaToIncrementalAnalytics(inc, { evictedOrderIds: [target.id] });
+  }
+
+  // Strict exact-zero assertions (NO epsilon tolerance!)
+  assert.equal(inc.todayOrdersById.size, 0);
+  assert.equal(inc.activeCookingById.size, 0);
+  assert.equal(inc.orderBasePrepMinutesById.size, 0);
+  for (const rollup of inc.todayRollupByStore.values()) {
+    assert.equal(rollup.revenueCents, 0);
+    assert.equal(rollup.wipUnitsX100, 0);
+    assert.equal(rollup.orderCount, 0);
+    assert.equal(rollup.activeCount, 0);
+    assert.equal(rollup.completedCount, 0);
+    assert.equal(rollup.cancelledCount, 0);
+    assert.equal(rollup.portionCount, 0);
+    assert.equal(rollup.activePortionCount, 0);
+    assert.deepEqual(rollup.buckets8RevenueCents, [0, 0, 0, 0, 0, 0, 0, 0]);
+    assert.equal(rollup.dishQtyByName.size, 0);
+    assert.equal(rollup.dishQtyByKey.size, 0);
+    assert.equal(rollup.dishQtyByHourAndName.size, 0);
+  }
+  const finalMetrics = projectIncrementalOverviewMetrics(inc, 'all');
+  assert.equal(finalMetrics.totalRevenue, 0);
+  assert.equal(finalMetrics.validOrderCount, 0);
+  assert.equal(finalMetrics.pendingKitchenCount, 0);
+  const finalHeatmap = projectIncrementalStoreHeatmap(inc, seedDb.stores, 85);
+  for (const row of finalHeatmap) {
+    assert.equal(row.rawLoadPct, 0);
+    assert.equal(row.activeCount, 0);
+    assert.equal(row.orderCount, 0);
+  }
+});
+
+test('Phase 2 Asia/Shanghai (+08:00) canonical timestamp & hour parsing parity across ISO Z, offsets, and timezone-less stamps', () => {
+  // Explicit UTC ISO timestamp -> must convert to UTC+8 (10:30Z => 18:30 Shanghai, hour 18, NOT 10 or 11!)
+  assert.equal(parseOrderHour('2026-12-08T10:30:00.000Z'), 18);
+  assert.equal(parseOrderHour('2026-12-08T17:30:00.000Z'), 1); // wraps past midnight in UTC+8
+  assert.equal(parseOrderHour('2026-12-08T18:30:00+08:00'), 18);
+  assert.equal(parseOrderHour('2026-12-08T05:30:00-05:00'), 18);
+  assert.equal(parseOrderHour('2026-12-08 18:30'), 18);
+  assert.equal(parseOrderHour('2026-12-08 18:30:45'), 18);
+  assert.equal(parseOrderHour('19:15'), 19);
+
+  // Timezone-less strings ALWAYS interpret as Asia/Shanghai (+08:00) regardless of host TZ
+  const expectedUtcMs = Date.UTC(2026, 11, 8, 10, 30, 0, 0); // 2026-12-08 18:30:00+08:00
+  assert.equal(parseOrderTimestampMs('2026-12-08 18:30'), expectedUtcMs);
+  assert.equal(parseOrderTimestampMs('2026-12-08T18:30'), expectedUtcMs);
+  assert.equal(parseOrderTimestampMs('2026-12-08 18:30:00'), expectedUtcMs);
+  assert.equal(parseOrderTimestampMs('2026-12-08T10:30:00.000Z'), expectedUtcMs);
+  assert.equal(parseOrderTimestampMs('2026-12-08T18:30:00+08:00'), expectedUtcMs);
+  assert.equal(parseOrderTimestampMs('2026-12-08T05:30:00-05:00'), expectedUtcMs);
+  assert.equal(parseOrderTimestampMs('18:30', expectedUtcMs), expectedUtcMs);
+
+  // Cooking progress elapsedMinutes must be TZ-independent for timezone-less Shanghai createdAt
+  const localOrder: AdminOrder = {
+    id: 'TZ-ORD-1',
+    storeId: 'zigong-yan',
+    storeName: '何世榴 · 自贡宴',
+    tableOrCode: '01桌',
+    diningType: '堂食',
+    guestName: '时区校验',
+    createdAt: '2026-12-08 18:10',
+    status: '炒制中',
+    originalTotal: 120,
+    savedAmount: 0,
+    total: 120,
+    paidByBalance: false,
+    earnedPoints: 120,
+    prepMinutes: 15,
+    items: [{ name: '鲜锅兔', photo: '', spec: '标准', price: 120, qty: 1 }],
+  };
+  const utcOrder: AdminOrder = {
+    ...localOrder,
+    id: 'TZ-ORD-2',
+    createdAt: '2026-12-08T10:10:00.000Z',
+  };
+  const nowAt1830Shanghai = Date.UTC(2026, 11, 8, 10, 30, 0, 0);
+  const localProg = computeCookingProgress(localOrder, nowAt1830Shanghai);
+  const utcProg = computeCookingProgress(utcOrder, nowAt1830Shanghai);
+  assert.equal(localProg.elapsedMinutes, 20);
+  assert.equal(utcProg.elapsedMinutes, 20);
+  assert.equal(localProg.isOverdue, true);
+  assert.equal(utcProg.isOverdue, true);
+
+  // Dinner UTC ISO order must bucket into 18:00 (NOT 11:00 lunch!)
+  const trend = computeStoreThroughputTrend([sampleStore, { ...sampleStore, id: 'zigong-yan', shortName: '自贡宴' }], [utcOrder], 'zigong-yan', 'orders');
+  assert.equal(trend.peakTimeLabel, '18:00');
+  assert.equal(trend.points.find((p) => p.time === '18:00')?.total, 1);
+  assert.equal(trend.points.find((p) => p.time === '11:00')?.total, 0);
 });
 
 
