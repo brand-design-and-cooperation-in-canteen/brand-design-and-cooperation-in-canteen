@@ -59,8 +59,10 @@ export function CustomerTerminal() {
     setDiningMode,
     notice,
     lastReceipt,
+    isLoggedIn,
     member,
     memberTier,
+    pointsForOrder,
     availableCoupons,
     selectedCouponId,
     setSelectedCouponId,
@@ -250,12 +252,10 @@ export function CustomerTerminal() {
   const finalPayTotal = storeCart.length > 0 ? Math.max(0, discountedTotal - couponDiscount) : 0
   const totalSaved = Math.max(0, cartTotal - finalPayTotal)
   const canUseBalance = member.balance >= finalPayTotal && finalPayTotal > 0
-  const estimatedPoints = storeCart.length > 0 ? Math.max(10, Math.round(finalPayTotal * memberTier.multiplier)) : 0
-
-  const pointsPreview = `可得 +${estimatedPoints} 盐晶`
+  const pointsPreview = isLoggedIn ? `可得 +${pointsForOrder(finalPayTotal)} 盐晶` : "访客订单不累计盐晶"
 
   const demoCartNote = <>{totalSaved > 0 ? `已省 ¥${totalSaved} · ` : ""}{pointsPreview}</>
-  const memberControls = storeCart.length > 0 && (
+  const memberControls = isLoggedIn && storeCart.length > 0 && (
     <>
       <div className="flex items-center justify-between text-[#6E6050]">
         <span>{memberTier.name}（{memberTier.discountLabel}）</span>
@@ -1278,7 +1278,7 @@ export function CustomerTerminal() {
                       <span className="font-mono tabular-nums font-bold text-[#B53226]">¥{lastReceipt.total}</span>
                     </div>
                     <div className="text-[10px] text-[#2E7D5B] text-right font-mono">
-                      本单已累计 +{lastReceipt.earnedPoints} 盐晶积分
+                      {lastReceipt.earnedPoints > 0 ? `本单已累计 +${lastReceipt.earnedPoints} 盐晶积分` : "本单未累计盐晶积分"}
                     </div>
                   </div>
                   <div className="pt-1 flex gap-2 relative z-10">

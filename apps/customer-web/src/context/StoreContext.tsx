@@ -454,6 +454,7 @@ interface StoreContextValue {
   accounts: MemberState[]
   member: MemberState
   memberTier: MemberTierInfo
+  pointsForOrder: (total: number) => number
   availableCoupons: MemberCoupon[]
   selectedCouponId: string | null
   setSelectedCouponId: (id: string | null) => void
@@ -577,6 +578,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     [isLoggedIn, member.growth, member.activePlan]
   )
   const availableCoupons = useMemo(() => member.coupons.filter((c) => !c.used), [member.coupons])
+  const pointsForOrder = (total: number) => isLoggedIn ? Math.max(10, Math.round(total * memberTier.multiplier)) : 0
 
   const setStoreId = (id: string) => {
     setStoreIdState(id)
@@ -598,7 +600,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     const finalTotal = Math.max(0, discountedTotal - couponDiscount)
     const savedAmount = Math.max(0, originalTotal - finalTotal)
     const paidByBalance = Boolean(isLoggedIn && options?.useBalance && member.balance >= finalTotal && finalTotal > 0)
-    const earnedPoints = isLoggedIn ? Math.max(10, Math.round(finalTotal * memberTier.multiplier)) : 0
+    const earnedPoints = pointsForOrder(finalTotal)
 
     const now = new Date()
     const hh = String(now.getHours()).padStart(2, "0")
@@ -1203,6 +1205,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         member,
         memberTier,
         availableCoupons,
+        pointsForOrder,
         selectedCouponId,
         setSelectedCouponId,
         submitOrder,
