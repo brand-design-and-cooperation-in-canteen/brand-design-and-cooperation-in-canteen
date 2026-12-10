@@ -618,9 +618,11 @@ export function negotiateAcceptEncoding(acceptEncodingHeader: string | string[] 
 function getOrBuildEndpointEntry(
   cacheKey: string,
   domainRev: number,
-  etag: string,
+  revisionEtag: string,
   buildJsonString: () => string,
 ): SerializedEndpointEntry {
+  // Bootstrap uses the persisted snapshot revision; the other clocks are process-local.
+  const etag = cacheKey === 'bootstrap' ? revisionEtag : revisionEtag.replace('W/"', `W/"${readCacheEpoch}-`);
   let entry = endpointCache.get(cacheKey);
   if (!entry || entry.domainRev !== domainRev) {
     const jsonString = buildJsonString();
@@ -791,7 +793,7 @@ export async function getSerializedOverviewViewAsync(
   const inc = ensureIncrementalState(loaded);
   const clampedThreshold = clampOverloadThresholdPct(overloadThresholdPct);
   const cacheKey = `overview:${storeFilter}:${clampedThreshold}`;
-  const etag = `W/"ov-${readCacheEpoch}-${domainRevs.overview}-${storeFilter}-${clampedThreshold}"`;
+  const etag = `W/"ov-${domainRevs.overview}-${storeFilter}-${clampedThreshold}"`;
 
   const entry = getOrBuildEndpointEntry(cacheKey, domainRevs.overview, etag, () => {
     const metrics = projectIncrementalOverviewMetrics(inc, storeFilter);
@@ -850,7 +852,7 @@ export async function getSerializedReadEndpointAsync(
       break;
   }
 
-  const etag = `W/"drev-${readCacheEpoch}-${domainRev}-${cacheKey}"`;
+  const etag = `W/"drev-${domainRev}-${cacheKey}"`;
   const entry = getOrBuildEndpointEntry(cacheKey, domainRev, etag, () => {
     switch (kind) {
       case 'stores':
@@ -902,7 +904,7 @@ export function getSerializedReadEndpoint(
             : kind === 'export-yanhu'
               ? domainRevs.yanhu
               : domainRevs.dishes;
-  const etag = `W/"drev-${readCacheEpoch}-${domainRev}-${cacheKey}"`;
+  const etag = `W/"drev-${domainRev}-${cacheKey}"`;
   const entry = getOrBuildEndpointEntry(cacheKey, domainRev, etag, () => {
     switch (kind) {
       case 'stores':
