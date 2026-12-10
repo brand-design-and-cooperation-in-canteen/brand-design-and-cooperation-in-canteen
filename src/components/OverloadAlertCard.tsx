@@ -114,38 +114,48 @@ export const OverloadAlertCard: React.FC<OverloadAlertCardProps> = React.memo(({
       role="alert"
       data-testid={`alert-card-${row.storeId}`}
       data-shaking={isShaking ? 'true' : undefined}
-      className={`flex items-stretch justify-between gap-2 rounded-t-[6px] rounded-b-none bg-[#FDF1F0] border border-[#B53226]/40 shadow-xs overflow-hidden ${
-        isShaking ? 'yb-alert-shake ring-2 ring-[#B53226]/50' : ''
+      className={`yb-card-lacquer relative flex items-stretch justify-between gap-2 rounded-[12px] overflow-hidden border-[#E2C285]/30 ${
+        isShaking ? 'yb-alert-shake ring-2 ring-[#B53226]/70' : ''
       }`}
     >
+      {/* Left Vermilion Telemetry Rail */}
+      <span
+        aria-hidden="true"
+        className="w-[3px] shrink-0 bg-gradient-to-b from-[#DF5B4E] via-[#B53226] to-[#8C1F16]"
+      />
+
       <button
         type="button"
         onClick={() => onInspect(row.storeId, row.shortName)}
         aria-label={`查看 ${row.shortName} 当前超时订单`}
-        className="flex-1 min-w-0 px-3.5 py-2 text-left hover:bg-[#FCE6E3]/80 transition cursor-pointer"
+        className="flex-1 min-w-0 px-3 py-2.5 text-left hover:bg-white/[0.04] transition cursor-pointer"
       >
-        <div className="flex items-center gap-1.5 text-xs font-serif-sc font-bold text-[#8A2218]">
-          <Volume2 className="w-3.5 h-3.5 text-[#B53226] shrink-0" strokeWidth={2} />
-          <span className="truncate">{row.shortName}</span>
-          <span className="px-1.5 py-0.2 rounded-full bg-[#B53226] text-[#FAF7F2] text-[10px] font-mono-num shrink-0">
+        <div className="flex items-center gap-1.5 text-xs font-serif-sc font-bold text-[#FAF7F2]">
+          <span
+            aria-hidden="true"
+            className="yb-live-dot shrink-0 bg-[#E05244] text-[#E05244]"
+          />
+          <Volume2 className="w-3.5 h-3.5 text-[#E2C285] shrink-0" strokeWidth={2} />
+          <span className="truncate tracking-[0.02em]">{row.shortName}</span>
+          <span className="px-1.5 py-0.5 rounded-full bg-[#B53226] text-[#FAF7F2] text-[10px] font-mono-num tabular-nums shrink-0 shadow-xs">
             {row.rawLoadPct}%
           </span>
-          <span className="ml-auto inline-flex items-center gap-0.5 text-[10px] font-normal text-[#B53226] shrink-0">
+          <span className="ml-auto inline-flex items-center gap-0.5 text-[10px] font-normal text-[#E2C285] shrink-0">
             看超时单
             <ChevronRight className="w-3 h-3" />
           </span>
         </div>
 
-        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[#5C5145]">
-          <span className="truncate">
+        <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[#CFC3B2]">
+          <span className="truncate font-mono-num tabular-nums">
             在厨 {row.activeCount} 单（{row.activePortionCount} 份）
           </span>
-          <span className="text-[#C8B9A6]">·</span>
+          <span className="text-[#E2C285]/45">·</span>
           <span className="inline-flex items-center gap-1">
             <span>剩余处理</span>
             <span
               data-testid={`alert-remaining-time-${row.storeId}`}
-              className="font-mono-num font-bold text-[#8A2218] tabular-nums"
+              className="font-mono-num font-bold text-[#F3DFAF] tabular-nums"
             >
               {countdown.remainingFormatted}
             </span>
@@ -154,32 +164,32 @@ export const OverloadAlertCard: React.FC<OverloadAlertCardProps> = React.memo(({
 
         <div
           data-testid={`alert-recovery-countdown-${row.storeId}`}
-          className="mt-1.5 px-2 py-1 rounded-[4px] bg-[#FAF6EE]/90 border border-[#B53226]/25 flex flex-wrap items-center justify-between gap-1.5 text-[11px]"
+          className="mt-2 px-2.5 py-1.5 rounded-[8px] bg-white/[0.055] border border-[#E2C285]/22 flex flex-wrap items-center justify-between gap-1.5 text-[11px]"
         >
-          <span className="inline-flex items-center gap-1 text-[#6E6050] font-serif-sc">
-            <Clock className="w-3 h-3 text-[#B53226] shrink-0" />
+          <span className="inline-flex items-center gap-1 text-[#CFC3B2] font-serif-sc">
+            <Clock className="w-3 h-3 text-[#E2C285] shrink-0" />
             预计恢复正常时间
           </span>
-          <span className="inline-flex items-center gap-1.5 font-mono-num">
+          <span className="inline-flex items-center gap-1.5 font-mono-num tabular-nums">
             <span
               data-testid={`alert-recovery-timer-${row.storeId}`}
-              className="font-bold text-[#B53226] tabular-nums"
+              className="font-bold text-[#F59B92] tabular-nums"
             >
               {countdown.recoveryFormatted}
             </span>
-            <span className="text-[10px] text-[#786D61]">
+            <span className="text-[10px] text-[#B6A896]">
               (约 {countdown.estimatedNormalTimeLabel})
             </span>
           </span>
         </div>
       </button>
 
-      <div className="flex items-center pr-3 shrink-0">
+      <div className="flex items-center pr-3 pl-1 shrink-0">
         <button
           type="button"
           onClick={() => onSnooze(row.storeId, row.shortName)}
           aria-label={`暂时忽略 ${row.shortName}（静音 15 分钟）`}
-          className="craft-press inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#FCFBF8] border border-[#B53226]/40 text-[#B53226] text-[11px] font-serif-sc font-bold hover:bg-[#B53226] hover:text-[#FAF7F2] transition whitespace-nowrap"
+          className="craft-press inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-white/[0.07] hover:bg-[#B53226] border border-[#E2C285]/35 hover:border-[#B53226] text-[#F3DFAF] hover:text-[#FAF7F2] text-[11px] font-serif-sc font-bold transition whitespace-nowrap"
         >
           <BellOff className="w-3 h-3" />
           暂时忽略
