@@ -583,14 +583,19 @@ export function App() {
   const handleCreateOrder = useCallback(
     async (payload: Parameters<typeof adminApi.createOrder>[0]) => {
       await runTrackedMutation(async () => {
-        const { order, revision } = await adminApi.createOrder(payload);
-        syncRevision(revision);
-        applyIncrementalPatch({ orderUpsert: order });
-        setSnapshot((prev) => (prev ? { ...prev, orders: [order, ...prev.orders] } : prev));
+        const { order, revision, evictedOrderIds } = await adminApi.createOrder(payload);
+        if (revision !== undefined && revision > revisionRef.current + 1) {
+          await fetchBootstrap(true);
+        } else if (revision === undefined || revision > revisionRef.current) {
+          const patch = { orderUpsert: order, evictedOrderIds };
+          syncRevision(revision);
+          applyIncrementalPatch(patch);
+          setSnapshot((prev) => prev ? applySnapshotDeltaPatch(prev, patch, revision) : prev);
+        }
         showNotice(`已落单 ${order.tableOrCode}`);
       });
     },
-    [runTrackedMutation, showNotice, syncRevision, applyIncrementalPatch],
+    [runTrackedMutation, showNotice, syncRevision, applyIncrementalPatch, fetchBootstrap],
   );
 
   const handleBatchUrgeOrders = useCallback(
