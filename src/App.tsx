@@ -474,27 +474,22 @@ export function App() {
           if (!shouldRefetchForSseRevision(revisionRef.current, meta.revision)) {
             return;
           }
-          const currentSnapshot = snapshotRef.current;
-          const canApplyDelta =
-            Boolean(currentSnapshot) &&
-            Boolean(meta.patch) &&
-            !meta.patch?.fullReset &&
-            typeof meta.prevRevision === 'number' &&
-            meta.prevRevision === revisionRef.current;
-
-          if (canApplyDelta && currentSnapshot && meta.patch) {
-            const patched = applySnapshotDeltaPatch(
-              currentSnapshot,
-              meta.patch,
-              meta.revision,
-              meta.serverNow,
-            );
-            revisionRef.current = meta.revision;
-            if (meta.patch.themeSpec) {
-              applyBrandThemeToDom(meta.patch.themeSpec);
+          const { patch, revision, serverNow } = meta;
+          if (
+            snapshotRef.current &&
+            patch &&
+            !patch.fullReset &&
+            meta.prevRevision === revisionRef.current
+          ) {
+            revisionRef.current = revision;
+            if (patch.themeSpec) {
+              applyBrandThemeToDom(patch.themeSpec);
             }
-            applyIncrementalPatch(meta.patch);
-            setSnapshot(patched);
+            applyIncrementalPatch(patch);
+            // Several consecutive SSE frames can arrive before React renders.
+            setSnapshot((prev) =>
+              prev ? applySnapshotDeltaPatch(prev, patch, revision, serverNow) : prev,
+            );
           } else {
             void fetchBootstrap(true);
           }
