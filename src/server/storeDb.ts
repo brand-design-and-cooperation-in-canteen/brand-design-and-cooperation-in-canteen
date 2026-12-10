@@ -79,7 +79,7 @@ const domainRevs = {
 
 const endpointCache = new Map<string, SerializedEndpointEntry>();
 let bootstrapInlineScriptCache: { revision: number; script: string } | null = null;
-let ssrShellCache: { revision: number; html: string } | null = null;
+let ssrShellCache: { revision: number; businessDay: string; html: string } | null = null;
 let yanhuExportCache: { domainRev: number; payload: ReturnType<typeof computeYanhuExportPayload> } | null = null;
 
 // WeakMap per-collection JSON fragment cache: unchanged domains never re-run JSON.stringify
@@ -793,9 +793,9 @@ export async function getSerializedOverviewViewAsync(
   const etag = `W/"ov-${domainRevs.overview}-${storeFilter}-${clampedThreshold}-${businessDay}"`;
 
   const entry = getOrBuildEndpointEntry(cacheKey, domainRevs.overview, etag, () => {
-    const metrics = projectIncrementalOverviewMetrics(inc, storeFilter);
+    const metrics = projectIncrementalOverviewMetrics(inc, storeFilter, businessDay);
     const heatmapRows = projectIncrementalStoreHeatmap(inc, loaded.stores, clampedThreshold);
-    const storeSummaries = projectIncrementalStoreSummaries(inc, loaded.stores);
+    const storeSummaries = projectIncrementalStoreSummaries(inc, loaded.stores, businessDay);
     const dishSalesTrends = projectIncrementalDishSalesTrends(inc, loaded.dishes, storeFilter);
     return JSON.stringify({
       revision: currentRevision,
@@ -930,13 +930,13 @@ export function getSerializedReadEndpoint(
  * Lets the browser paint the authentic top header & live KPI summary immediately
  * on the first HTML packet before JS finishes executing.
  */
-export function getSsrShellHtml(): string {
-  if (ssrShellCache && ssrShellCache.revision === currentRevision) {
+export function getSsrShellHtml(businessDay = storeBusinessDay()): string {
+  if (ssrShellCache?.revision === currentRevision && ssrShellCache.businessDay === businessDay) {
     return ssrShellCache.html;
   }
   const loaded = ensureLoaded();
   const inc = ensureIncrementalState(loaded);
-  const metrics = projectIncrementalOverviewMetrics(inc, 'all');
+  const metrics = projectIncrementalOverviewMetrics(inc, 'all', businessDay);
   const heatmap = projectIncrementalStoreHeatmap(inc, loaded.stores, DEFAULT_OVERLOAD_THRESHOLD_PCT);
   const activeKitchenCount = heatmap.reduce((sum, r) => sum + r.activeCount, 0);
   const brandName = escapeHtml(loaded.themeSpec?.brandName || '何世榴');
@@ -956,7 +956,7 @@ export function getSsrShellHtml(): string {
     `<div style="background:#FCFBF8;border:1px solid #E5DCCB;border-radius:6px 6px 0 0;padding:16px"><div style="font-size:12px;color:#786D61">在售菜品</div><div style="font-size:24px;font-weight:700;margin-top:6px">${metrics.totalDishCount - metrics.soldOutDishCount} / ${metrics.totalDishCount}</div></div>` +
     `</div></main></div>`;
 
-  ssrShellCache = { revision: currentRevision, html };
+  ssrShellCache = { revision: currentRevision, businessDay, html };
   return html;
 }
 

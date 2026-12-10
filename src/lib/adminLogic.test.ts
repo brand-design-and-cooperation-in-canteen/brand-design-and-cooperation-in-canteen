@@ -22,6 +22,7 @@ import {
   computeOrderStatusDistribution,
   computeOverloadAlertCountdown,
   computeOverviewMetrics,
+  selectReportingDays,
   computeStoreEfficiencyInsights,
   computeStoreHeatmap,
   computeStoreSummaries,
@@ -256,16 +257,48 @@ test('overview metrics exclude cancelled orders and respect store filter', () =>
     },
   ];
 
-  const allMetrics = computeOverviewMetrics(sampleDishes, orders, members, 'all');
+  const allMetrics = computeOverviewMetrics(sampleDishes, orders, members, 'all', '2026-12-06');
   assert.equal(allMetrics.totalRevenue, 280);
   assert.equal(allMetrics.validOrderCount, 1);
   assert.equal(allMetrics.pendingKitchenCount, 1);
   assert.equal(allMetrics.soldOutDishCount, 1);
   assert.equal(allMetrics.activeSaltPassCount, 1);
 
-  const shiliujingMetrics = computeOverviewMetrics(sampleDishes, orders, members, 'wenjiang-shiliujing');
+  const shiliujingMetrics = computeOverviewMetrics(sampleDishes, orders, members, 'wenjiang-shiliujing', '2026-12-06');
   assert.equal(shiliujingMetrics.totalRevenue, 0);
   assert.equal(shiliujingMetrics.totalDishCount, 1);
+});
+
+test('daily revenue crosses Shanghai midnight without losing kitchen work or double-counting archive copies', () => {
+  const base = getDb();
+  const first = { ...base.orders[0], id: 'overnight', status: '炒制中' as const, total: 10.03,
+    createdAt: '2026-12-06 23:59', createdAtIso: undefined };
+  const second = { ...first, id: 'midnight', storeId: 'zigong-yan' as const, status: '已完成' as const,
+    total: 12.31, createdAtIso: '2026-12-06T16:00:00Z' };
+  const cancelled = { ...second, id: 'cancelled', status: '已取消' as const };
+  const third = { ...second, id: 'elsewhere', storeId: 'wenjiang-shiliujing' as const, total: 0.01 };
+  const orders = [first, second, cancelled, third];
+  const day = '2026-12-07';
+  const inc = createIncrementalAnalyticsState({ ...base, orders });
+  const metrics = (scope: StoreId | 'all', date: string) => {
+    const full = computeOverviewMetrics(base.dishes, orders, base.members, scope, date);
+    assert.deepEqual(projectIncrementalOverviewMetrics(inc, scope, date), full);
+    return [full.totalRevenue, full.validOrderCount, full.avgOrderValue, full.pendingKitchenCount];
+  };
+  assert.deepEqual(metrics('all', '2026-12-06'), [10.03, 1, 10, 1]);
+  assert.deepEqual(metrics('all', day), [12.32, 2, 6.2, 1]);
+  assert.deepEqual(metrics('all', '2026-12-08'), [0, 0, 0, 1]);
+  assert.equal(metrics('zigong-yan', day)[0], 12.31);
+  const summaries = projectIncrementalStoreSummaries(inc, base.stores, day);
+  assert.deepEqual(summaries, computeStoreSummaries(base.stores, base.dishes, orders, day));
+  assert.equal(summaries.find((row) => row.store.id === 'wenjiang-shiliujing')?.revenue, 0.01);
+  const archive = [first, { ...first, id: 'archived', total: 4 },
+    { ...first, id: cancelled.id, total: 100 }, { ...first, id: 'older', createdAt: '2026-12-05 12:00' }];
+  const reporting = selectReportingDays(orders, archive, day);
+  const comparison = computeStoreThroughputComparison(base.stores, reporting.todayOrders, reporting.yesterdayOrders, 'all', 'orders');
+  assert.deepEqual([comparison.todayRevenue, comparison.yesterdayRevenue], [12.32, 14.03]);
+  applyDeltaToIncrementalAnalytics(inc, { orderUpsert: { ...second, status: '已取消' } });
+  assert.equal(projectIncrementalOverviewMetrics(inc, 'all', day).totalRevenue, 0.01);
 });
 
 test('spoken signage generator extracts dish, waiting cue, and FOH script from plain Chinese', () => {

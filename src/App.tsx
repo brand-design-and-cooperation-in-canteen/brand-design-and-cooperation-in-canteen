@@ -937,14 +937,14 @@ export function App() {
   const precomputedOverviewMetrics = useMemo(() => {
     if (!snapshot || !incrementalRef.current) return undefined;
     void analyticsEpoch;
-    return projectIncrementalOverviewMetrics(incrementalRef.current, storeFilter);
-  }, [snapshot, storeFilter, analyticsEpoch]);
+    return projectIncrementalOverviewMetrics(incrementalRef.current, storeFilter, businessDay);
+  }, [snapshot, storeFilter, analyticsEpoch, businessDay]);
 
   const precomputedStoreSummaries = useMemo(() => {
     if (!snapshot || !incrementalRef.current) return undefined;
     void analyticsEpoch;
-    return projectIncrementalStoreSummaries(incrementalRef.current, snapshot.stores);
-  }, [snapshot, analyticsEpoch]);
+    return projectIncrementalStoreSummaries(incrementalRef.current, snapshot.stores, businessDay);
+  }, [snapshot, analyticsEpoch, businessDay]);
 
   const precomputedDishSalesTrends = useMemo(() => {
     if (!snapshot || !incrementalRef.current || activeTab !== 'dishes') return undefined;
@@ -1584,6 +1584,7 @@ export function App() {
               {activeTab === 'overview' && (
                 <div className="yb-view-enter">
                   <OverviewView
+                    businessDay={businessDay}
                     stores={snapshot.stores}
                     dishes={snapshot.dishes}
                     orders={snapshot.orders}
