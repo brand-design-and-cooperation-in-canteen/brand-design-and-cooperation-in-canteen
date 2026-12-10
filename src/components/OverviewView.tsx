@@ -531,26 +531,53 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
         aria-label="核心经营指标"
         className="yb-card-lacquer yb-stagger-item relative overflow-hidden"
       >
-        {/* Subtle Eastern Cloud & Motif Watermarks on Lacquer */}
-        <img
-          src="/assets/cloud-arch-left.png"
-          alt=""
-          decoding="async"
-          className="pointer-events-none select-none absolute -left-6 -top-4 w-36 opacity-[0.07] invert"
-        />
-        <img
-          src="/assets/cloud-arch-right.png"
-          alt=""
-          decoding="async"
-          className="pointer-events-none select-none absolute -right-6 -top-4 w-36 opacity-[0.07] invert"
-        />
-        <img
-          src="/assets/patterns/fangsheng-line.png"
-          alt=""
-          loading="lazy"
-          decoding="async"
-          className="pointer-events-none select-none absolute -right-3 -bottom-5 w-28 opacity-[0.06] invert"
-        />
+        {/* Subtle Eastern Cloud & Motif Watermarks on Lacquer (Inline SVG — 0 network bytes, non-LCP) */}
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 160 80"
+          fill="none"
+          className="pointer-events-none select-none absolute -left-6 -top-4 w-36 h-auto text-[#FAF7F2] opacity-[0.07]"
+        >
+          <path
+            d="M8 56c12-18 28-24 44-16 8-14 26-20 42-12 10-8 26-8 38 4 8 8 16 14 22 24H8z"
+            stroke="currentColor"
+            strokeWidth="2.2"
+          />
+          <path
+            d="M22 68c14-12 28-14 42-6 10-10 26-12 40-4 10-6 22-4 32 10"
+            stroke="currentColor"
+            strokeWidth="1.6"
+          />
+        </svg>
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 160 80"
+          fill="none"
+          className="pointer-events-none select-none absolute -right-6 -top-4 w-36 h-auto text-[#FAF7F2] opacity-[0.07]"
+        >
+          <path
+            d="M152 56c-12-18-28-24-44-16-8-14-26-20-42-12-10-8-26-8-38 4-8 8-16 14-22 24h146z"
+            stroke="currentColor"
+            strokeWidth="2.2"
+          />
+          <path
+            d="M138 68c-14-12-28-14-42-6-10-10-26-12-40-4-10-6-22-4-32 10"
+            stroke="currentColor"
+            strokeWidth="1.6"
+          />
+        </svg>
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 120 84"
+          fill="none"
+          className="pointer-events-none select-none absolute -right-3 -bottom-5 w-28 h-auto text-[#FAF7F2] opacity-[0.06]"
+        >
+          <path
+            d="M42 10l32 32-32 32-32-32 32-32zm36 0l32 32-32 32-32-32 32-32z"
+            stroke="currentColor"
+            strokeWidth="2"
+          />
+        </svg>
 
         {/* Editorial Top Band */}
         <div className="relative z-10 px-6 pt-5 pb-4 flex flex-wrap items-center justify-between gap-4">

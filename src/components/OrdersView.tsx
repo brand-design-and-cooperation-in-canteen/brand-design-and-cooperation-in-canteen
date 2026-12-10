@@ -124,6 +124,8 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
   const [query, setQuery] = useState('');
   const deferredQuery = useDeferredValue(query);
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(orders[0]?.id ?? null);
+  const [pendingCancelOrderId, setPendingCancelOrderId] = useState<string | null>(null);
+  const prevSelectedOrderIdRef = useRef<string | null>(selectedOrderId);
   const [efficiencyPanelOpen, setEfficiencyPanelOpen] = useState(true);
   const [showNewModal, setShowNewModal] = useState(false);
   const [highlightedOrderIds, setHighlightedOrderIds] = useState<string[]>([]);
@@ -132,6 +134,21 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
   const [visibleOrderLimit, setVisibleOrderLimit] = useState(ORDER_WINDOW_BATCH_SIZE);
   const lastFocusNonceRef = useRef(0);
   const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!pendingCancelOrderId) return;
+    const timer = window.setTimeout(() => {
+      setPendingCancelOrderId(null);
+    }, 4000);
+    return () => window.clearTimeout(timer);
+  }, [pendingCancelOrderId]);
+
+  useEffect(() => {
+    if (prevSelectedOrderIdRef.current !== selectedOrderId) {
+      prevSelectedOrderIdRef.current = selectedOrderId;
+      setPendingCancelOrderId(null);
+    }
+  }, [selectedOrderId]);
 
   useEffect(() => {
     if (!isActive) return;
@@ -1230,16 +1247,40 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
                         </button>
 
                         <div className="flex items-center gap-2">
-                          {(order.status === '待接单' || order.status === '炒制中') && (
-                            <button
-                              type="button"
-                              aria-label={`撤单 ${order.id}`}
-                              onClick={() => onAdvanceOrder(order.id, '已取消')}
-                              className="craft-press px-3 py-1 text-xs font-serif-sc text-[#6E6050] bg-[#FAF6EE] border border-[#DFD3BD] rounded-full hover:text-[var(--brand-primary)] hover:border-[var(--brand-primary)]/50 transition"
-                            >
-                              撤单
-                            </button>
-                          )}
+                          {(order.status === '待接单' || order.status === '炒制中') &&
+                            (pendingCancelOrderId === order.id ? (
+                              <span className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  data-testid="confirm-cancel-order"
+                                  aria-label={`确认撤单 ${order.id}`}
+                                  onClick={() => {
+                                    setPendingCancelOrderId(null);
+                                    void onAdvanceOrder(order.id, '已取消');
+                                  }}
+                                  className="craft-press px-3 py-1 text-xs font-serif-sc font-bold text-[#FAF7F2] bg-[#B53226] hover:bg-[#9E261C] border border-[#9E261C] rounded-full shadow-[0_1px_4px_rgba(181,50,38,0.28)] transition whitespace-nowrap"
+                                >
+                                  确认撤单
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label={`取消撤单 ${order.id}`}
+                                  onClick={() => setPendingCancelOrderId(null)}
+                                  className="craft-press px-2.5 py-1 text-xs font-serif-sc text-[#6E6050] bg-[#FAF6EE] border border-[#DFD3BD] rounded-full hover:text-[#1A1715] hover:border-[#B68B4C]/60 transition whitespace-nowrap"
+                                >
+                                  取消
+                                </button>
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                aria-label={`撤单 ${order.id}`}
+                                onClick={() => setPendingCancelOrderId(order.id)}
+                                className="craft-press px-3 py-1 text-xs font-serif-sc text-[#6E6050] bg-[#FAF6EE] border border-[#DFD3BD] rounded-full hover:text-[var(--brand-primary)] hover:border-[var(--brand-primary)]/50 transition"
+                              >
+                                撤单
+                              </button>
+                            ))}
 
                           {isCooking ? (
                             <button

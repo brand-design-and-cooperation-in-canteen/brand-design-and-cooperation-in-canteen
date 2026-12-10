@@ -518,27 +518,15 @@ export function App() {
     };
   }, [fetchBootstrap, syncServerOffsetSafe, applyIncrementalPatch]);
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        if (emergencyModalOpen) {
-          setEmergencyModalOpen(false);
-        } else if (storeSheetOpen) {
-          setStoreSheetOpen(false);
-        }
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [storeSheetOpen, emergencyModalOpen]);
-
   const handleAdvanceOrder = useCallback(
     async (orderId: string, nextStatus: OrderStatus) => {
-      const prevOrder = snapshotRef.current?.orders.find((o) => o.id === orderId);
-      if (prevOrder) {
+      const currentSnapshot = snapshotRef.current;
+      const prevOrder = currentSnapshot?.orders.find((o) => o.id === orderId);
+      if (currentSnapshot && prevOrder) {
         const nowIso = new Date(Date.now() + serverOffsetMsRef.current).toISOString();
+        const baseOrders = currentSnapshot.orders;
         const optimisticOrders = applyOptimisticOrderAdvance(
-          snapshotRef.current!.orders,
+          baseOrders,
           orderId,
           nextStatus,
           nowIso,
@@ -547,14 +535,17 @@ export function App() {
         if (optimisticOrder) {
           applyIncrementalPatch({ orderUpsert: optimisticOrder });
         }
-        setSnapshot((prev) =>
-          prev
-            ? {
-                ...prev,
-                orders: applyOptimisticOrderAdvance(prev.orders, orderId, nextStatus, nowIso),
-              }
-            : prev,
-        );
+        setSnapshot((prev) => {
+          if (!prev) return prev;
+          if (prev.orders === baseOrders) {
+            return { ...prev, orders: optimisticOrders };
+          }
+          if (!optimisticOrder) return prev;
+          return {
+            ...prev,
+            orders: prev.orders.map((o) => (o.id === orderId ? optimisticOrder : o)),
+          };
+        });
         showNotice(`${prevOrder.tableOrCode} 已更新为「${nextStatus}」`);
       }
       try {
@@ -923,6 +914,11 @@ export function App() {
     return computeStoreHeatmap(snapshot.stores, snapshot.orders, overloadThresholdPct);
   }, [snapshot, overloadThresholdPct, analyticsEpoch]);
 
+  const overloadedStores = useMemo(
+    () => heatmapRows.filter((r) => r.busyLevel === 'overload'),
+    [heatmapRows],
+  );
+
   const precomputedOverviewMetrics = useMemo(() => {
     if (!snapshot || !incrementalRef.current) return undefined;
     void analyticsEpoch;
@@ -1023,19 +1019,21 @@ export function App() {
     [voicePresetId, selectedVoiceURI],
   );
 
-  // Global SCADA hysteresis + cooldown voice & chime monitor
+  const prevVoiceAlertEnabledRef = useRef(voiceAlertEnabled);
+
+  // Global SCADA hysteresis + cooldown voice & chime monitor (audio/card only; visual overload pill stays decoupled)
   useEffect(() => {
+    const wasEnabled = prevVoiceAlertEnabledRef.current;
+    prevVoiceAlertEnabledRef.current = voiceAlertEnabled;
     if (!voiceAlertEnabled) {
-      const resetState = createInitialVoiceAlertState();
-      voiceStateRef.current = resetState;
-      setVoiceAlertState(resetState);
-      setLastAlertText('');
-      setEmergencyModalOpen(false);
-      setEmergencyTrackedStores([]);
-      setDispatchedInSession({});
-      setDispatchError('');
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
+      if (wasEnabled) {
+        const resetState = createInitialVoiceAlertState();
+        voiceStateRef.current = resetState;
+        setVoiceAlertState(resetState);
+        setLastAlertText('');
+        if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+          window.speechSynthesis.cancel();
+        }
       }
       return;
     }
@@ -1329,6 +1327,14 @@ export function App() {
     showNotice(previewText);
   }, [voicePresetId, speakWithVoiceConfig, showNotice]);
 
+  const handleOpenEmergencyModal = useCallback(() => {
+    setDispatchError('');
+    setEmergencyTrackedStores((prev) =>
+      Array.from(new Set([...prev, ...overloadedStores.map((r) => r.storeId)])),
+    );
+    setEmergencyModalOpen(true);
+  }, [overloadedStores]);
+
   const handleCloseEmergencyModal = useCallback(() => {
     setEmergencyModalOpen(false);
     setEmergencyTrackedStores((prev) =>
@@ -1336,23 +1342,62 @@ export function App() {
     );
   }, [heatmapRows]);
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (emergencyModalOpen) {
+          handleCloseEmergencyModal();
+        } else if (storeSheetOpen) {
+          setStoreSheetOpen(false);
+        }
+        return;
+      }
+      if (
+        e.altKey &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.shiftKey &&
+        (e.key.toLowerCase() === 'e' || e.code === 'KeyE')
+      ) {
+        e.preventDefault();
+        if (emergencyModalOpen) {
+          handleCloseEmergencyModal();
+        } else {
+          handleOpenEmergencyModal();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [storeSheetOpen, emergencyModalOpen, handleCloseEmergencyModal, handleOpenEmergencyModal]);
+
   return (
     <div className="min-h-dvh flex flex-col bg-[#F7F3EB] text-[#1A1715] relative overflow-x-clip">
-      {/* Whisper-Quiet Xuan-Paper Pattern Watermarks (Pure Luxury Restraint) */}
-      <img
-        src="/assets/patterns/keyfret-crest.png"
-        alt=""
+      {/* Whisper-Quiet Xuan-Paper Pattern Watermarks (Inline SVG — 0 network bytes, non-LCP) */}
+      <svg
         aria-hidden="true"
-        decoding="async"
-        className="pointer-events-none select-none fixed top-14 -right-6 w-60 lg:w-72 opacity-[0.042] z-0"
-      />
-      <img
-        src="/assets/patterns/pomegranate-line.png"
-        alt=""
+        viewBox="0 0 160 96"
+        fill="none"
+        className="pointer-events-none select-none absolute top-14 -right-6 w-60 lg:w-72 h-auto text-[#8A6D3B] opacity-[0.042] z-0"
+      >
+        <path
+          d="M8 8h144v80H8V8zm14 14v52h116V22H22zm14 14h88v24H36V36zm14 10v4h60v-4H50z"
+          stroke="currentColor"
+          strokeWidth="2.2"
+        />
+      </svg>
+      <svg
         aria-hidden="true"
-        decoding="async"
-        className="pointer-events-none select-none fixed bottom-14 md:bottom-2 -left-8 w-52 lg:w-64 opacity-[0.038] z-0"
-      />
+        viewBox="0 0 120 120"
+        fill="none"
+        className="pointer-events-none select-none absolute bottom-14 md:bottom-2 -left-8 w-52 lg:w-64 h-auto text-[#8A6D3B] opacity-[0.038] z-0"
+      >
+        <path
+          d="M60 16l8 12-8 4-8-4 8-12zm0 16c22 0 38 16 38 38s-16 36-38 36-38-14-38-36 16-38 38-38zm0 14c-13 0-24 10-24 24s11 22 24 22 24-9 24-22-11-24-24-24z"
+          stroke="currentColor"
+          strokeWidth="2"
+        />
+      </svg>
 
       {/* Isolated Auto-Fade Toast Banner (0 App re-renders when showing/hiding) */}
       <ToastBanner />
@@ -1377,6 +1422,9 @@ export function App() {
               <img
                 src="/assets/heshiliu-gold-horizontal.png"
                 alt="何世榴"
+                width={699}
+                height={208}
+                fetchPriority="high"
                 referrerPolicy="no-referrer"
                 decoding="async"
                 className="h-7 lg:h-8 w-auto object-contain group-hover:scale-[1.03] transition-transform"
@@ -1479,8 +1527,25 @@ export function App() {
             })}
           </nav>
 
-          {/* Right: Global SCADA Voice Toggle + Live Kitchen Counter Shortcut */}
-          <div className="flex items-center gap-2 shrink-0">
+          {/* Right: Decoupled Overload Incident Pill + Global SCADA Voice Toggle + Live Kitchen Counter Shortcut */}
+          <div className="flex items-center gap-1.5 lg:gap-2 shrink-0">
+            {overloadedStores.length > 0 && (
+              <button
+                type="button"
+                data-testid="global-overload-pill"
+                onPointerEnter={() => void loadEmergencyCenterModal()}
+                onFocus={() => void loadEmergencyCenterModal()}
+                onClick={handleOpenEmergencyModal}
+                title={`紧急调配中心（Alt+E）· 当前 ${overloadedStores.length} 家门店超负荷`}
+                aria-label={`紧急调配：当前 ${overloadedStores.length} 家门店超负荷（快捷键 Alt+E）`}
+                className="craft-press inline-flex items-center gap-1.5 px-2.5 lg:px-3 py-1.5 rounded-full text-xs font-serif-sc font-bold bg-[#B53226] hover:bg-[#9E261C] text-[#FAF7F2] border border-[#F59B92]/45 shadow-[0_2px_10px_rgba(181,50,38,0.32)] transition whitespace-nowrap"
+              >
+                <span className="yb-live-dot shrink-0 bg-[#FDE68A] text-[#FDE68A]" aria-hidden="true" />
+                <span aria-hidden="true">🔥</span>
+                <span className="font-mono-num tabular-nums">{overloadedStores.length}家超负荷</span>
+                <span className="hidden xl:inline text-[#FDE68A]">· 紧急调配</span>
+              </button>
+            )}
             <button
               type="button"
               role="switch"
@@ -1498,7 +1563,9 @@ export function App() {
               ) : (
                 <VolumeX className="w-3.5 h-3.5 text-[#8E8173] shrink-0" strokeWidth={1.8} />
               )}
-              <span className="hidden lg:inline">播报</span>
+              <span className={overloadedStores.length > 0 ? 'hidden xl:inline' : 'hidden lg:inline'}>
+                播报
+              </span>
               <span
                 className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono-num tabular-nums ${
                   voiceAlertEnabled
@@ -1814,14 +1881,18 @@ export function App() {
           <div className="yb-modal-enter w-full md:max-w-lg rounded-t-[20px] md:rounded-[18px] bg-[#FAF6EE] text-[#1A1715] border-t md:border border-[#C9A86A]/45 shadow-[0_14px_34px_rgba(10,8,6,0.34),0_32px_68px_-16px_rgba(10,8,6,0.62)] max-h-[82vh] flex flex-col relative overflow-hidden">
             {/* Obsidian-Lacquer Header */}
             <div className="relative px-5 py-4 bg-gradient-to-r from-[#1A1715] via-[#241D18] to-[#1A1715] text-[#FAF7F2] flex items-center justify-between overflow-hidden">
-              <img
-                src="/assets/patterns/keyfret-crest.png"
-                alt=""
+              <svg
                 aria-hidden="true"
-                loading="lazy"
-                decoding="async"
-                className="pointer-events-none select-none absolute right-6 -top-3 w-32 opacity-[0.1] mix-blend-screen"
-              />
+                viewBox="0 0 160 96"
+                fill="none"
+                className="pointer-events-none select-none absolute right-6 -top-3 w-32 h-auto text-[#E2C285] opacity-[0.1]"
+              >
+                <path
+                  d="M8 8h144v80H8V8zm14 14v52h116V22H22zm14 14h88v24H36V36z"
+                  stroke="currentColor"
+                  strokeWidth="2.2"
+                />
+              </svg>
               <div className="relative z-10">
                 <h2
                   id="store-sheet-title"

@@ -82,7 +82,6 @@
     font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
-    text-rendering: optimizeLegibility;
   }
 
   body {
@@ -91,7 +90,7 @@
     background-image:
       radial-gradient(960px 420px at 14% -6%, rgba(226, 194, 133, 0.13) 0%, transparent 65%),
       radial-gradient(760px 380px at 92% 4%, rgba(182, 139, 76, 0.08) 0%, transparent 62%);
-    background-attachment: fixed;
+    background-repeat: no-repeat;
     color: var(--on-surface);
     min-height: 100dvh;
   }
@@ -399,52 +398,51 @@
   animation: ybSilkShimmer 0.9s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
-/* Live Telemetry Breathing Dot */
-@keyframes ybPulseGlow {
-  0%, 100% {
-    opacity: 1;
+/* Live Telemetry Breathing Dot (GPU compositor-only: transform + opacity;
+   5 × 2.4s pulses packed into one 12s cycle to cut React root animationiteration dispatches 5x) */
+@keyframes ybPulseRing {
+  0%, 20%, 40%, 60%, 80% {
+    opacity: 0.65;
     transform: scale(1);
-    box-shadow: 0 0 0 0 currentColor;
   }
-  55% {
-    opacity: 0.78;
-    transform: scale(1.08);
-    box-shadow: 0 0 0 5px transparent;
+  14%, 34%, 54%, 74%, 94% {
+    opacity: 0;
+    transform: scale(2.4);
+  }
+  19.9%, 39.9%, 59.9%, 79.9%, 99.9% {
+    opacity: 0;
+    transform: scale(2.4);
+  }
+  19.95%, 39.95%, 59.95%, 79.95%, 100% {
+    opacity: 0;
+    transform: scale(1);
   }
 }
 
 .yb-live-dot {
+  position: relative;
   display: inline-block;
   width: 7px;
   height: 7px;
   border-radius: 9999px;
-  animation: ybPulseGlow 2.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  contain: layout style;
 }
 
-/* Staggered Editorial Reveal Animation */
-@keyframes ybStaggerReveal {
-  from {
-    opacity: 0;
-    transform: translate3d(0, 10px, 0);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
-  }
+.yb-live-dot::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  background-color: currentColor;
+  pointer-events: none;
+  animation: ybPulseRing 12s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  will-change: transform, opacity;
 }
 
+/* Instant Editorial Display (no opacity:0 entrance delay blocking LCP) */
 .yb-stagger-item {
-  animation: ybStaggerReveal 0.38s cubic-bezier(0.22, 1, 0.36, 1) backwards;
-  animation-delay: calc(var(--stagger-index, 0) * 42ms);
+  opacity: 1;
 }
-
-.yb-stagger-item:nth-child(2) { animation-delay: calc(var(--stagger-index, 1) * 42ms); }
-.yb-stagger-item:nth-child(3) { animation-delay: calc(var(--stagger-index, 2) * 42ms); }
-.yb-stagger-item:nth-child(4) { animation-delay: calc(var(--stagger-index, 3) * 42ms); }
-.yb-stagger-item:nth-child(5) { animation-delay: calc(var(--stagger-index, 4) * 42ms); }
-.yb-stagger-item:nth-child(6) { animation-delay: calc(var(--stagger-index, 5) * 42ms); }
-.yb-stagger-item:nth-child(7) { animation-delay: calc(var(--stagger-index, 6) * 42ms); }
-.yb-stagger-item:nth-child(8) { animation-delay: calc(var(--stagger-index, 7) * 42ms); }
 
 /* Authentic He Shi Liu Wave Strip — inline 240B SVG */
 .wave-strip {
@@ -568,7 +566,7 @@
 }
 
 .yb-view-enter {
-  animation: ybFadeSlide 0.22s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  opacity: 1;
 }
 
 .yb-modal-enter {
@@ -673,11 +671,13 @@
   .yb-backdrop-enter,
   .yb-stagger-item,
   .yb-live-dot,
+  .yb-live-dot::after,
   .yb-alert-shake,
   .yb-order-highlight {
     transition: none !important;
     animation: none !important;
   }
+  .yb-live-dot::after,
   .yb-shimmer-accent::after {
     display: none;
   }

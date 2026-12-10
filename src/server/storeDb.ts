@@ -1,8 +1,9 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { promisify } from 'node:util';
-import { createInitialSnapshot } from '../data/seedData.ts';
 import {
   applyDeltaToIncrementalAnalytics,
   applySnapshotDeltaPatch,
@@ -15,7 +16,19 @@ import {
   projectIncrementalStoreSummaries,
   type IncrementalAnalyticsState,
 } from '../lib/adminLogic.ts';
-import type { AdminSnapshot, SnapshotDeltaPatch, SseSnapshotEvent, StoreId } from '../types/admin.ts';
+import type { AdminOrder, AdminSnapshot, SnapshotDeltaPatch, SseSnapshotEvent, StoreId } from '../types/admin.ts';
+
+const requireFromStoreDb = createRequire(import.meta.url);
+let cachedCreateInitialSnapshot: (() => AdminSnapshot) | null = null;
+function loadCreateInitialSnapshot(): () => AdminSnapshot {
+  if (!cachedCreateInitialSnapshot) {
+    const mod = requireFromStoreDb('../data/seedData.ts') as {
+      createInitialSnapshot: () => AdminSnapshot;
+    };
+    cachedCreateInitialSnapshot = mod.createInitialSnapshot;
+  }
+  return cachedCreateInitialSnapshot;
+}
 
 const brotliCompressAsync = promisify(zlib.brotliCompress);
 const gzipAsync = promisify(zlib.gzip);
@@ -37,6 +50,13 @@ let memoryDb: AdminSnapshot | null = null;
 let incrementalState: IncrementalAnalyticsState | null = null;
 let currentRevision = 1;
 let dataDirReady = false;
+let dbInstanceToken = crypto.randomBytes(6).toString('hex');
+let loadedFromDisk = false;
+let usedSeedFallback = false;
+let orderSeqCounter = 0;
+
+const SHANGHAI_OFFSET_MS = 8 * 60 * 60 * 1000;
+const MAX_SAFE_ORDER_SEQ = Number.MAX_SAFE_INTEGER - 1_000_000;
 
 // Append-only WAL + periodic snapshot compaction state
 let walEntriesSinceCompaction = 0;
@@ -52,6 +72,13 @@ let flushSeq = 0;
 
 // Pre-serialized + pre-compressed response cache partitioned by domain revision
 export type PrecompressedEncoding = 'br' | 'gzip' | 'identity';
+export type ReadEndpointKind =
+  | 'stores'
+  | 'orders'
+  | 'members'
+  | 'dishes'
+  | 'export-yanhu'
+  | 'theme-spec';
 
 interface SerializedEndpointEntry {
   domainRev: number;
@@ -167,6 +194,73 @@ export function getDbSubscriberCount(): number {
 
 export function getDbRevision(): number {
   return currentRevision;
+}
+
+export function getStoreStartupStats(): {
+  loadedFromDisk: boolean;
+  usedSeedFallback: boolean;
+  dbInstanceToken: string;
+} {
+  ensureLoaded();
+  return {
+    loadedFromDisk,
+    usedSeedFallback,
+    dbInstanceToken,
+  };
+}
+
+export function getDbEtagState(): { token: string; revision: number } {
+  ensureLoaded();
+  return { token: dbInstanceToken, revision: currentRevision };
+}
+
+export function formatShanghaiDateYYMMDD(now: Date = new Date()): string {
+  const shanghai = new Date(now.getTime() + SHANGHAI_OFFSET_MS);
+  const yy = String(shanghai.getUTCFullYear() % 100).padStart(2, '0');
+  const mm = String(shanghai.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(shanghai.getUTCDate()).padStart(2, '0');
+  return `${yy}${mm}${dd}`;
+}
+
+function extractOrderSeqSuffix(id: string): number {
+  const match = id.match(/-(\d+)$/);
+  if (!match) return 0;
+  const parsed = Number.parseInt(match[1], 10);
+  return Number.isSafeInteger(parsed) && parsed > 0 && parsed <= MAX_SAFE_ORDER_SEQ ? parsed : 0;
+}
+
+export function resetOrderSeqCounter(): void {
+  orderSeqCounter = 0;
+}
+
+export function allocateNextOrderId(
+  existingOrders: readonly AdminOrder[],
+  yesterdayOrders: readonly AdminOrder[] = [],
+  now: Date = new Date(),
+): string {
+  if (orderSeqCounter === 0) {
+    let maxSeq = 100;
+    for (let i = 0; i < existingOrders.length; i++) {
+      const seq = extractOrderSeqSuffix(existingOrders[i].id);
+      if (seq > maxSeq) maxSeq = seq;
+    }
+    for (let i = 0; i < yesterdayOrders.length; i++) {
+      const seq = extractOrderSeqSuffix(yesterdayOrders[i].id);
+      if (seq > maxSeq) maxSeq = seq;
+    }
+    orderSeqCounter = maxSeq;
+  }
+
+  const dateStamp = formatShanghaiDateYYMMDD(now);
+  let candidate = '';
+  do {
+    orderSeqCounter += 1;
+    candidate = `HSL-${dateStamp}-${String(orderSeqCounter).padStart(3, '0')}`;
+  } while (
+    findByIdIndex(existingOrders, candidate) !== -1 ||
+    findByIdIndex(yesterdayOrders, candidate) !== -1
+  );
+  return candidate;
 }
 
 function ensureIncrementalState(loaded: AdminSnapshot): IncrementalAnalyticsState {
@@ -491,25 +585,51 @@ function replayWalEntriesSync(base: AdminSnapshot): { snapshot: AdminSnapshot; r
   return { snapshot: current, replayed };
 }
 
+function syncAllDomainRevs(rev: number): void {
+  domainRevs.bootstrap = rev;
+  domainRevs.overview = rev;
+  domainRevs.stores = rev;
+  domainRevs.dishes = rev;
+  domainRevs.orders = rev;
+  domainRevs.members = rev;
+  domainRevs.theme = rev;
+  domainRevs.yanhu = rev;
+}
+
 function ensureLoaded(): AdminSnapshot {
   if (memoryDb) return memoryDb;
+  dbInstanceToken = crypto.randomBytes(6).toString('hex');
+  loadedFromDisk = false;
+  usedSeedFallback = false;
   try {
     const safeDbFile = assertInsideDataDir(DB_FILE);
     if (fs.existsSync(safeDbFile)) {
       const raw = fs.readFileSync(safeDbFile, 'utf-8');
       const parsed = JSON.parse(raw) as AdminSnapshot;
       if (parsed && Array.isArray(parsed.stores) && Array.isArray(parsed.dishes)) {
-        const initialSeed = createInitialSnapshot();
-        const seedStores = initialSeed.stores;
-        const capByStore = new Map(seedStores.map((s) => [s.id, s.kitchenCapacity]));
-        parsed.stores = parsed.stores.map((s) => ({
-          ...s,
-          kitchenCapacity:
-            typeof s.kitchenCapacity === 'number' && s.kitchenCapacity > 0
-              ? s.kitchenCapacity
-              : capByStore.get(s.id) ?? 8,
-        }));
-        if (!Array.isArray(parsed.yesterdayOrders) || parsed.yesterdayOrders.length === 0) {
+        const needsKitchenCapacityBackfill = parsed.stores.some(
+          (s) => !(typeof s.kitchenCapacity === 'number' && s.kitchenCapacity > 0),
+        );
+        const needsYesterdayOrdersBackfill =
+          !Array.isArray(parsed.yesterdayOrders) || parsed.yesterdayOrders.length === 0;
+
+        let initialSeed: AdminSnapshot | null = null;
+        if (needsKitchenCapacityBackfill || needsYesterdayOrdersBackfill) {
+          initialSeed = loadCreateInitialSnapshot()();
+          usedSeedFallback = true;
+        }
+
+        if (needsKitchenCapacityBackfill && initialSeed) {
+          const capByStore = new Map(initialSeed.stores.map((s) => [s.id, s.kitchenCapacity]));
+          parsed.stores = parsed.stores.map((s) => ({
+            ...s,
+            kitchenCapacity:
+              typeof s.kitchenCapacity === 'number' && s.kitchenCapacity > 0
+                ? s.kitchenCapacity
+                : capByStore.get(s.id) ?? 8,
+          }));
+        }
+        if (needsYesterdayOrdersBackfill && initialSeed) {
           parsed.yesterdayOrders = initialSeed.yesterdayOrders;
         }
         if (!Array.isArray(parsed.staffDispatches)) {
@@ -520,13 +640,17 @@ function ensureLoaded(): AdminSnapshot {
         }
         let migrated = false;
         if (Array.isArray(parsed.orders)) {
-          parsed.orders = parsed.orders.map((o) => {
-            if ((o.status as string) === '已出菜') {
+          for (let i = 0; i < parsed.orders.length; i++) {
+            if ((parsed.orders[i].status as string) === '已出菜') {
               migrated = true;
-              return { ...o, status: '待取餐' };
+              break;
             }
-            return o;
-          });
+          }
+          if (migrated) {
+            parsed.orders = parsed.orders.map((o) =>
+              (o.status as string) === '已出菜' ? { ...o, status: '待取餐' } : o,
+            );
+          }
         }
         if (typeof parsed.revision === 'number' && parsed.revision > currentRevision) {
           currentRevision = parsed.revision;
@@ -542,6 +666,8 @@ function ensureLoaded(): AdminSnapshot {
           revision: currentRevision,
           serverNow: new Date().toISOString(),
         };
+        syncAllDomainRevs(currentRevision);
+        loadedFromDisk = true;
         memoryDb = hydrated;
         incrementalState = createIncrementalAnalyticsState(hydrated);
         walEntriesSinceCompaction = replayed;
@@ -554,8 +680,10 @@ function ensureLoaded(): AdminSnapshot {
   } catch {
     // Fallback to clean seed if corrupted
   }
+  usedSeedFallback = true;
+  syncAllDomainRevs(currentRevision);
   memoryDb = {
-    ...createInitialSnapshot(),
+    ...loadCreateInitialSnapshot()(),
     revision: currentRevision,
     serverNow: new Date().toISOString(),
   };
@@ -619,7 +747,7 @@ function getOrBuildEndpointEntry(
   buildJsonString: () => string,
 ): SerializedEndpointEntry {
   let entry = endpointCache.get(cacheKey);
-  if (!entry || entry.domainRev !== domainRev) {
+  if (!entry || entry.domainRev !== domainRev || entry.etag !== etag) {
     const jsonString = buildJsonString();
     const jsonBuffer = Buffer.from(jsonString, 'utf-8');
     entry = {
@@ -734,12 +862,69 @@ function encodeEntrySync(
   return { etag: entry.etag, revision: currentRevision, body: entry.jsonBuffer, encoding: 'identity' };
 }
 
+export function getBootstrapEtag(): string {
+  ensureLoaded();
+  return `W/"${dbInstanceToken}-rev-${currentRevision}"`;
+}
+
+export function getOverviewViewEtag(
+  storeFilter: StoreId | 'all',
+  overloadThresholdPct: number,
+): string {
+  ensureLoaded();
+  const clampedThreshold = clampOverloadThresholdPct(overloadThresholdPct);
+  return `W/"${dbInstanceToken}-ov-${domainRevs.overview}-${storeFilter}-${clampedThreshold}"`;
+}
+
+function resolveReadEndpointMeta(
+  kind: ReadEndpointKind,
+  storeIdFilter = '',
+): { cacheKey: string; domainRev: number; etag: string } {
+  const cacheKey =
+    kind === 'dishes' && storeIdFilter && storeIdFilter !== 'all'
+      ? `dishes:${storeIdFilter}`
+      : kind;
+
+  let domainRev = currentRevision;
+  switch (kind) {
+    case 'stores':
+      domainRev = domainRevs.stores;
+      break;
+    case 'orders':
+      domainRev = domainRevs.orders;
+      break;
+    case 'members':
+      domainRev = domainRevs.members;
+      break;
+    case 'theme-spec':
+      domainRev = domainRevs.theme;
+      break;
+    case 'export-yanhu':
+      domainRev = domainRevs.yanhu;
+      break;
+    case 'dishes':
+      domainRev = domainRevs.dishes;
+      break;
+  }
+
+  return {
+    cacheKey,
+    domainRev,
+    etag: `W/"${dbInstanceToken}-drev-${domainRev}-${cacheKey}"`,
+  };
+}
+
+export function getReadEndpointEtag(kind: ReadEndpointKind, storeIdFilter = ''): string {
+  ensureLoaded();
+  return resolveReadEndpointMeta(kind, storeIdFilter).etag;
+}
+
 function ensureBootstrapEntry(): SerializedEndpointEntry {
   const loaded = ensureLoaded();
   return getOrBuildEndpointEntry(
     'bootstrap',
     currentRevision,
-    `W/"rev-${currentRevision}"`,
+    `W/"${dbInstanceToken}-rev-${currentRevision}"`,
     () => serializeSnapshotFast(loaded, currentRevision),
   );
 }
@@ -755,7 +940,12 @@ export function getSerializedBootstrap(
   const entry = ensureBootstrapEntry();
   const encoding: PrecompressedEncoding =
     typeof acceptEncoding === 'boolean' ? (acceptEncoding ? 'gzip' : 'identity') : acceptEncoding;
-  return encodeEntrySync(entry, encoding);
+  const encoded = encodeEntrySync(entry, encoding);
+  // Preserve legacy sync ETag format for existing unit callers; HTTP fast-path uses getBootstrapEtag()/getSerializedBootstrapAsync()
+  return {
+    ...encoded,
+    etag: `W/"rev-${entry.domainRev}"`,
+  };
 }
 
 export async function getSerializedBootstrapAsync(
@@ -788,7 +978,7 @@ export async function getSerializedOverviewViewAsync(
   const inc = ensureIncrementalState(loaded);
   const clampedThreshold = clampOverloadThresholdPct(overloadThresholdPct);
   const cacheKey = `overview:${storeFilter}:${clampedThreshold}`;
-  const etag = `W/"ov-${domainRevs.overview}-${storeFilter}-${clampedThreshold}"`;
+  const etag = `W/"${dbInstanceToken}-ov-${domainRevs.overview}-${storeFilter}-${clampedThreshold}"`;
 
   const entry = getOrBuildEndpointEntry(cacheKey, domainRevs.overview, etag, () => {
     const metrics = projectIncrementalOverviewMetrics(inc, storeFilter);
@@ -810,7 +1000,7 @@ export async function getSerializedOverviewViewAsync(
 }
 
 export async function getSerializedReadEndpointAsync(
-  kind: 'stores' | 'orders' | 'members' | 'dishes' | 'export-yanhu' | 'theme-spec',
+  kind: ReadEndpointKind,
   encoding: PrecompressedEncoding,
   storeIdFilter = '',
 ): Promise<{
@@ -820,34 +1010,7 @@ export async function getSerializedReadEndpointAsync(
   encoding: PrecompressedEncoding;
 }> {
   const loaded = ensureLoaded();
-  const cacheKey =
-    kind === 'dishes' && storeIdFilter && storeIdFilter !== 'all'
-      ? `dishes:${storeIdFilter}`
-      : kind;
-
-  let domainRev = currentRevision;
-  switch (kind) {
-    case 'stores':
-      domainRev = domainRevs.stores;
-      break;
-    case 'orders':
-      domainRev = domainRevs.orders;
-      break;
-    case 'members':
-      domainRev = domainRevs.members;
-      break;
-    case 'theme-spec':
-      domainRev = domainRevs.theme;
-      break;
-    case 'export-yanhu':
-      domainRev = domainRevs.yanhu;
-      break;
-    case 'dishes':
-      domainRev = domainRevs.dishes;
-      break;
-  }
-
-  const etag = `W/"drev-${domainRev}-${cacheKey}"`;
+  const { cacheKey, domainRev, etag } = resolveReadEndpointMeta(kind, storeIdFilter);
   const entry = getOrBuildEndpointEntry(cacheKey, domainRev, etag, () => {
     switch (kind) {
       case 'stores':
@@ -873,7 +1036,7 @@ export async function getSerializedReadEndpointAsync(
 }
 
 export function getSerializedReadEndpoint(
-  kind: 'stores' | 'orders' | 'members' | 'dishes' | 'export-yanhu' | 'theme-spec',
+  kind: ReadEndpointKind,
   encoding: PrecompressedEncoding,
   storeIdFilter = '',
 ): {
@@ -883,23 +1046,7 @@ export function getSerializedReadEndpoint(
   encoding: PrecompressedEncoding;
 } {
   const loaded = ensureLoaded();
-  const cacheKey =
-    kind === 'dishes' && storeIdFilter && storeIdFilter !== 'all'
-      ? `dishes:${storeIdFilter}`
-      : kind;
-  const domainRev =
-    kind === 'stores'
-      ? domainRevs.stores
-      : kind === 'orders'
-        ? domainRevs.orders
-        : kind === 'members'
-          ? domainRevs.members
-          : kind === 'theme-spec'
-            ? domainRevs.theme
-            : kind === 'export-yanhu'
-              ? domainRevs.yanhu
-              : domainRevs.dishes;
-  const etag = `W/"drev-${domainRev}-${cacheKey}"`;
+  const { cacheKey, domainRev, etag } = resolveReadEndpointMeta(kind, storeIdFilter);
   const entry = getOrBuildEndpointEntry(cacheKey, domainRev, etag, () => {
     switch (kind) {
       case 'stores':
@@ -979,7 +1126,8 @@ export function getBootstrapInlineScript(): string {
 }
 
 export function resetDb(): AdminSnapshot {
-  const fresh = createInitialSnapshot();
+  resetOrderSeqCounter();
+  const fresh = loadCreateInitialSnapshot()();
   persistDb(fresh, { fullReset: true });
   return withServerMeta(fresh);
 }

@@ -1,12 +1,12 @@
 import express from 'express';
 import type { Request, Response, NextFunction } from 'express';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 import { promisify } from 'node:util';
-import { createServer as createViteServer } from 'vite';
 import {
   applyStaffDispatchToStore,
   batchUpdateDishAvailability,
@@ -29,12 +29,17 @@ import {
   toCents,
 } from './src/lib/money.ts';
 import {
+  allocateNextOrderId,
   findByIdIndex,
   flushDbSync,
   formatNowStamp,
+  getBootstrapEtag,
   getBootstrapInlineScript,
   getDb,
+  getDbEtagState,
   getDbRevision,
+  getOverviewViewEtag,
+  getReadEndpointEtag,
   getSerializedBootstrapAsync,
   getSerializedOverviewViewAsync,
   getSerializedReadEndpointAsync,
@@ -43,8 +48,10 @@ import {
   persistDb,
   replaceByIdAt,
   resetDb,
+  resetOrderSeqCounter,
   subscribeDbChanges,
   type PrecompressedEncoding,
+  type ReadEndpointKind,
 } from './src/server/storeDb.ts';
 import { ensureCustomerAssetsHydrated } from './src/server/hydrateAssets.ts';
 
@@ -112,13 +119,11 @@ function nextMonotonicId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${idCounter.toString(36)}`;
 }
 
-let orderSeqCounter = 0;
-function nextOrderCode(existingOrders: AdminOrder[]): string {
-  if (orderSeqCounter === 0) {
-    orderSeqCounter = Math.max(82 + existingOrders.length, 100);
-  }
-  orderSeqCounter += 1;
-  return `HSL-261206-${String(orderSeqCounter).padStart(3, '0')}`;
+function nextOrderCode(
+  existingOrders: readonly AdminOrder[],
+  yesterdayOrders: readonly AdminOrder[] = [],
+): string {
+  return allocateNextOrderId(existingOrders, yesterdayOrders);
 }
 
 function clampText(value: unknown, maxLen: number): string {
@@ -162,109 +167,239 @@ interface PreloadedDistAsset {
   br: Buffer | null;
 }
 
-function loadPublicAssetCache(rootDir: string): Map<string, PreloadedPublicAsset> {
-  const cache = new Map<string, PreloadedPublicAsset>();
-  const publicAssetsDir = path.resolve(rootDir, 'public', 'assets');
-  const publicWebpDir = path.resolve(rootDir, 'public', 'assets-webp');
-  if (!fs.existsSync(publicAssetsDir)) return cache;
-
-  const walk = (dir: string, relBase: string) => {
-    const entries = fs.readdirSync(dir, { withFileTypes: true });
-    for (const entry of entries) {
-      const fullPath = path.join(dir, entry.name);
-      const relPosix = relBase ? `${relBase}/${entry.name}` : entry.name;
-      if (entry.isDirectory()) {
-        walk(fullPath, relPosix);
-        continue;
-      }
-      if (!entry.isFile()) continue;
-      const ext = path.extname(entry.name).toLowerCase();
-      const contentType = MIME_BY_EXT[ext] ?? 'application/octet-stream';
-      const raw = fs.readFileSync(fullPath);
-      const stat = fs.statSync(fullPath);
-      const rawEtag = `W/"pa-${raw.byteLength}-${Math.round(stat.mtimeMs)}"`;
-
-      let webp: Buffer | null = null;
-      let webpEtag: string | null = null;
-      if (ext === '.jpg' || ext === '.jpeg' || ext === '.png') {
-        const relNoExt = relPosix.slice(0, relPosix.length - ext.length);
-        const webpPath = path.join(publicWebpDir, `${relNoExt}.webp`);
-        if (fs.existsSync(webpPath)) {
-          webp = fs.readFileSync(webpPath);
-          webpEtag = `W/"pw-${webp.byteLength}-${Math.round(stat.mtimeMs)}"`;
-        }
-      }
-
-      cache.set(`/assets/${relPosix}`, {
-        contentType,
-        raw,
-        rawEtag,
-        webp,
-        webpEtag,
-      });
-    }
-  };
-
-  walk(publicAssetsDir, '');
-  return cache;
+function safeResolveUnderDir(baseDir: string, relPosix: string): string | null {
+  if (!relPosix || relPosix.includes('\0') || relPosix.includes('\\') || relPosix.includes('..')) {
+    return null;
+  }
+  const normalized = path.posix.normalize(`/${relPosix}`).slice(1);
+  if (!normalized || normalized.startsWith('..') || normalized.includes('..')) {
+    return null;
+  }
+  const fullPath = path.resolve(baseDir, normalized);
+  if (!fullPath.startsWith(baseDir + path.sep)) {
+    return null;
+  }
+  return fullPath;
 }
 
-function loadDistStaticCache(
-  distDir: string,
-  publicAssetCache: Map<string, PreloadedPublicAsset>,
-): Map<string, PreloadedDistAsset> {
-  const cache = new Map<string, PreloadedDistAsset>();
-  if (!fs.existsSync(distDir)) return cache;
+const MAX_NEGATIVE_STATIC_CACHE = 512;
 
-  const walk = (dir: string, relBase: string) => {
-    const entries = fs.readdirSync(dir, { withFileTypes: true });
-    for (const entry of entries) {
-      const fullPath = path.join(dir, entry.name);
-      const relPosix = relBase ? `${relBase}/${entry.name}` : entry.name;
-      if (entry.isDirectory()) {
-        // Skip Vite's copied public/assets-webp directory (served from publicAssetCache)
-        if (relPosix === 'assets-webp') continue;
-        walk(fullPath, relPosix);
-        continue;
+function createPublicAssetLoader(rootDir: string) {
+  const cache = new Map<string, PreloadedPublicAsset>();
+  const negativeCache = new Set<string>();
+  const publicAssetsDir = path.resolve(rootDir, 'public', 'assets');
+  const publicWebpDir = path.resolve(rootDir, 'public', 'assets-webp');
+
+  return function getOrLoadPublicAsset(pathname: string): PreloadedPublicAsset | null {
+    const cached = cache.get(pathname);
+    if (cached) return cached;
+    if (negativeCache.has(pathname)) return null;
+    if (!pathname.startsWith('/assets/')) return null;
+
+    const relPosix = pathname.slice('/assets/'.length);
+    const fullPath = safeResolveUnderDir(publicAssetsDir, relPosix);
+    if (!fullPath) return null;
+
+    let stat: fs.Stats;
+    try {
+      stat = fs.statSync(fullPath);
+      if (!stat.isFile()) {
+        if (negativeCache.size < MAX_NEGATIVE_STATIC_CACHE) negativeCache.add(pathname);
+        return null;
       }
-      if (!entry.isFile() || relPosix === 'index.html') continue;
-      // Sidecar precompressed files are loaded alongside their base asset
-      if (entry.name.endsWith('.br') || entry.name.endsWith('.gz')) continue;
-      // Avoid duplicating 6.17MB of images already cached in publicAssetCache
-      const routeKey = `/${relPosix}`;
-      if (publicAssetCache.has(routeKey)) continue;
-
-      const ext = path.extname(entry.name).toLowerCase();
-      const raw = fs.readFileSync(fullPath);
-      const isImmutable = relPosix.startsWith('assets/');
-      const compressible = COMPRESSIBLE_EXTS.has(ext) && raw.byteLength >= 512;
-
-      let gzip: Buffer | null = null;
-      let br: Buffer | null = null;
-      if (compressible) {
-        const brSidecar = `${fullPath}.br`;
-        const gzSidecar = `${fullPath}.gz`;
-        br = fs.existsSync(brSidecar)
-          ? fs.readFileSync(brSidecar)
-          : zlib.brotliCompressSync(raw, {
-              params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 6 },
-            });
-        gzip = fs.existsSync(gzSidecar) ? fs.readFileSync(gzSidecar) : zlib.gzipSync(raw, { level: 6 });
-      }
-
-      cache.set(routeKey, {
-        contentType: MIME_BY_EXT[ext] ?? 'application/octet-stream',
-        cacheControl: isImmutable ? 'public, max-age=31536000, immutable' : 'public, max-age=3600',
-        etag: `W/"da-${raw.byteLength}"`,
-        raw,
-        gzip,
-        br,
-      });
+    } catch {
+      if (negativeCache.size < MAX_NEGATIVE_STATIC_CACHE) negativeCache.add(pathname);
+      return null;
     }
-  };
 
-  walk(distDir, '');
-  return cache;
+    const ext = path.extname(fullPath).toLowerCase();
+    const contentType = MIME_BY_EXT[ext] ?? 'application/octet-stream';
+    const raw = fs.readFileSync(fullPath);
+    const rawEtag = `W/"pa-${raw.byteLength}-${Math.round(stat.mtimeMs)}"`;
+
+    let webp: Buffer | null = null;
+    let webpEtag: string | null = null;
+    if (ext === '.jpg' || ext === '.jpeg' || ext === '.png') {
+      const relNoExt = relPosix.slice(0, relPosix.length - ext.length);
+      const webpPath = safeResolveUnderDir(publicWebpDir, `${relNoExt}.webp`);
+      if (webpPath && fs.existsSync(webpPath)) {
+        try {
+          webp = fs.readFileSync(webpPath);
+          webpEtag = `W/"pw-${webp.byteLength}-${Math.round(stat.mtimeMs)}"`;
+        } catch {
+          webp = null;
+          webpEtag = null;
+        }
+      }
+    }
+
+    const entry: PreloadedPublicAsset = {
+      contentType,
+      raw,
+      rawEtag,
+      webp,
+      webpEtag,
+    };
+    cache.set(pathname, entry);
+    return entry;
+  };
+}
+
+function createDistStaticLoader(distDir: string) {
+  const cache = new Map<string, PreloadedDistAsset>();
+  const negativeCache = new Set<string>();
+  const resolvedDistDir = path.resolve(distDir);
+
+  function buildDistAssetSync(relPosix: string, fullPath: string): PreloadedDistAsset {
+    const ext = path.extname(fullPath).toLowerCase();
+    const raw = fs.readFileSync(fullPath);
+    const isImmutable = relPosix.startsWith('assets/');
+    const compressible = COMPRESSIBLE_EXTS.has(ext) && raw.byteLength >= 512;
+
+    let gzip: Buffer | null = null;
+    let br: Buffer | null = null;
+    if (compressible) {
+      const brSidecar = `${fullPath}.br`;
+      const gzSidecar = `${fullPath}.gz`;
+      br = fs.existsSync(brSidecar)
+        ? fs.readFileSync(brSidecar)
+        : zlib.brotliCompressSync(raw, {
+            params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 6 },
+          });
+      gzip = fs.existsSync(gzSidecar) ? fs.readFileSync(gzSidecar) : zlib.gzipSync(raw, { level: 6 });
+    }
+
+    return {
+      contentType: MIME_BY_EXT[ext] ?? 'application/octet-stream',
+      cacheControl: isImmutable ? 'public, max-age=31536000, immutable' : 'public, max-age=3600',
+      etag: `W/"da-${raw.byteLength}"`,
+      raw,
+      gzip,
+      br,
+    };
+  }
+
+  function getOrLoadDistAsset(pathname: string): PreloadedDistAsset | null {
+    const cached = cache.get(pathname);
+    if (cached) return cached;
+    if (negativeCache.has(pathname)) return null;
+
+    const relPosix = pathname.startsWith('/') ? pathname.slice(1) : pathname;
+    if (
+      !relPosix ||
+      relPosix === 'index.html' ||
+      relPosix === 'assets-webp' ||
+      relPosix.startsWith('assets-webp/') ||
+      relPosix.endsWith('.br') ||
+      relPosix.endsWith('.gz')
+    ) {
+      return null;
+    }
+
+    const fullPath = safeResolveUnderDir(resolvedDistDir, relPosix);
+    if (!fullPath) return null;
+
+    try {
+      const stat = fs.statSync(fullPath);
+      if (!stat.isFile()) {
+        if (negativeCache.size < MAX_NEGATIVE_STATIC_CACHE) negativeCache.add(pathname);
+        return null;
+      }
+    } catch {
+      if (negativeCache.size < MAX_NEGATIVE_STATIC_CACHE) negativeCache.add(pathname);
+      return null;
+    }
+
+    const entry = buildDistAssetSync(relPosix, fullPath);
+    cache.set(pathname, entry);
+    return entry;
+  }
+
+  async function prewarmBundlesAsync(): Promise<void> {
+    const assetsDir = path.join(resolvedDistDir, 'assets');
+    let entries: fs.Dirent[];
+    try {
+      entries = await fs.promises.readdir(assetsDir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (!entry.isFile()) continue;
+      if (entry.name.endsWith('.br') || entry.name.endsWith('.gz')) continue;
+      const ext = path.extname(entry.name).toLowerCase();
+      if (!COMPRESSIBLE_EXTS.has(ext) && ext !== '.woff2') continue;
+      const routeKey = `/assets/${entry.name}`;
+      if (cache.has(routeKey)) continue;
+      const fullPath = path.join(assetsDir, entry.name);
+      try {
+        const raw = await fs.promises.readFile(fullPath);
+        const compressible = COMPRESSIBLE_EXTS.has(ext) && raw.byteLength >= 512;
+        let br: Buffer | null = null;
+        let gzip: Buffer | null = null;
+        if (compressible) {
+          br = await fs.promises
+            .readFile(`${fullPath}.br`)
+            .catch(() =>
+              brotliCompressAsync(raw, {
+                params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 6 },
+              }),
+            );
+          gzip = await fs.promises
+            .readFile(`${fullPath}.gz`)
+            .catch(() => gzipAsync(raw, { level: 6 }));
+        }
+        cache.set(routeKey, {
+          contentType: MIME_BY_EXT[ext] ?? 'application/octet-stream',
+          cacheControl: 'public, max-age=31536000, immutable',
+          etag: `W/"da-${raw.byteLength}"`,
+          raw,
+          gzip,
+          br,
+        });
+      } catch {
+        // Ignore transient read failure during background prewarm
+      }
+    }
+  }
+
+  return { getOrLoadDistAsset, prewarmBundlesAsync };
+}
+
+function matchesIfNoneMatch(header: string | string[] | undefined, etag: string): boolean {
+  if (!header) return false;
+  const raw = Array.isArray(header) ? header.join(',') : header;
+  if (raw === etag) return true;
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  if (trimmed === '*' || trimmed === etag) return true;
+  const normalizeWeak = (tag: string) => (tag.startsWith('W/') ? tag.slice(2) : tag);
+  const targetNorm = normalizeWeak(etag);
+  if (!trimmed.includes(',')) {
+    return normalizeWeak(trimmed) === targetNorm;
+  }
+  const parts = trimmed.split(',');
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i].trim();
+    if (part === '*' || part === etag || normalizeWeak(part) === targetNorm) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function sendNotModified304(
+  res: http.ServerResponse,
+  etag: string,
+  cacheControl: string,
+  vary?: string,
+): void {
+  const headers304: Record<string, string> = {
+    ETag: etag,
+    'Cache-Control': cacheControl,
+  };
+  if (vary) headers304.Vary = vary;
+  res.writeHead(304, headers304);
+  res.end();
 }
 
 function sendRawFastResponse(
@@ -280,15 +415,8 @@ function sendRawFastResponse(
     isHead: boolean;
   },
 ): void {
-  const ifNoneMatch = req.headers['if-none-match'];
-  if (ifNoneMatch && ifNoneMatch === opts.etag) {
-    const headers304: Record<string, string> = {
-      ETag: opts.etag,
-      'Cache-Control': opts.cacheControl,
-    };
-    if (opts.vary) headers304.Vary = opts.vary;
-    res.writeHead(304, headers304);
-    res.end();
+  if (matchesIfNoneMatch(req.headers['if-none-match'], opts.etag)) {
+    sendNotModified304(res, opts.etag, opts.cacheControl, opts.vary);
     return;
   }
 
@@ -326,11 +454,11 @@ function capOrdersList(orders: AdminOrder[]): AdminOrder[] {
 
 async function startServer() {
   ensureCustomerAssetsHydrated(__dirname);
-  const publicAssetCache = loadPublicAssetCache(__dirname);
-  const distDir = path.resolve(__dirname, 'dist');
-  const distStaticCache = IS_PROD
-    ? loadDistStaticCache(distDir, publicAssetCache)
-    : new Map<string, PreloadedDistAsset>();
+  const getOrLoadPublicAsset = createPublicAssetLoader(__dirname);
+  const distDir = process.env.HSL_DIST_DIR
+    ? path.resolve(process.env.HSL_DIST_DIR)
+    : path.resolve(__dirname, 'dist');
+  const distStaticLoader = IS_PROD ? createDistStaticLoader(distDir) : null;
 
   const idempotencyStore = new BoundedIdempotencyStore(2000, 10 * 60_000);
 
@@ -479,7 +607,7 @@ async function startServer() {
   });
 
   app.post('/api/v1/reset', (_req, res) => {
-    orderSeqCounter = 0;
+    resetOrderSeqCounter();
     res.json(resetDb());
   });
 
@@ -845,7 +973,7 @@ async function startServer() {
     const total = fromCents(totalCents);
     const nowIso = new Date().toISOString();
     const draftOrder: AdminOrder = {
-      id: nextOrderCode(db.orders),
+      id: nextOrderCode(db.orders, db.yesterdayOrders ?? []),
       storeId,
       storeName: store.name,
       tableOrCode,
@@ -1347,6 +1475,7 @@ async function startServer() {
     betweenRootAndBodyEnd: string;
     afterBodyEnd: string;
   } | null = null;
+  let htmlTemplateHash = 'none';
 
   function splitHtmlTemplate(rawHtml: string) {
     const rootMarker = '<div id="root"></div>';
@@ -1373,15 +1502,27 @@ async function startServer() {
   if (IS_PROD) {
     const prodIndexPath = path.join(distDir, 'index.html');
     if (fs.existsSync(prodIndexPath)) {
-      htmlTemplate = splitHtmlTemplate(fs.readFileSync(prodIndexPath, 'utf-8'));
+      const rawProdHtml = fs.readFileSync(prodIndexPath, 'utf-8');
+      htmlTemplateHash = crypto
+        .createHash('sha256')
+        .update(rawProdHtml, 'utf-8')
+        .digest('hex')
+        .slice(0, 12);
+      htmlTemplate = splitHtmlTemplate(rawProdHtml);
     }
   } else {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true, hmr: false },
       appType: 'spa',
     });
     const rawDevHtml = fs.readFileSync(path.resolve(__dirname, 'index.html'), 'utf-8');
     const transformedDevHtml = await vite.transformIndexHtml('/', rawDevHtml);
+    htmlTemplateHash = crypto
+      .createHash('sha256')
+      .update(transformedDevHtml, 'utf-8')
+      .digest('hex')
+      .slice(0, 12);
     htmlTemplate = splitHtmlTemplate(transformedDevHtml);
     app.use(vite.middlewares);
   }
@@ -1394,9 +1535,17 @@ async function startServer() {
   let cachedHtmlGzipPromise: Promise<Buffer> | null = null;
   let cachedHtmlBrPromise: Promise<Buffer> | null = null;
 
+  function getCurrentHtmlEtag(): { rev: number; etag: string } {
+    const { token, revision } = getDbEtagState();
+    return {
+      rev: revision,
+      etag: `W/"html-${token}-${htmlTemplateHash}-rev-${revision}"`,
+    };
+  }
+
   function ensureHtmlCacheCurrent(): { rev: number; etag: string; identity: Buffer } {
-    const rev = getDbRevision();
-    if (cachedHtmlRev !== rev && htmlTemplate) {
+    const { rev, etag } = getCurrentHtmlEtag();
+    if ((cachedHtmlRev !== rev || cachedHtmlEtag !== etag) && htmlTemplate) {
       const ssrShell = htmlTemplate.betweenRootAndBodyEnd ? getSsrShellHtml() : '';
       const fullHtml =
         `${htmlTemplate.beforeRoot}${ssrShell}${htmlTemplate.betweenRootAndBodyEnd}` +
@@ -1406,7 +1555,7 @@ async function startServer() {
       cachedHtmlBr = null;
       cachedHtmlGzipPromise = null;
       cachedHtmlBrPromise = null;
-      cachedHtmlEtag = `W/"html-rev-${rev}"`;
+      cachedHtmlEtag = etag;
       cachedHtmlRev = rev;
     }
     return { rev: cachedHtmlRev, etag: cachedHtmlEtag, identity: cachedHtmlIdentity };
@@ -1418,6 +1567,12 @@ async function startServer() {
     isHead: boolean,
   ): boolean {
     if (!htmlTemplate) return false;
+    // Early 304 short-circuit BEFORE building SSR shell, inline JSON bootstrap, or Brotli/Gzip compression
+    const currentHtmlMeta = getCurrentHtmlEtag();
+    if (matchesIfNoneMatch(req.headers['if-none-match'], currentHtmlMeta.etag)) {
+      sendNotModified304(res, currentHtmlMeta.etag, 'no-cache', 'Accept-Encoding');
+      return true;
+    }
     const { rev, etag, identity } = ensureHtmlCacheCurrent();
     const enc = negotiateAcceptEncoding(req.headers['accept-encoding']);
 
@@ -1519,12 +1674,14 @@ async function startServer() {
             ? (rawStore as StoreId | 'all')
             : 'all';
         const rawThreshold = Number(params?.get('threshold') ?? DEFAULT_OVERLOAD_THRESHOLD_PCT);
+        const threshold = Number.isFinite(rawThreshold) ? rawThreshold : DEFAULT_OVERLOAD_THRESHOLD_PCT;
+        const earlyEtag = getOverviewViewEtag(storeFilter, threshold);
+        if (matchesIfNoneMatch(req.headers['if-none-match'], earlyEtag)) {
+          sendNotModified304(res, earlyEtag, 'no-cache', 'Accept-Encoding');
+          return true;
+        }
         const enc = negotiateAcceptEncoding(req.headers['accept-encoding']);
-        void getSerializedOverviewViewAsync(
-          storeFilter,
-          Number.isFinite(rawThreshold) ? rawThreshold : DEFAULT_OVERLOAD_THRESHOLD_PCT,
-          enc,
-        )
+        void getSerializedOverviewViewAsync(storeFilter, threshold, enc)
           .then((payload) => {
             if (res.writableEnded || res.destroyed) return;
             sendRawFastResponse(req, res, {
@@ -1547,6 +1704,11 @@ async function startServer() {
       }
 
       if (pathname === '/api/v1/bootstrap') {
+        const earlyEtag = getBootstrapEtag();
+        if (matchesIfNoneMatch(req.headers['if-none-match'], earlyEtag)) {
+          sendNotModified304(res, earlyEtag, 'no-cache', 'Accept-Encoding');
+          return true;
+        }
         const enc = negotiateAcceptEncoding(req.headers['accept-encoding']);
         void getSerializedBootstrapAsync(enc)
           .then((payload) => {
@@ -1570,8 +1732,7 @@ async function startServer() {
         return true;
       }
 
-      let endpointKind: 'stores' | 'orders' | 'members' | 'dishes' | 'export-yanhu' | 'theme-spec' | null =
-        null;
+      let endpointKind: ReadEndpointKind | null = null;
       let storeIdFilter = '';
       if (pathname === '/api/v1/dishes') {
         endpointKind = 'dishes';
@@ -1591,6 +1752,11 @@ async function startServer() {
       }
 
       if (endpointKind) {
+        const earlyEtag = getReadEndpointEtag(endpointKind, storeIdFilter);
+        if (matchesIfNoneMatch(req.headers['if-none-match'], earlyEtag)) {
+          sendNotModified304(res, earlyEtag, 'no-cache', 'Accept-Encoding');
+          return true;
+        }
         const enc = negotiateAcceptEncoding(req.headers['accept-encoding']);
         void getSerializedReadEndpointAsync(endpointKind, enc, storeIdFilter)
           .then((payload) => {
@@ -1617,9 +1783,9 @@ async function startServer() {
       return false;
     }
 
-    // 2. Preloaded public/assets/* with automatic Accept: image/webp negotiation
+    // 2. On-demand cached public/assets/* with automatic Accept: image/webp negotiation
     if (pathname.startsWith('/assets/')) {
-      const publicAsset = publicAssetCache.get(pathname);
+      const publicAsset = getOrLoadPublicAsset(pathname);
       if (publicAsset) {
         const accept = req.headers.accept || '';
         const useWebp = Boolean(publicAsset.webp && accept.includes('image/webp'));
@@ -1636,9 +1802,9 @@ async function startServer() {
       }
     }
 
-    // 3. Preloaded production Vite dist/* bundles & static assets (build-time br-11 / gz-9)
-    if (IS_PROD) {
-      const distAsset = distStaticCache.get(pathname);
+    // 3. On-demand + post-listen prewarmed production Vite dist/* bundles & static assets
+    if (IS_PROD && distStaticLoader) {
+      const distAsset = distStaticLoader.getOrLoadDistAsset(pathname);
       if (distAsset) {
         const enc = negotiateAcceptEncoding(req.headers['accept-encoding']);
         let body = distAsset.raw;
@@ -1695,6 +1861,11 @@ async function startServer() {
 
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`何世榴运营与品牌协同后台已启动：http://localhost:${PORT}`);
+    if (IS_PROD && distStaticLoader) {
+      setImmediate(() => {
+        void distStaticLoader.prewarmBundlesAsync();
+      });
+    }
   });
 
   // Graceful shutdown: flush coalesced DB writes atomically & close SSE sockets cleanly
