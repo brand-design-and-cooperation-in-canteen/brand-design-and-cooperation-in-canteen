@@ -16,8 +16,6 @@ import {
 } from 'lucide-react';
 import {
   computeCookingProgress,
-  computeOrderStatusDistribution,
-  computeStoreEfficiencyInsights,
   filterOverdueOrdersForStore,
   getNextOrderStatus,
   getOrderActionLabel,
@@ -30,7 +28,39 @@ import {
   toggleManualDishSelection,
 } from '../lib/manualOrderDraft';
 import { fromCents, toCents } from '../lib/money';
-import type { AdminDish, AdminOrder, OrderStatus, StoreId, StoreProfile } from '../types/admin';
+import type {
+  AdminDish,
+  AdminOrder,
+  OrderStatus,
+  OrderStatusDistribution,
+  StoreEfficiencySummary,
+  StoreId,
+  StoreProfile,
+} from '../types/admin';
+
+const EMPTY_ORDER_DISTRIBUTION: OrderStatusDistribution = {
+  totalCount: 0,
+  activeKitchenCount: 0,
+  pendingAccept: 0,
+  cooking: 0,
+  readyForPickup: 0,
+  completed: 0,
+  cancelled: 0,
+  pendingDishQty: 0,
+  cookingDishQty: 0,
+  readyDishQty: 0,
+};
+
+const EMPTY_STORE_EFFICIENCY: StoreEfficiencySummary = {
+  scopeStoreId: 'all',
+  overallAvgMinutes: 0,
+  peakWindow: '12:00–13:00',
+  peakAlertLevel: 'normal',
+  alertMessage: '出餐节奏平稳',
+  overThresholdCount: 0,
+  stores: [],
+  hourlyBreakdown: [],
+};
 
 interface BatchUrgeFeedback {
   urgedCount: number;
@@ -40,10 +70,23 @@ interface BatchUrgeFeedback {
   orderLabels: string[];
 }
 
+export interface OrdersQueryFilters {
+  status: '全部' | OrderStatus;
+  diningType: '全部' | '堂食' | '自提';
+  q: string;
+}
+
 interface OrdersViewProps {
   stores: StoreProfile[];
   dishes: AdminDish[];
   orders: AdminOrder[];
+  precomputedDistribution?: OrderStatusDistribution;
+  precomputedEfficiency?: StoreEfficiencySummary;
+  ordersTotalCount?: number;
+  ordersHasMore?: boolean;
+  loadingMoreOrders?: boolean;
+  onLoadMoreOrders?: () => Promise<void> | void;
+  onFiltersChange?: (filters: OrdersQueryFilters) => void;
   storeFilter: StoreId | 'all';
   serverOffsetMs?: number;
   isActive?: boolean;
@@ -109,6 +152,13 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
   stores,
   dishes,
   orders,
+  precomputedDistribution,
+  precomputedEfficiency,
+  ordersTotalCount,
+  ordersHasMore = false,
+  loadingMoreOrders = false,
+  onLoadMoreOrders,
+  onFiltersChange,
   storeFilter,
   serverOffsetMs = 0,
   isActive = true,
@@ -285,10 +335,33 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
     setVisibleOrderLimit(ORDER_WINDOW_BATCH_SIZE);
   }, [storeFilter, overdueOnly, statusFilter, diningFilter, deferredQuery]);
 
+  useEffect(() => {
+    onFiltersChange?.({
+      status: statusFilter,
+      diningType: diningFilter,
+      q: deferredQuery.trim(),
+    });
+  }, [onFiltersChange, statusFilter, diningFilter, deferredQuery]);
+
   const windowedOrders = useMemo(() => {
     if (filteredOrders.length <= visibleOrderLimit) return filteredOrders;
     return filteredOrders.slice(0, visibleOrderLimit);
   }, [filteredOrders, visibleOrderLimit]);
+
+  const hasMoreLocalOrders = filteredOrders.length > visibleOrderLimit;
+  const hasMoreRemoteOrders = Boolean(ordersHasMore && onLoadMoreOrders && !overdueOnly);
+  const displayTotalOrders =
+    hasMoreRemoteOrders && typeof ordersTotalCount === 'number'
+      ? Math.max(filteredOrders.length, ordersTotalCount)
+      : filteredOrders.length;
+
+  const handleLoadMoreClick = () => {
+    const nextLimit = visibleOrderLimit + ORDER_WINDOW_BATCH_SIZE;
+    setVisibleOrderLimit(nextLimit);
+    if (hasMoreRemoteOrders && nextLimit > filteredOrders.length && !loadingMoreOrders) {
+      void onLoadMoreOrders?.();
+    }
+  };
 
   const selectedOrder =
     filteredOrders.find((o) => o.id === selectedOrderId) ?? filteredOrders[0] ?? null;
@@ -389,15 +462,8 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
     }
   };
 
-  const distribution = useMemo(
-    () => computeOrderStatusDistribution(orders, storeFilter),
-    [orders, storeFilter],
-  );
-
-  const efficiency = useMemo(
-    () => computeStoreEfficiencyInsights(stores, orders, storeFilter, dishes),
-    [stores, orders, storeFilter, dishes],
-  );
+  const distribution = precomputedDistribution ?? EMPTY_ORDER_DISTRIBUTION;
+  const efficiency = precomputedEfficiency ?? EMPTY_STORE_EFFICIENCY;
 
   const activeStoreName = useMemo(() => {
     if (storeFilter === 'all') return '全部门店';
@@ -1313,26 +1379,29 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
                 })}
               </div>
 
-              {filteredOrders.length > visibleOrderLimit && (
+              {(hasMoreLocalOrders || hasMoreRemoteOrders) && (
                 <div className="pt-2 flex items-center justify-center gap-2.5">
                   <button
                     type="button"
                     data-testid="expand-more-orders-btn"
-                    onClick={() =>
-                      setVisibleOrderLimit((prev) => prev + ORDER_WINDOW_BATCH_SIZE)
-                    }
-                    className="craft-press px-4 py-1.5 text-xs font-serif-sc font-bold rounded-full bg-[#EFE8D8] border border-[#DFD3BD] text-[#4C3F31] hover:bg-[#1A1715] hover:text-[#FAF7F2] transition"
+                    disabled={loadingMoreOrders}
+                    onClick={handleLoadMoreClick}
+                    className="craft-press px-4 py-1.5 text-xs font-serif-sc font-bold rounded-full bg-[#EFE8D8] border border-[#DFD3BD] text-[#4C3F31] hover:bg-[#1A1715] hover:text-[#FAF7F2] disabled:opacity-60 transition"
                   >
-                    加载更多订单（已显 {windowedOrders.length} / {filteredOrders.length} 单）
+                    {loadingMoreOrders
+                      ? '加载更多订单中...'
+                      : `加载更多订单（已显 ${windowedOrders.length} / ${displayTotalOrders} 单）`}
                   </button>
-                  <button
-                    type="button"
-                    data-testid="expand-all-orders-btn"
-                    onClick={() => setVisibleOrderLimit(filteredOrders.length)}
-                    className="craft-press px-3.5 py-1.5 text-xs font-serif-sc font-bold rounded-full bg-[#FCFBF8] border border-[#DFD3BD] text-[#6E6050] hover:text-[#1A1715] hover:border-[#B68B4C] transition"
-                  >
-                    展开全部
-                  </button>
+                  {hasMoreLocalOrders && (
+                    <button
+                      type="button"
+                      data-testid="expand-all-orders-btn"
+                      onClick={() => setVisibleOrderLimit(filteredOrders.length)}
+                      className="craft-press px-3.5 py-1.5 text-xs font-serif-sc font-bold rounded-full bg-[#FCFBF8] border border-[#DFD3BD] text-[#6E6050] hover:text-[#1A1715] hover:border-[#B68B4C] transition"
+                    >
+                      展开全部
+                    </button>
+                  )}
                 </div>
               )}
             </>

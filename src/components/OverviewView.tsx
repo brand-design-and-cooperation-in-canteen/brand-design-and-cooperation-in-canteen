@@ -29,14 +29,6 @@ import {
 } from './PrecisionCharts';
 import {
   COLLAB_STAGES,
-  computeAiStockingPlan,
-  computeForecastSlotDispatchPlan,
-  computeOverviewMetrics,
-  computeStoreHeatmap,
-  computeStoreSummaries,
-  computeStoreThroughputComparison,
-  computeStoreThroughputTrend,
-  computeThroughputForecast,
   DEFAULT_OVERLOAD_THRESHOLD_PCT,
   DEFAULT_VOICE_PRESET_ID,
   getNextOrderStatus,
@@ -50,27 +42,31 @@ import {
 } from '../lib/adminLogic';
 import type {
   ActiveSnoozeItem,
-  ForecastPrepPriority,
-  ForecastUncertaintyLevel,
-  LongCycleBaselineMode,
-  OverviewMetrics,
   SpeechVoiceDescriptor,
-  StoreHeatmapRow,
-  StoreSummaryRow,
-  ThroughputForecastPoint,
   VoicePresetId,
 } from '../lib/adminLogic';
 import type {
   AdminDish,
   AdminOrder,
+  AiStockingPlanResult,
   CollabTask,
+  ForecastPrepPriority,
+  ForecastUncertaintyLevel,
+  LongCycleBaselineMode,
   MemberRecord,
   OrderStatus,
+  OverviewMetrics,
+  OverviewPrecomputedBundle,
   RestockOrderRecord,
   RestockPriority,
   SignageBoard,
+  StoreHeatmapRow,
   StoreId,
   StoreProfile,
+  StoreSummaryRow,
+  StoreThroughputForecastResult,
+  StoreThroughputTrendResult,
+  ThroughputForecastPoint,
 } from '../types/admin';
 
 interface OverviewViewProps {
@@ -78,9 +74,13 @@ interface OverviewViewProps {
   dishes: AdminDish[];
   orders: AdminOrder[];
   yesterdayOrders?: AdminOrder[];
+  precomputedBundle?: OverviewPrecomputedBundle;
   precomputedHeatmapRows?: StoreHeatmapRow[];
   precomputedOverviewMetrics?: OverviewMetrics;
   precomputedStoreSummaries?: StoreSummaryRow[];
+  trendMetric?: 'portions' | 'orders';
+  onChangeTrendMetric?: (metric: 'portions' | 'orders') => void;
+  onRequestFullOverviewBundle?: () => void;
   members: MemberRecord[];
   signageBoards: SignageBoard[];
   collabTasks: CollabTask[];
@@ -116,7 +116,59 @@ const STATUS_TEXT_CLASS: Record<OrderStatus, string> = {
 
 const EMPTY_SPEECH_VOICES: SpeechVoiceDescriptor[] = [];
 const EMPTY_RESTOCK_ORDERS: RestockOrderRecord[] = [];
-const EMPTY_ORDERS: AdminOrder[] = [];
+const EMPTY_HEATMAP_ROWS: StoreHeatmapRow[] = [];
+const EMPTY_STORE_SUMMARIES: StoreSummaryRow[] = [];
+const EMPTY_OVERVIEW_METRICS: OverviewMetrics = {
+  totalRevenue: 0,
+  validOrderCount: 0,
+  pendingKitchenCount: 0,
+  avgOrderValue: 0,
+  totalDishCount: 0,
+  soldOutDishCount: 0,
+  memberCount: 0,
+  totalStoredBalance: 0,
+  activeSaltPassCount: 0,
+};
+const EMPTY_THROUGHPUT_TREND: StoreThroughputTrendResult = {
+  metric: 'portions',
+  points: [],
+  series: [],
+  peakTimeLabel: '12:00',
+  peakTimeValue: 0,
+  totalValue: 0,
+};
+const EMPTY_THROUGHPUT_FORECAST: StoreThroughputForecastResult = {
+  scopeStoreId: 'all',
+  scopeLabel: '全部门店',
+  metric: 'portions',
+  anchorHour: 12,
+  anchorTimeLabel: '12:00',
+  horizonLabel: '13:00–16:00',
+  points: [],
+  forecast4hTotal: 0,
+  peakForecastTime: '18:00',
+  peakForecastValue: 0,
+  momentumPct: 0,
+  historicalVolatilityPct: 0,
+  highUncertaintyTimes: [],
+  lastWeekTotal: 0,
+  lastYearTotal: 0,
+  vsLastWeekPct: 0,
+  vsLastYearPct: 0,
+  prepTargets: [],
+  prepSummary: '',
+};
+const EMPTY_AI_STOCKING_PLAN: AiStockingPlanResult = {
+  scopeStoreId: 'all',
+  scopeLabel: '全部门店',
+  horizonLabel: '未来4h',
+  peakTimeLabel: '18:00',
+  peakVolume: 0,
+  totalPredictedPortions: 0,
+  totalRestockPortions: 0,
+  estimatedTotalCost: 0,
+  storePlans: [],
+};
 
 const RESTOCK_PRIORITY_BADGE: Record<RestockPriority, string> = {
   P1: 'bg-[#B53226] text-[#FAF7F2]',
@@ -313,13 +365,14 @@ const ForecastHoverTooltip: React.FC<ForecastTooltipProps> = ({
 
 export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
   stores,
-  dishes,
   orders,
-  yesterdayOrders = EMPTY_ORDERS,
+  precomputedBundle,
   precomputedHeatmapRows,
   precomputedOverviewMetrics,
   precomputedStoreSummaries,
-  members,
+  trendMetric: controlledTrendMetric,
+  onChangeTrendMetric,
+  onRequestFullOverviewBundle,
   signageBoards,
   collabTasks,
   restockOrders = EMPTY_RESTOCK_ORDERS,
@@ -343,7 +396,15 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
   onNavigate,
   onAdvanceOrder,
 }) => {
-  const [trendMetric, setTrendMetric] = useState<'portions' | 'orders'>('portions');
+  const [localTrendMetric, setLocalTrendMetric] = useState<'portions' | 'orders'>('portions');
+  const trendMetric = controlledTrendMetric ?? localTrendMetric;
+  const handleChangeTrendMetric = useCallback(
+    (nextMetric: 'portions' | 'orders') => {
+      setLocalTrendMetric(nextMetric);
+      onChangeTrendMetric?.(nextMetric);
+    },
+    [onChangeTrendMetric],
+  );
   const [compareMode, setCompareMode] = useState(false);
   const [voiceSettingsOpen, setVoiceSettingsOpen] = useState(false);
   const [copiedRestockId, setCopiedRestockId] = useState<string | null>(null);
@@ -376,52 +437,20 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
     () => resolveSpeechSynthesisConfig(voicePresetId, selectedVoiceURI, speechVoices),
     [voicePresetId, selectedVoiceURI, speechVoices],
   );
-  const metrics = useMemo(
-    () =>
-      precomputedOverviewMetrics ?? computeOverviewMetrics(dishes, orders, members, storeFilter),
-    [precomputedOverviewMetrics, dishes, orders, members, storeFilter],
-  );
-  const storeRows = useMemo(
-    () => precomputedStoreSummaries ?? computeStoreSummaries(stores, dishes, orders),
-    [precomputedStoreSummaries, stores, dishes, orders],
-  );
-  const heatmapRows = useMemo(
-    () => precomputedHeatmapRows ?? computeStoreHeatmap(stores, orders, overloadThresholdPct),
-    [precomputedHeatmapRows, stores, orders, overloadThresholdPct],
-  );
+  const metrics =
+    precomputedOverviewMetrics ?? precomputedBundle?.overviewMetrics ?? EMPTY_OVERVIEW_METRICS;
+  const storeRows =
+    precomputedStoreSummaries ?? precomputedBundle?.storeSummaries ?? EMPTY_STORE_SUMMARIES;
+  const heatmapRows =
+    precomputedHeatmapRows ?? precomputedBundle?.heatmapRows ?? EMPTY_HEATMAP_ROWS;
   const overloadRows = useMemo(
     () => heatmapRows.filter((r) => r.busyLevel === 'overload'),
     [heatmapRows],
   );
-  const throughputTrend = useMemo(
-    () => computeStoreThroughputTrend(stores, orders, storeFilter, trendMetric),
-    [stores, orders, storeFilter, trendMetric],
-  );
-  const throughputComparison = useMemo(() => {
-    if (!compareMode) return null;
-    return computeStoreThroughputComparison(
-      stores,
-      orders,
-      yesterdayOrders,
-      storeFilter,
-      trendMetric,
-    );
-  }, [compareMode, stores, orders, yesterdayOrders, storeFilter, trendMetric]);
-  const throughputForecast = useMemo(
-    () =>
-      computeThroughputForecast(
-        stores,
-        orders,
-        yesterdayOrders,
-        storeFilter,
-        trendMetric,
-      ),
-    [stores, orders, yesterdayOrders, storeFilter, trendMetric],
-  );
-  const aiStockingPlan = useMemo(
-    () => computeAiStockingPlan(stores, dishes, orders, yesterdayOrders, storeFilter),
-    [stores, dishes, orders, yesterdayOrders, storeFilter],
-  );
+  const throughputTrend = precomputedBundle?.throughputTrend ?? EMPTY_THROUGHPUT_TREND;
+  const throughputComparison = compareMode ? (precomputedBundle?.throughputComparison ?? null) : null;
+  const throughputForecast = precomputedBundle?.throughputForecast ?? EMPTY_THROUGHPUT_FORECAST;
+  const aiStockingPlan = precomputedBundle?.aiStockingPlan ?? EMPTY_AI_STOCKING_PLAN;
   const selectedCalcContext = useMemo(() => {
     if (!selectedCalcTarget) return null;
     const storePlan = aiStockingPlan.storePlans.find(
@@ -438,24 +467,14 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
   );
   const selectedSlotDispatch = useMemo(() => {
     if (selectedForecastHour === null) return null;
-    return computeForecastSlotDispatchPlan(
-      stores,
-      orders,
-      yesterdayOrders,
-      selectedForecastHour,
-      storeFilter,
-      overloadThresholdPct,
-      throughputForecast.anchorHour,
-    );
-  }, [
-    stores,
-    orders,
-    yesterdayOrders,
-    selectedForecastHour,
-    storeFilter,
-    overloadThresholdPct,
-    throughputForecast.anchorHour,
-  ]);
+    return precomputedBundle?.forecastSlotDispatch?.[selectedForecastHour] ?? null;
+  }, [precomputedBundle?.forecastSlotDispatch, selectedForecastHour]);
+
+  useEffect(() => {
+    if (selectedForecastHour !== null && !selectedSlotDispatch && onRequestFullOverviewBundle) {
+      onRequestFullOverviewBundle();
+    }
+  }, [selectedForecastHour, selectedSlotDispatch, onRequestFullOverviewBundle]);
   const linkedAnomalyStoreIdSet = useMemo(
     () => new Set<StoreId>(selectedSlotDispatch?.linkedAnomalyStoreIds ?? []),
     [selectedSlotDispatch],
@@ -1792,7 +1811,7 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
               <button
                 type="button"
                 aria-pressed={trendMetric === 'portions'}
-                onClick={() => setTrendMetric('portions')}
+                onClick={() => handleChangeTrendMetric('portions')}
                 className={`px-3 py-1 rounded-full text-xs font-serif-sc font-bold transition ${
                   trendMetric === 'portions'
                     ? 'bg-[#1A1715] text-[#FAF7F2] shadow-2xs'
@@ -1804,7 +1823,7 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
               <button
                 type="button"
                 aria-pressed={trendMetric === 'orders'}
-                onClick={() => setTrendMetric('orders')}
+                onClick={() => handleChangeTrendMetric('orders')}
                 className={`px-3 py-1 rounded-full text-xs font-serif-sc font-bold transition ${
                   trendMetric === 'orders'
                     ? 'bg-[#1A1715] text-[#FAF7F2] shadow-2xs'

@@ -13,15 +13,22 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import { CATEGORY_LABELS, computeDishSalesTrends } from '../lib/adminLogic';
-import type { AdminDish, AdminOrder, DishCategory, StoreId, StoreProfile } from '../types/admin';
+import { CATEGORY_LABELS } from '../lib/adminLogic';
+import type {
+  AdminDish,
+  AdminOrder,
+  DishCategory,
+  DishSalesTrend,
+  StoreId,
+  StoreProfile,
+} from '../types/admin';
 
-import type { DishSalesTrend } from '../lib/adminLogic';
+const EMPTY_SALES_TRENDS: Record<string, DishSalesTrend> = {};
 
 interface DishesViewProps {
   stores: StoreProfile[];
   dishes: AdminDish[];
-  orders: AdminOrder[];
+  orders?: AdminOrder[];
   precomputedSalesTrends?: Record<string, DishSalesTrend>;
   storeFilter: StoreId | 'all';
   onSelectStore: (storeId: StoreId | 'all') => void;
@@ -164,7 +171,6 @@ const Sparkline: React.FC<{
 export const DishesView: React.FC<DishesViewProps> = React.memo(({
   stores,
   dishes,
-  orders,
   precomputedSalesTrends,
   storeFilter,
   onSelectStore,
@@ -421,10 +427,7 @@ export const DishesView: React.FC<DishesViewProps> = React.memo(({
     } as Record<'all' | DishCategory, number>;
   }, [dishes, storeFilter]);
 
-  const salesTrends = useMemo(
-    () => precomputedSalesTrends ?? computeDishSalesTrends(dishes, orders, storeFilter),
-    [precomputedSalesTrends, dishes, orders, storeFilter],
-  );
+  const salesTrends = precomputedSalesTrends ?? EMPTY_SALES_TRENDS;
 
   const dishCountByStore = useMemo(() => {
     const counts = new Map<StoreId, number>();
