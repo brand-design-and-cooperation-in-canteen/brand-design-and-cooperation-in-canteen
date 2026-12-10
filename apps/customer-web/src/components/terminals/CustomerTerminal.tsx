@@ -26,6 +26,9 @@ import { AccountModal, type AccountModalTab } from "@/components/terminals/Accou
 import { HomeView } from "@/components/terminals/HomeView"
 import { MemberCenterView, type MemberCenterTab } from "@/components/terminals/MemberCenterView"
 import { OrdersView } from "@/components/terminals/OrdersView"
+import { KitchenHistory } from "@/components/terminals/KitchenHistory"
+import { LiveCheckout, type CheckoutDraft } from "@/components/terminals/LiveCheckout"
+import { liveOrders, savedAttempts } from "@/lib/customerOrders"
 import { ProfileView } from "@/components/terminals/ProfileView"
 import { ServiceHalfSheet, type ServiceSheetType } from "@/components/terminals/ServiceHalfSheet"
 import {
@@ -52,6 +55,11 @@ const DIETARY_CHIPS = [
 ] as const
 
 export function CustomerTerminal() {
+  const { member } = useStore()
+  return <CustomerSession key={liveOrders ? member.id : "demo"} />
+}
+
+function CustomerSession() {
   const {
     currentStore,
     setStoreId,
@@ -59,6 +67,7 @@ export function CustomerTerminal() {
     setDiningMode,
     notice,
     lastReceipt,
+    isLoggedIn,
     member,
     memberTier,
     availableCoupons,
@@ -66,6 +75,7 @@ export function CustomerTerminal() {
     setSelectedCouponId,
     submitOrder,
     clearNotice,
+    showNotice,
     clearReceipt,
   } = useStore()
   const { config } = useCms()
@@ -93,7 +103,43 @@ export function CustomerTerminal() {
   const [qrModalOpen, setQrModalOpen] = useState(false)
   const [serviceSheet, setServiceSheet] = useState<ServiceSheetType | null>(null)
   const [accountModalTab, setAccountModalTab] = useState<AccountModalTab | null>(null)
-  const [cart, setCart] = useState<CartEntry[]>([])
+  const [checkout, setCheckout] = useState<CheckoutDraft | null>(null)
+  const [menuVersion, setMenuVersion] = useState(0)
+  const [catalog, setCatalog] = useState<{storeId: string; dishes: CmsDish[]} | null>(null)
+  const [menuError, setMenuError] = useState("")
+  const [cart, setCart] = useState<CartEntry[]>(() => {
+    if (!liveOrders) return []
+    try {
+      const submitted = new Set(savedAttempts(member.id).filter(item => item.order).flatMap(item => item.entries.map(entry => entry.uid)))
+      const stored: CartEntry[] = JSON.parse(sessionStorage.getItem("hsl_cart_v1/" + member.id) || "[]")
+      return stored.filter(entry => !submitted.has(entry.uid))
+    } catch { return [] }
+  })
+  useEffect(() => {
+    if (liveOrders) {
+      try { sessionStorage.setItem("hsl_cart_v1/" + member.id, JSON.stringify(cart)) } catch { /* The pending order is persisted separately. */ }
+    }
+  }, [cart, member.id])
+  useEffect(() => {
+    if (!liveOrders) return
+    const ctrl = new AbortController()
+    setMenuError("")
+    setCatalog(null)
+    async function load() {
+      try {
+        const response = await fetch("/api/customer/menu?storeId=" + encodeURIComponent(currentStore.id), {
+          cache: "no-store", signal: AbortSignal.any([ctrl.signal, AbortSignal.timeout(12000)]),
+        })
+        if (!response.ok) throw new Error()
+        const { dishes } = await response.json() as { dishes: (CmsDish & { available: boolean })[] }
+        const available = dishes.filter(dish => dish.available && dish.storeId === currentStore.id)
+
+        if (!ctrl.signal.aborted) setCatalog({ storeId: currentStore.id, dishes: available })
+      } catch { if (!ctrl.signal.aborted) setMenuError("门店菜单暂时无法加载。") }
+    }
+    void load()
+    return () => ctrl.abort()
+  }, [currentStore.id, menuVersion])
   const [removingUid, setRemovingUid] = useState<string | null>(null)
   const [cartSheetOpen, setCartSheetOpen] = useState(false)
   const [drawerDish, setDrawerDish] = useState<CmsDish | null>(null)
@@ -136,8 +182,18 @@ export function CustomerTerminal() {
   }, [accountModalTab, serviceSheet, drawerDish, cartSheetOpen, storeSheetOpen, qrModalOpen, lastReceipt, clearReceipt])
 
   const storeDishes = useMemo(
-    () => config.dishes.filter((d) => d.storeId === currentStore.id && !d.hidden),
-    [config.dishes, currentStore.id]
+    () => {
+      const edited = config.dishes.filter(dish => dish.storeId === currentStore.id)
+      if (!liveOrders) return edited.filter(dish => !dish.hidden)
+      if (catalog?.storeId !== currentStore.id) return []
+      const presentation = new Map(edited.map(dish => [dish.id, dish]))
+      return catalog.dishes.filter(dish => !presentation.get(dish.id)?.hidden).map(dish => {
+        const local = presentation.get(dish.id)
+        return { ...dish, category: local?.category ?? dish.category,
+          inkImg: local?.inkImg || "/assets/ink-enso.png" }
+      })
+    },
+    [config.dishes, currentStore.id, catalog]
   )
 
   const dynamicCategories = useMemo(
@@ -245,8 +301,8 @@ export function CustomerTerminal() {
     [availableCoupons, cartTotal]
   )
   const activeCoupon = eligibleCoupons.find((c) => c.id === selectedCouponId) ?? null
-  const discountedTotal = Math.round(cartTotal * memberTier.discount)
-  const couponDiscount = activeCoupon && activeCoupon.type === "cash" ? activeCoupon.amount : 0
+  const discountedTotal = liveOrders ? cartTotal : Math.round(cartTotal * memberTier.discount)
+  const couponDiscount = !liveOrders && activeCoupon?.type === "cash" ? activeCoupon.amount : 0
   const finalPayTotal = storeCart.length > 0 ? Math.max(0, discountedTotal - couponDiscount) : 0
   const totalSaved = Math.max(0, cartTotal - finalPayTotal)
   const canUseBalance = member.balance >= finalPayTotal && finalPayTotal > 0
@@ -315,6 +371,7 @@ export function CustomerTerminal() {
       ...prev,
       {
         uid: `cart-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        dishId: drawerDish.id,
         storeId: currentStore.id,
         name: drawerDish.name,
         photo: drawerDish.photo,
@@ -341,6 +398,26 @@ export function CustomerTerminal() {
       if (storeDishes[0]) setDrawerDish(storeDishes[0])
       return
     }
+    if (liveOrders) {
+      if (!catalog || catalog.storeId !== currentStore.id) {
+        showNotice("请先加载门店菜单。")
+        return
+      }
+      const unavailable = storeCart.find(entry => !storeDishes.some(dish => dish.id === entry.dishId))
+      if (unavailable) {
+        showNotice(`请先移除已下架的「${unavailable.name}」。`)
+        return
+      }
+      const prices = new Map(storeDishes.map(dish => [dish.id, dish.price]))
+      if (storeCart.some(entry => entry.price !== prices.get(entry.dishId))) {
+        setCart(previous => previous.map(entry => entry.storeId === currentStore.id ? { ...entry, price: prices.get(entry.dishId) ?? entry.price } : entry))
+        showNotice("门店已调价，托盘金额已更新，请核对后再次呈单。")
+        return
+      }
+      setCartSheetOpen(false)
+      setCheckout({ storeId: currentStore.id, diningType: diningMode, entries: [...storeCart] })
+      return
+    }
     setSubmitting(true)
     setCartSheetOpen(false)
     const snapshot = [...storeCart]
@@ -358,6 +435,25 @@ export function CustomerTerminal() {
   return (
     <div className="w-full h-[100dvh] max-w-[430px] sm:max-w-none mx-auto bg-[#F7F3EB] text-[#1A1715] relative flex flex-col overflow-hidden">
       {/* Floating Auto-Fade Toast Banner (fades at 0.5s, gone at 1.0s) */}
+      {liveOrders && <LiveCheckout owner={member.id} guestName={isLoggedIn ? member.name : "访客"}
+        draft={checkout} onClose={() => setCheckout(null)} onHistory={() => setSubView("orders")}
+        onConfirmed={attempt => {
+          const submitted = new Set(attempt.entries.map(entry => entry.uid))
+          setCart(previous => previous.filter(entry => !submitted.has(entry.uid)))
+        }}
+        onRejected={attempt => {
+          setCart(previous => [...previous, ...attempt.entries.filter(entry => !previous.some(item => item.uid === entry.uid))])
+          setStoreId(attempt.body.storeId)
+          setDiningMode(attempt.body.diningType)
+          setSubView("menu")
+          setCheckout(null)
+          setMenuVersion(version => version + 1)
+        }} />}
+      {liveOrders && subView === "menu" && (menuError || !storeDishes.length) &&
+        <div role="status" className="px-4 py-2 bg-[#FAF6EE] text-sm">
+          {menuError || (catalog ? "门店暂无在售菜品。" : "正在加载门店菜单…")}
+          {(menuError || catalog) && <button className="ml-2 underline" onClick={() => setMenuVersion(version => version + 1)}>刷新菜单</button>}
+        </div>}
       {notice && (
         <div
           role="status"
@@ -789,7 +885,7 @@ export function CustomerTerminal() {
                 </div>
 
                 <div className="p-4 border-t border-[#E5DCCB] bg-[#FAF6EE] space-y-2.5">
-                  {memberControls && (
+                  {!liveOrders && memberControls && (
                     <div className="space-y-1.5 text-[11px] pb-2 border-b border-[#EFE8D8]">
                       {memberControls}
                     </div>
@@ -797,10 +893,10 @@ export function CustomerTerminal() {
 
                   <div className="flex items-center justify-between">
                     <div>
-                      <span className="text-xs font-serif text-[#6E6050]">实付</span>
+                      <span className="text-xs font-serif text-[#6E6050]">{liveOrders ? "到店应付" : "实付"}</span>
                       {storeCart.length > 0 && (
                         <div className="text-[10px] text-[#8E6D3B]">
-                          {demoCartNote}
+                          {liveOrders ? "门店原价 · 到店结算" : demoCartNote}
                         </div>
                       )}
                     </div>
@@ -871,7 +967,7 @@ export function CustomerTerminal() {
         )}
 
         {/* ==================== PAGE 3: 订单列表 ==================== */}
-        {subView === "orders" && <OrdersView />}
+        {subView === "orders" && (liveOrders ? <KitchenHistory owner={member.id} /> : <OrdersView />)}
 
         {/* ==================== PAGE 4: 我的（盐引会员） ==================== */}
         {subView === "vip" && (
@@ -1010,7 +1106,7 @@ export function CustomerTerminal() {
                 <span className="text-[11px] font-mono tabular-nums text-[#8E6D3B]">NO. HSL-8809-2026</span>
               </div>
               <p className="text-[11px] text-[#786D61]">
-                向侍者出示此码即可自动积分、核销礼券或同步当前桌台（{currentStore.shortName}）
+                {liveOrders ? "此码用于会员功能演示。门店订单请扫描桌牌上的点餐链接或在呈单时填写桌号。" : `向侍者出示此码即可自动积分、核销礼券或同步当前桌台（${currentStore.shortName}）`}
               </p>
               <button
                 type="button"
@@ -1086,7 +1182,7 @@ export function CustomerTerminal() {
                   ))
                 )}
               </div>
-              {memberControls && (
+              {!liveOrders && memberControls && (
                 <div className="pt-2 border-t border-[#EFE8D8] space-y-1.5 text-[11px] relative z-10">
                   {memberControls}
                 </div>
@@ -1094,11 +1190,11 @@ export function CustomerTerminal() {
               <div className="pt-2 border-t border-[#E5DCCB] flex items-center justify-between relative z-10">
                 <div>
                   <div className="font-serif text-base font-bold">
-                    实付 <span className="font-mono tabular-nums text-[#B53226]">¥{finalPayTotal}</span>
+                    {liveOrders ? "到店应付" : "实付"} <span className="font-mono tabular-nums text-[#B53226]">¥{finalPayTotal}</span>
                   </div>
                   {storeCart.length > 0 && (
                     <div className="text-[10px] text-[#8E6D3B]">
-                      {demoCartNote}
+                      {liveOrders ? "门店原价 · 到店结算" : demoCartNote}
                     </div>
                   )}
                 </div>

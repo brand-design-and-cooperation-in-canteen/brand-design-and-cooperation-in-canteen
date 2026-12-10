@@ -6,6 +6,7 @@ export type { Dish, DishCategory, StoreId, StoreInfo }
 export { ALL_DISHES, STORES }
 
 export interface CartEntry {
+  dishId: string
   uid: string
   storeId: string
   name: string
@@ -485,6 +486,8 @@ const StoreContext = createContext<StoreContextValue | null>(null)
 export function StoreProvider({ children }: { children: React.ReactNode }) {
   const { config } = useCms()
   const [storeId, setStoreIdState] = useState<string>(() => {
+    const scanned = new URLSearchParams(location.search).get("storeId")
+    if (scanned && config.stores.some(store => store.id === scanned)) return scanned
     try {
       const saved = window.sessionStorage.getItem("heshiliu_entry_store")
       if (saved && config.stores.some((s) => s.id === saved)) return saved
