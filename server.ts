@@ -44,8 +44,11 @@ import {
   getSerializedOverviewViewAsync,
   getSerializedReadEndpointAsync,
   getSsrShellHtml,
+  getSerializedThinBootstrapAsync,
+  getThinBootstrapEtag,
   negotiateAcceptEncoding,
   persistDb,
+  queryPaginatedOrders,
   replaceByIdAt,
   resetDb,
   resetOrderSeqCounter,
@@ -496,8 +499,8 @@ function isActiveOrderStatus(status: OrderStatus): boolean {
 /**
  * Keeps active/pending kitchen orders intact while bounding total retained orders across long shifts.
  */
-function capOrdersList(orders: AdminOrder[]): AdminOrder[] {
-  if (orders.length <= MAX_ORDERS_RETAINED) return orders;
+function capOrdersList(orders: AdminOrder[]): { orders: AdminOrder[]; evictedOrderIds: string[] } {
+  if (orders.length <= MAX_ORDERS_RETAINED) return { orders, evictedOrderIds: [] };
   const active: AdminOrder[] = [];
   const terminal: AdminOrder[] = [];
   for (const o of orders) {
@@ -508,7 +511,8 @@ function capOrdersList(orders: AdminOrder[]): AdminOrder[] {
     }
   }
   const allowedTerminal = Math.max(0, MAX_ORDERS_RETAINED - active.length);
-  return [...active, ...terminal.slice(0, allowedTerminal)];
+  const evictedOrderIds = terminal.slice(allowedTerminal).map((o) => o.id);
+  return { orders: [...active, ...terminal.slice(0, allowedTerminal)], evictedOrderIds };
 }
 
 /**
@@ -519,7 +523,7 @@ function capOrdersList(orders: AdminOrder[]): AdminOrder[] {
 function prependOrderCapped(
   orders: readonly AdminOrder[],
   newOrder: AdminOrder,
-): { orders: AdminOrder[]; evictedId?: string } {
+): { orders: AdminOrder[]; evictedOrderIds: string[] } {
   const len = orders.length;
   if (len < MAX_ORDERS_RETAINED) {
     const next = new Array<AdminOrder>(len + 1);
@@ -527,7 +531,7 @@ function prependOrderCapped(
     for (let i = 0; i < len; i++) {
       next[i + 1] = orders[i];
     }
-    return { orders: next };
+    return { orders: next, evictedOrderIds: [] };
   }
   if (len === MAX_ORDERS_RETAINED) {
     let evictIdx = -1;
@@ -547,16 +551,16 @@ function prependOrderCapped(
       for (let i = evictIdx + 1; i < len; i++) {
         next[i] = orders[i];
       }
-      return { orders: next, evictedId };
+      return { orders: next, evictedOrderIds: [evictedId] };
     }
     const next = new Array<AdminOrder>(len + 1);
     next[0] = newOrder;
     for (let i = 0; i < len; i++) {
       next[i + 1] = orders[i];
     }
-    return { orders: next };
+    return { orders: next, evictedOrderIds: [] };
   }
-  return { orders: capOrdersList([newOrder, ...orders]) };
+  return capOrdersList([newOrder, ...orders]);
 }
 
 // --- Phase 1 Zero-Copy Coalesced SSE Hub Helpers ---
@@ -678,6 +682,7 @@ interface PendingSseBatch {
   singlePreformattedFrame: string | null;
   fullReset: boolean;
   ordersById: Map<string, AdminOrder>;
+  evictedOrderIds: Set<string>;
   dishesById: Map<string, AdminDish>;
   dishDeleteId: string | null;
   storeUpsert: StoreProfile | null;
@@ -701,6 +706,7 @@ function createPendingSseBatch(
     singlePreformattedFrame: preformattedFrame ?? null,
     fullReset: false,
     ordersById: new Map(),
+    evictedOrderIds: new Set(),
     dishesById: new Map(),
     dishDeleteId: null,
     storeUpsert: null,
@@ -734,13 +740,22 @@ function mergeEventIntoPendingBatch(batch: PendingSseBatch, meta: SseSnapshotEve
   }
 
   if (patch.orderUpsert) {
+    batch.evictedOrderIds.delete(patch.orderUpsert.id);
     batch.ordersById.set(patch.orderUpsert.id, patch.orderUpsert);
   }
   if (patch.ordersUpsert && patch.ordersUpsert.length > 0) {
     // Insert in reverse so reversing on materialize preserves newest-first order
     for (let i = patch.ordersUpsert.length - 1; i >= 0; i--) {
       const order = patch.ordersUpsert[i];
+      batch.evictedOrderIds.delete(order.id);
       batch.ordersById.set(order.id, order);
+    }
+  }
+  if (patch.evictedOrderIds && patch.evictedOrderIds.length > 0) {
+    for (let i = 0; i < patch.evictedOrderIds.length; i++) {
+      const evictedId = patch.evictedOrderIds[i];
+      batch.evictedOrderIds.add(evictedId);
+      batch.ordersById.delete(evictedId);
     }
   }
 
@@ -849,6 +864,9 @@ function materializePendingBatch(batch: PendingSseBatch): {
     patch.orderUpsert = batch.ordersById.values().next().value;
   } else if (batch.ordersById.size > 1) {
     patch.ordersUpsert = Array.from(batch.ordersById.values()).reverse();
+  }
+  if (batch.evictedOrderIds.size > 0) {
+    patch.evictedOrderIds = Array.from(batch.evictedOrderIds);
   }
   if (batch.memberUpsert) patch.memberUpsert = batch.memberUpsert;
   if (batch.signageUpsert) patch.signageUpsert = batch.signageUpsert;
@@ -1728,11 +1746,17 @@ async function startServer() {
     };
     draftOrder.prepMinutes = estimateOrderCriticalPathMinutes(draftOrder, db.dishes);
 
-    const { orders: nextOrders, evictedId } = prependOrderCapped(db.orders, draftOrder);
-    if (evictedId) {
-      knownOrderIds.delete(evictedId);
+    const { orders: nextOrders, evictedOrderIds } = prependOrderCapped(db.orders, draftOrder);
+    for (let i = 0; i < evictedOrderIds.length; i++) {
+      knownOrderIds.delete(evictedOrderIds[i]);
     }
-    persistDb({ ...db, orders: nextOrders }, { orderUpsert: draftOrder });
+    persistDb(
+      { ...db, orders: nextOrders },
+      {
+        orderUpsert: draftOrder,
+        ...(evictedOrderIds.length > 0 ? { evictedOrderIds } : {}),
+      },
+    );
     return { status: 201, payload: { order: draftOrder, totalCents, revision: getDbRevision() } };
   }
 
@@ -2518,13 +2542,14 @@ async function startServer() {
             : 'all';
         const rawThreshold = Number(params?.get('threshold') ?? DEFAULT_OVERLOAD_THRESHOLD_PCT);
         const threshold = Number.isFinite(rawThreshold) ? rawThreshold : DEFAULT_OVERLOAD_THRESHOLD_PCT;
-        const earlyEtag = getOverviewViewEtag(storeFilter, threshold);
+        const metric: 'portions' | 'orders' = params?.get('metric') === 'orders' ? 'orders' : 'portions';
+        const earlyEtag = getOverviewViewEtag(storeFilter, threshold, metric);
         if (matchesIfNoneMatch(req.headers['if-none-match'], earlyEtag)) {
           sendNotModified304(res, earlyEtag, 'no-cache', 'Accept-Encoding');
           return true;
         }
         const enc = negotiateAcceptEncoding(req.headers['accept-encoding']);
-        void getSerializedOverviewViewAsync(storeFilter, threshold, enc)
+        void getSerializedOverviewViewAsync(storeFilter, threshold, enc, metric)
           .then((payload) => {
             if (res.writableEnded || res.destroyed) return;
             sendRawFastResponse(req, res, {
@@ -2547,13 +2572,15 @@ async function startServer() {
       }
 
       if (pathname === '/api/v1/bootstrap') {
-        const earlyEtag = getBootstrapEtag();
+        const bootParams = qIdx !== -1 ? new URLSearchParams(rawUrl.slice(qIdx + 1)) : null;
+        const isThin = bootParams?.get('mode') === 'thin';
+        const earlyEtag = isThin ? getThinBootstrapEtag() : getBootstrapEtag();
         if (matchesIfNoneMatch(req.headers['if-none-match'], earlyEtag)) {
           sendNotModified304(res, earlyEtag, 'no-cache', 'Accept-Encoding');
           return true;
         }
         const enc = negotiateAcceptEncoding(req.headers['accept-encoding']);
-        void getSerializedBootstrapAsync(enc)
+        void (isThin ? getSerializedThinBootstrapAsync(enc) : getSerializedBootstrapAsync(enc))
           .then((payload) => {
             if (res.writableEnded || res.destroyed) return;
             sendRawFastResponse(req, res, {
@@ -2573,6 +2600,51 @@ async function startServer() {
             }
           });
         return true;
+      }
+
+      if (pathname === '/api/v1/orders' && qIdx !== -1) {
+        const ordersParams = new URLSearchParams(rawUrl.slice(qIdx + 1));
+        const isPaginated = ['limit', 'cursor', 'status', 'storeId', 'diningType', 'q'].some((key) =>
+          ordersParams.has(key),
+        );
+        if (isPaginated) {
+          const rawLimit = ordersParams.get('limit');
+          const result = queryPaginatedOrders({
+            storeId: ordersParams.get('storeId') ?? undefined,
+            status: ordersParams.get('status') ?? undefined,
+            diningType: ordersParams.get('diningType') ?? undefined,
+            q: ordersParams.get('q') ?? undefined,
+            limit: rawLimit === null ? undefined : Number(rawLimit),
+            cursor: ordersParams.get('cursor') ?? undefined,
+          });
+          const { token, revision } = getDbEtagState();
+          const normalizedQuery = [
+            ordersParams.get('storeId') ?? '',
+            ordersParams.get('status') ?? '',
+            ordersParams.get('diningType') ?? '',
+            ordersParams.get('q') ?? '',
+            rawLimit ?? '',
+            ordersParams.get('cursor') ?? '',
+          ].join('|');
+          const pageEtag = `W/"${token}-orders-page-${revision}-${crypto
+            .createHash('sha256')
+            .update(normalizedQuery, 'utf-8')
+            .digest('hex')
+            .slice(0, 12)}"`;
+          if (matchesIfNoneMatch(req.headers['if-none-match'], pageEtag)) {
+            sendNotModified304(res, pageEtag, 'no-cache', 'Accept-Encoding');
+            return true;
+          }
+          sendRawFastResponse(req, res, {
+            contentType: 'application/json; charset=utf-8',
+            body: Buffer.from(JSON.stringify(result), 'utf-8'),
+            encoding: 'identity',
+            etag: pageEtag,
+            cacheControl: 'no-cache',
+            isHead,
+          });
+          return true;
+        }
       }
 
       let endpointKind: ReadEndpointKind | null = null;

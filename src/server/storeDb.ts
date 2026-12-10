@@ -10,7 +10,9 @@ import {
   clampOverloadThresholdPct,
   createIncrementalAnalyticsState,
   DEFAULT_OVERLOAD_THRESHOLD_PCT,
+  projectCompleteOverviewBundle,
   projectIncrementalDishSalesTrends,
+  projectIncrementalOrderStatusDistribution,
   projectIncrementalOverviewMetrics,
   projectIncrementalStoreHeatmap,
   projectIncrementalStoreSummaries,
@@ -22,11 +24,14 @@ import type {
   AdminSnapshot,
   CollabTask,
   MemberRecord,
+  OrderStatus,
+  PaginatedOrdersResponse,
   SignageBoard,
   SnapshotDeltaPatch,
   SseSnapshotEvent,
   StoreId,
   StoreProfile,
+  ThinAdminBootstrap,
 } from '../types/admin.ts';
 
 const requireFromStoreDb = createRequire(import.meta.url);
@@ -227,13 +232,16 @@ interface SerializedEndpointEntry {
   domainRev: number;
   snapshotRev: number;
   etag: string;
-  jsonString: string;
+  // Only the encoded Buffer is retained; the transient JSON string used to build it is released
+  // so large snapshots never hold duplicate string+Buffer copies in memory.
   jsonBuffer: Buffer;
   gzipBuffer: Buffer | null;
   brBuffer: Buffer | null;
   gzipPromise: Promise<Buffer> | null;
   brPromise: Promise<Buffer> | null;
 }
+
+const MAX_ENDPOINT_CACHE_ENTRIES = 64;
 
 const domainRevs = {
   bootstrap: 1,
@@ -440,6 +448,7 @@ function ensureIncrementalState(loaded: AdminSnapshot): IncrementalAnalyticsStat
 function invalidateDerivedCaches(patch?: SnapshotDeltaPatch): void {
   domainRevs.bootstrap = currentRevision;
   endpointCache.delete('bootstrap');
+  endpointCache.delete('bootstrap-thin');
   bootstrapInlineScriptCache = null;
 
   if (!patch || patch.fullReset) {
@@ -483,7 +492,11 @@ function invalidateDerivedCaches(patch?: SnapshotDeltaPatch): void {
     overviewTouched = true;
   }
 
-  if (patch.orderUpsert || (patch.ordersUpsert && patch.ordersUpsert.length > 0)) {
+  if (
+    patch.orderUpsert ||
+    (patch.ordersUpsert && patch.ordersUpsert.length > 0) ||
+    (patch.evictedOrderIds && patch.evictedOrderIds.length > 0)
+  ) {
     domainRevs.orders = currentRevision;
     endpointCache.delete('orders');
     overviewTouched = true;
@@ -1383,6 +1396,12 @@ function replayWalEntriesSync(base: AdminSnapshot): {
           ordersIdx ??= new IndexedCollection(base.orders);
           ordersIdx.upsertBatch(patch.ordersUpsert);
         }
+        if (patch.evictedOrderIds && patch.evictedOrderIds.length > 0) {
+          ordersIdx ??= new IndexedCollection(base.orders);
+          for (let i = 0; i < patch.evictedOrderIds.length; i++) {
+            ordersIdx.deleteById(patch.evictedOrderIds[i]);
+          }
+        }
         if (patch.memberUpsert) {
           membersIdx ??= new IndexedCollection(base.members);
           membersIdx.upsert(patch.memberUpsert);
@@ -1630,6 +1649,15 @@ export function persistDb(next: AdminSnapshot, patch?: SnapshotDeltaPatch): void
   memoryDb = stamped;
   invalidateDerivedCaches(patch);
 
+  // Pre-warm the thin SSR bootstrap (and SSR shell) at write time so the first post-write
+  // GET / serves from already-serialized buffers instead of paying bundle projection cold.
+  try {
+    getBootstrapInlineScript();
+    getSsrShellHtml();
+  } catch {
+    // Pre-warm is best-effort only; GET / rebuilds lazily on demand if this ever fails.
+  }
+
   // Pre-warm per-order JSON fragment cache in O(1) so subsequent compactions & reads never re-stringify unchanged orders
   if (patch?.orderUpsert) {
     stringifyItemCached(patch.orderUpsert);
@@ -1684,20 +1712,25 @@ function getOrBuildEndpointEntry(
 ): SerializedEndpointEntry {
   let entry = endpointCache.get(cacheKey);
   if (!entry || entry.domainRev !== domainRev || entry.etag !== etag) {
-    const jsonString = buildJsonString();
-    const jsonBuffer = Buffer.from(jsonString, 'utf-8');
+    const jsonBuffer = Buffer.from(buildJsonString(), 'utf-8');
     entry = {
       domainRev,
       snapshotRev: currentRevision,
       etag,
-      jsonString,
       jsonBuffer,
       gzipBuffer: null,
       brBuffer: null,
       gzipPromise: null,
       brPromise: null,
     };
-    endpointCache.set(cacheKey, entry);
+  }
+  // Refresh LRU order, then cap total entries so parameterized queries cannot grow the cache unboundedly
+  endpointCache.delete(cacheKey);
+  endpointCache.set(cacheKey, entry);
+  while (endpointCache.size > MAX_ENDPOINT_CACHE_ENTRIES) {
+    const oldestKey = endpointCache.keys().next().value;
+    if (oldestKey === undefined || oldestKey === cacheKey) break;
+    endpointCache.delete(oldestKey);
   }
   return entry;
 }
@@ -1806,10 +1839,12 @@ export function getBootstrapEtag(): string {
 export function getOverviewViewEtag(
   storeFilter: StoreId | 'all',
   overloadThresholdPct: number,
+  metric: 'portions' | 'orders' = 'portions',
 ): string {
   ensureLoaded();
   const clampedThreshold = clampOverloadThresholdPct(overloadThresholdPct);
-  return `W/"${dbInstanceToken}-ov-${domainRevs.overview}-${storeFilter}-${clampedThreshold}"`;
+  const metricSuffix = metric === 'orders' ? '-orders' : '';
+  return `W/"${dbInstanceToken}-ov-${domainRevs.overview}-${storeFilter}-${clampedThreshold}${metricSuffix}"`;
 }
 
 function resolveReadEndpointMeta(
@@ -1896,14 +1931,109 @@ export async function getSerializedBootstrapAsync(
   return encodeEntryAsync(entry, acceptEncoding);
 }
 
+const VALID_STORE_IDS = new Set<StoreId>([
+  'zigong-yan',
+  'wenjiang-yazhouwan',
+  'wenjiang-yuanzi',
+  'wenjiang-shiliujing',
+  'zigong-shiliujing',
+]);
+
+const ACTIVE_ORDER_STATUSES = new Set<OrderStatus>(['待接单', '炒制中', '待取餐']);
+const VALID_ORDER_STATUSES = new Set<OrderStatus>([
+  '待接单',
+  '炒制中',
+  '待取餐',
+  '已完成',
+  '已取消',
+]);
+
 /**
- * Server-side O(1) Materialized Overview Projection (< 4 KB raw / < 1.2 KB br):
- * Directly projected from the wired IncrementalAnalyticsState without scanning orders.
+ * Builds the thin SSR bootstrap: no dishes (deferred to /api/v1/dishes), no yesterdayOrders,
+ * no 2,000-order dump — only active orders (topped up with newest terminal orders to 30)
+ * plus the fully precomputed 'all' overview bundle.
+ */
+function buildThinBootstrap(loaded: AdminSnapshot): ThinAdminBootstrap {
+  const inc = ensureIncrementalState(loaded);
+  const orders = loaded.orders ?? [];
+
+  const selectedIds = new Set<string>();
+  for (let i = 0; i < orders.length; i++) {
+    if (ACTIVE_ORDER_STATUSES.has(orders[i].status)) {
+      selectedIds.add(orders[i].id);
+    }
+  }
+  if (selectedIds.size < 30 && orders.length >= 30) {
+    for (let i = 0; i < orders.length && selectedIds.size < 30; i++) {
+      if (!ACTIVE_ORDER_STATUSES.has(orders[i].status)) {
+        selectedIds.add(orders[i].id);
+      }
+    }
+  }
+  const activeOrders = orders.filter((o) => selectedIds.has(o.id));
+
+  return {
+    revision: currentRevision,
+    serverNow: loaded.serverNow || new Date().toISOString(),
+    stores: loaded.stores,
+    dishes: [],
+    dishesDeferred: true,
+    members: loaded.members,
+    signageBoards: loaded.signageBoards,
+    collabTasks: loaded.collabTasks,
+    restockOrders: loaded.restockOrders ?? [],
+    staffDispatches: loaded.staffDispatches ?? [],
+    themeSpec: loaded.themeSpec,
+    activeOrders,
+    ordersTotalCount: orders.length,
+    ordersHasMore: activeOrders.length < orders.length,
+    ordersNextCursor: activeOrders.length < orders.length ? String(activeOrders.length) : null,
+    precomputedAll: projectCompleteOverviewBundle(inc, loaded, 'all', Date.now(), DEFAULT_OVERLOAD_THRESHOLD_PCT, 'portions', {
+      includeDishSalesTrends: false,
+      forecastSlotHours: [],
+    }),
+  };
+}
+
+export function getThinBootstrapEtag(): string {
+  ensureLoaded();
+  return `W/"${dbInstanceToken}-thin-${currentRevision}"`;
+}
+
+function ensureThinBootstrapEntry(): SerializedEndpointEntry {
+  const loaded = ensureLoaded();
+  return getOrBuildEndpointEntry(
+    'bootstrap-thin',
+    currentRevision,
+    `W/"${dbInstanceToken}-thin-${currentRevision}"`,
+    () => JSON.stringify(buildThinBootstrap(loaded)),
+  );
+}
+
+export async function getSerializedThinBootstrapAsync(
+  acceptEncoding: PrecompressedEncoding,
+): Promise<{
+  etag: string;
+  revision: number;
+  body: Buffer;
+  encoding: PrecompressedEncoding;
+}> {
+  const entry = ensureThinBootstrapEntry();
+  return encodeEntryAsync(entry, acceptEncoding);
+}
+
+/**
+ * Server-side Materialized Overview Projection.
+ * - Explicit `metric` ('portions' | 'orders', as always passed by the HTTP route):
+ *   returns the full OverviewPrecomputedBundle from projectCompleteOverviewBundle.
+ * - Omitted `metric` (legacy direct callers): keeps the compact projection shape
+ *   (< 4 KB br) that existing unit tests assert on.
  */
 export async function getSerializedOverviewViewAsync(
   storeFilter: StoreId | 'all',
   overloadThresholdPct: number,
   encoding: PrecompressedEncoding,
+  metric?: 'portions' | 'orders',
 ): Promise<{
   etag: string;
   revision: number;
@@ -1913,6 +2043,18 @@ export async function getSerializedOverviewViewAsync(
   const loaded = ensureLoaded();
   const inc = ensureIncrementalState(loaded);
   const clampedThreshold = clampOverloadThresholdPct(overloadThresholdPct);
+
+  if (metric !== undefined) {
+    const cacheKey = `overview:${storeFilter}:${clampedThreshold}:${metric}`;
+    const etag = getOverviewViewEtag(storeFilter, clampedThreshold, metric);
+    const entry = getOrBuildEndpointEntry(cacheKey, domainRevs.overview, etag, () =>
+      JSON.stringify(
+        projectCompleteOverviewBundle(inc, loaded, storeFilter, Date.now(), clampedThreshold, metric),
+      ),
+    );
+    return encodeEntryAsync(entry, encoding);
+  }
+
   const cacheKey = `overview:${storeFilter}:${clampedThreshold}`;
   const etag = `W/"${dbInstanceToken}-ov-${domainRevs.overview}-${storeFilter}-${clampedThreshold}"`;
 
@@ -1933,6 +2075,84 @@ export async function getSerializedOverviewViewAsync(
     });
   });
   return encodeEntryAsync(entry, encoding);
+}
+
+export function queryPaginatedOrders(params: {
+  storeId?: string;
+  status?: string;
+  diningType?: string;
+  q?: string;
+  limit?: number;
+  cursor?: string;
+}): PaginatedOrdersResponse {
+  const loaded = ensureLoaded();
+  const inc = ensureIncrementalState(loaded);
+
+  const storeFilter: StoreId | 'all' =
+    params.storeId === 'all' || (params.storeId !== undefined && VALID_STORE_IDS.has(params.storeId as StoreId))
+      ? (params.storeId as StoreId | 'all')
+      : 'all';
+
+  const statusParam = params.status;
+  const diningType =
+    params.diningType === '堂食' || params.diningType === '自提' ? params.diningType : undefined;
+  const q = (params.q ?? '').trim().toLowerCase();
+
+  const rawLimit = params.limit === undefined ? 30 : params.limit;
+  const limit = Number.isFinite(rawLimit) ? Math.min(100, Math.max(1, Math.floor(rawLimit))) : 30;
+
+  const rawCursor = params.cursor === undefined ? 0 : Number.parseInt(params.cursor, 10);
+  const cursor = Number.isFinite(rawCursor) && rawCursor > 0 ? rawCursor : 0;
+
+  const filtered = (loaded.orders ?? []).filter((order) => {
+    if (storeFilter !== 'all' && order.storeId !== storeFilter) return false;
+    if (statusParam === 'active') {
+      if (!ACTIVE_ORDER_STATUSES.has(order.status)) return false;
+    } else if (statusParam && statusParam !== 'all' && VALID_ORDER_STATUSES.has(statusParam as OrderStatus)) {
+      if (order.status !== statusParam) return false;
+    }
+    if (diningType !== undefined && order.diningType !== diningType) return false;
+    if (q.length > 0) {
+      const haystacks = [
+        order.id,
+        order.guestName,
+        order.tableOrCode,
+        order.storeName,
+        order.note ?? '',
+      ];
+      let matched = false;
+      for (let i = 0; i < haystacks.length; i++) {
+        if (haystacks[i].toLowerCase().includes(q)) {
+          matched = true;
+          break;
+        }
+      }
+      if (!matched) {
+        for (let i = 0; i < order.items.length; i++) {
+          if (order.items[i].name.toLowerCase().includes(q)) {
+            matched = true;
+            break;
+          }
+        }
+      }
+      if (!matched) return false;
+    }
+    return true;
+  });
+
+  const items = filtered.slice(cursor, cursor + limit);
+  const totalCount = filtered.length;
+  const hasMore = cursor + items.length < totalCount;
+
+  return {
+    revision: currentRevision,
+    serverNow: loaded.serverNow || new Date().toISOString(),
+    items,
+    totalCount,
+    hasMore,
+    nextCursor: hasMore ? String(cursor + items.length) : null,
+    distribution: projectIncrementalOrderStatusDistribution(inc, storeFilter),
+  };
 }
 
 export async function getSerializedReadEndpointAsync(
@@ -1962,9 +2182,9 @@ export async function getSerializedReadEndpointAsync(
       case 'dishes': {
         if (storeIdFilter && storeIdFilter !== 'all') {
           const list = loaded.dishes.filter((d) => d.storeId === storeIdFilter);
-          return JSON.stringify({ dishes: list });
+          return `{"dishes":${JSON.stringify(list)},"revision":${currentRevision}}`;
         }
-        return `{"dishes":${stringifyCollectionRef(loaded.dishes)}}`;
+        return `{"dishes":${stringifyCollectionRef(loaded.dishes)},"revision":${currentRevision}}`;
       }
     }
   });
@@ -1997,9 +2217,10 @@ export function getSerializedReadEndpoint(
         return JSON.stringify(buildYanhuExportPayload(loaded));
       case 'dishes': {
         if (storeIdFilter && storeIdFilter !== 'all') {
-          return JSON.stringify({ dishes: loaded.dishes.filter((d) => d.storeId === storeIdFilter) });
+          const list = loaded.dishes.filter((d) => d.storeId === storeIdFilter);
+          return `{"dishes":${JSON.stringify(list)},"revision":${currentRevision}}`;
         }
-        return `{"dishes":${stringifyCollectionRef(loaded.dishes)}}`;
+        return `{"dishes":${stringifyCollectionRef(loaded.dishes)},"revision":${currentRevision}}`;
       }
     }
   });
@@ -2042,15 +2263,17 @@ export function getSsrShellHtml(): string {
 }
 
 /**
- * Emits an XSS-safe <script id="__HSL_BOOT__" type="application/json"> payload.
+ * Emits an XSS-safe <script id="__HSL_BOOT__" type="application/json"> payload carrying the
+ * ThinAdminBootstrap (dishes deferred, active orders + precomputed overview only).
  * Browsers skip JS AST parsing for type="application/json" and decode via fast native JSON.parse.
  */
 export function getBootstrapInlineScript(): string {
   if (bootstrapInlineScriptCache && bootstrapInlineScriptCache.revision === currentRevision) {
     return bootstrapInlineScriptCache.script;
   }
-  const entry = ensureBootstrapEntry();
-  const safeJson = entry.jsonString
+  const entry = ensureThinBootstrapEntry();
+  const safeJson = entry.jsonBuffer
+    .toString('utf-8')
     .replace(/</g, '\\u003c')
     .replace(/>/g, '\\u003e')
     .replace(/&/g, '\\u0026')
