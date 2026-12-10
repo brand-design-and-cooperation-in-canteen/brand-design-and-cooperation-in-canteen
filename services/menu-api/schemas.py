@@ -1,8 +1,8 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl, StringConstraints, model_validator
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, StringConstraints, field_validator, model_validator
 
 
 class Input(BaseModel):
@@ -110,6 +110,14 @@ class OrderView(Output):
     total_cents: int
     created_at: datetime
     items: list[ItemView]
+
+    @field_validator("created_at")
+    @classmethod
+    def created_at_utc(cls, value: datetime) -> datetime:
+        # SQLite's CURRENT_TIMESTAMP stores UTC without an offset.
+        if value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)
 
 
 class ErrorView(BaseModel):

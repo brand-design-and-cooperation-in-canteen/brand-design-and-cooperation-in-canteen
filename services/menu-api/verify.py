@@ -1,5 +1,6 @@
 """Run the API over HTTP with an isolated, disposable database."""
 import concurrent.futures
+from datetime import datetime, timedelta
 import json
 import os
 from pathlib import Path
@@ -57,6 +58,16 @@ def verify(url):
     call("POST", "/orders", dict(body, total_cents=1), guest, 422)
     order = call("POST", "/orders", body, guest)
     order_id = order["id"]
+    assert datetime.fromisoformat(order["created_at"]).utcoffset() == timedelta(0), order["created_at"]
+    # The same instant in an old SQLite row and a timezone-aware PostgreSQL row.
+    from database import engine
+    from sqlalchemy import text
+    stored_at = "2026-12-08 16:00:01" if engine.dialect.name == "sqlite" else "2026-12-09 00:00:01+08:00"
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE orders SET created_at = :stamp WHERE id = :id"),
+                     {"stamp": stored_at, "id": order_id})
+    assert call("GET", f"/orders/{order_id}", token=guest)["created_at"] == "2026-12-08T16:00:01Z"
+    assert call("GET", "/orders", token=guest)[0]["created_at"] == "2026-12-08T16:00:01Z"
     assert order["total_cents"] == 9560 and order["items"][0]["subtotal_cents"] == 7760
     assert call("POST", "/orders", body, guest)["id"] == order_id
     call("POST", "/orders", dict(body, items=body["items"][:1]), guest, 409)
