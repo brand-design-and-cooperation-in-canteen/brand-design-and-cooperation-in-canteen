@@ -3851,6 +3851,25 @@ export interface GeneratedSignageDraft {
   featuredDishPhoto?: string;
 }
 
+const WAIT_NUM_PATTERN = '(?:\\d+(?:\\.\\d+)?|[零一二两三四五六七八九十百半]+(?:个半|半)?)';
+const WAIT_UNIT_PATTERN = '(?:个?小时|分钟|刻钟)';
+const WAIT_RANGE_RE = new RegExp(
+  `(${WAIT_NUM_PATTERN}\\s*(?:${WAIT_UNIT_PATTERN})?\\s*(?:-|–|—|~|～|到|至)\\s*${WAIT_NUM_PATTERN}\\s*${WAIT_UNIT_PATTERN})`,
+);
+const WAIT_SINGLE_RE = new RegExp(`(${WAIT_NUM_PATTERN}\\s*${WAIT_UNIT_PATTERN}|半个?小时)`);
+
+function extractWaitDurationPhrase(clean: string): string | null {
+  const rangeMatch = clean.match(WAIT_RANGE_RE);
+  if (rangeMatch?.[1]) {
+    return rangeMatch[1].trim();
+  }
+  const singleMatch = clean.match(WAIT_SINGLE_RE);
+  if (singleMatch?.[1]) {
+    return singleMatch[1].trim();
+  }
+  return null;
+}
+
 /**
  * Invisible AI: Converts a chef or store manager's plain spoken Chinese into
  * a ready-to-display store signage board + 3-second FOH serving script.
@@ -3872,7 +3891,8 @@ export function generateSignageFromSpeech(
       return clean.includes(shortKey);
     });
 
-  const hasWaitHint = /等|分钟|现炒|现划|现烹|稍候|慢炖/.test(clean);
+  const waitDuration = extractWaitDurationPhrase(clean);
+  const hasWaitHint = Boolean(waitDuration) || /等|分钟|小时|刻钟|现炒|现划|现烹|稍候|慢炖/.test(clean);
   const hasWeatherOrSeason = /立冬|降温|下雨|热汤|鸡汤|春|夏|秋|冬|嫩仔姜|鲜椒|刚到/.test(clean);
   const hasBanquet = /寿宴|家宴|包间|包厢|宴席|聚餐/.test(clean);
 
@@ -3901,11 +3921,15 @@ export function generateSignageFromSpeech(
       ? `${clauses[0]}，${clauses[1]}`
       : clean.slice(0, 32);
 
-  const lifeNote = hasWaitHint
-    ? '每一份均为明火现炒/现烹，出锅稍候约 8–10 分钟，热气上桌最地道。'
-    : hasBanquet
-      ? '今日包厢聚宴较满，散台与现炒按先后顺序出菜，感谢街坊邻里体谅。'
-      : `地道盐帮手艺不凑合，${store.welcome}。`;
+  let lifeNote = `地道盐帮手艺不凑合，${store.welcome}。`;
+  if (waitDuration) {
+    const formattedWait = /^\d/.test(waitDuration) ? ` ${waitDuration}` : waitDuration;
+    lifeNote = `每一份均为明火现炒/现烹，出锅预计需等待${formattedWait}，热气上桌最地道。`;
+  } else if (hasWaitHint) {
+    lifeNote = '每一份均为明火现炒/现烹，出锅请稍候片刻，热气上桌最地道。';
+  } else if (hasBanquet) {
+    lifeNote = '今日包厢聚宴较满，散台与现炒按先后顺序出菜，感谢街坊邻里体谅。';
+  }
 
   const fohScript = matchedDish
     ? `「这道${matchedDish.name}用的是今天刚到的鲜材，${matchedDish.fohScript.replace(/^「|」$/g, '')}」`

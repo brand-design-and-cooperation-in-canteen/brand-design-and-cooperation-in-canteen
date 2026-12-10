@@ -269,16 +269,58 @@ test('overview metrics exclude cancelled orders and respect store filter', () =>
 });
 
 test('spoken signage generator extracts dish, waiting cue, and FOH script from plain Chinese', () => {
+  const scopedDishes = sampleDishes.filter((d) => d.storeId === 'wenjiang-shiliujing');
   const draft = generateSignageFromSpeech(
     '今天温江拾六井嫩仔姜刚到，自贡鲜锅兔特别脆，顺带提醒客人现炒要等十分钟',
     '今日灶头推荐',
     sampleStore,
-    sampleDishes.filter((d) => d.storeId === 'wenjiang-shiliujing'),
+    scopedDishes,
   );
   assert.match(draft.headline, /自贡鲜锅兔/);
-  assert.match(draft.lifeNote, /8–10 分钟/);
+  assert.match(draft.lifeNote, /十分钟/);
+  assert.doesNotMatch(draft.lifeNote, /8–10/);
   assert.match(draft.priceNote, /¥58/);
   assert.equal(draft.featuredDishName, '自贡鲜锅兔');
+
+  // Explicit duration must be preserved verbatim (Issue #7)
+  const explicitWait = generateSignageFromSpeech(
+    '这道菜需要等待三十分钟',
+    '今日灶头推荐',
+    sampleStore,
+    scopedDishes,
+  );
+  assert.match(explicitWait.subhead, /三十分钟/);
+  assert.match(explicitWait.lifeNote, /三十分钟/);
+  assert.doesNotMatch(explicitWait.lifeNote, /8–10/);
+
+  // Time range must be preserved verbatim (Issue #7)
+  const rangeWait = generateSignageFromSpeech(
+    '高峰期慢炖出锅大约需要15-20分钟',
+    '暖心生活告示',
+    sampleStore,
+    scopedDishes,
+  );
+  assert.match(rangeWait.lifeNote, /15-20分钟/);
+  assert.doesNotMatch(rangeWait.lifeNote, /8–10/);
+
+  const chineseRangeWait = generateSignageFromSpeech(
+    '招牌汤锅现烹需要十到十五分钟',
+    '今日灶头推荐',
+    sampleStore,
+    scopedDishes,
+  );
+  assert.match(chineseRangeWait.lifeNote, /十到十五分钟/);
+  assert.doesNotMatch(chineseRangeWait.lifeNote, /8–10/);
+
+  // Wait hint without numbers must NOT invent digits (Issue #7)
+  const genericWait = generateSignageFromSpeech(
+    '今早降温下雨，今晚包间办寿宴，散台现炒稍候',
+    '暖心生活告示',
+    sampleStore,
+    scopedDishes,
+  );
+  assert.match(genericWait.lifeNote, /稍候/);
+  assert.doesNotMatch(genericWait.lifeNote, /\d/);
 });
 
 test('FOH/BOH collaboration stage progression and VI WCAG contrast calculation', () => {
