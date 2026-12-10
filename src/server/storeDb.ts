@@ -1,3 +1,4 @@
+import { storeBusinessDay } from '../lib/storeTime.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -619,7 +620,7 @@ function getOrBuildEndpointEntry(
   buildJsonString: () => string,
 ): SerializedEndpointEntry {
   let entry = endpointCache.get(cacheKey);
-  if (!entry || entry.domainRev !== domainRev) {
+  if (!entry || entry.domainRev !== domainRev || entry.etag !== etag) {
     const jsonString = buildJsonString();
     const jsonBuffer = Buffer.from(jsonString, 'utf-8');
     entry = {
@@ -788,7 +789,8 @@ export async function getSerializedOverviewViewAsync(
   const inc = ensureIncrementalState(loaded);
   const clampedThreshold = clampOverloadThresholdPct(overloadThresholdPct);
   const cacheKey = `overview:${storeFilter}:${clampedThreshold}`;
-  const etag = `W/"ov-${domainRevs.overview}-${storeFilter}-${clampedThreshold}"`;
+  const businessDay = storeBusinessDay();
+  const etag = `W/"ov-${domainRevs.overview}-${storeFilter}-${clampedThreshold}-${businessDay}"`;
 
   const entry = getOrBuildEndpointEntry(cacheKey, domainRevs.overview, etag, () => {
     const metrics = projectIncrementalOverviewMetrics(inc, storeFilter);

@@ -1,3 +1,4 @@
+import { orderStoreTime, storeBusinessDay } from './storeTime.ts';
 import type {
   AdminDish,
   AdminOrder,
@@ -160,6 +161,7 @@ function getMemberCatalogIndex(members: MemberRecord[]): MemberCatalogIndex {
 }
 
 interface ParsedOrderMeta {
+  storeDay: string;
   isCancelled: boolean;
   hour: number;
   clampedHourIdx12: number; // 0..11 mapping hours 11..22
@@ -197,7 +199,8 @@ function getParsedOrderMeta(o: AdminOrder): ParsedOrderMeta {
   if (cached) return cached;
 
   const isCancelled = o.status === '已取消';
-  const hour = parseOrderHourFast(o.createdAt);
+  const salesTime = orderStoreTime(o.createdAt, o.createdAtIso);
+  const hour = parseOrderHourFast(salesTime);
   const clampedHour = hour < 11 ? 11 : hour > 22 ? 22 : hour;
   let rawPortionSum = 0;
   let clampedPortionSum = 0;
@@ -212,6 +215,7 @@ function getParsedOrderMeta(o: AdminOrder): ParsedOrderMeta {
     hour,
     clampedHourIdx12: clampedHour - 11,
     bucketIdx8: mapHourToThroughputBucketIdxFast(hour),
+    storeDay: salesTime.slice(0, 10),
     slotIdx6: mapHourToSalesSlotIdxFast(hour),
     rawPortionSum,
     clampedPortionSum,

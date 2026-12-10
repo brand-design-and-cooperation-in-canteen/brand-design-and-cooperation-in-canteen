@@ -1,3 +1,4 @@
+import { storeBusinessDay } from './lib/storeTime.ts';
 import React, {
   lazy,
   startTransition,
@@ -914,6 +915,24 @@ export function App() {
     }
     return computeStoreHeatmap(snapshot.stores, snapshot.orders, overloadThresholdPct);
   }, [snapshot, overloadThresholdPct, analyticsEpoch]);
+
+  const [businessDay, setBusinessDay] = useState(storeBusinessDay);
+  useEffect(() => {
+    let timer: number;
+    const updateDay = () => {
+      window.clearTimeout(timer);
+      const day = storeBusinessDay();
+      setBusinessDay(day);
+      const midnight = Date.parse(day + 'T00:00:00+08:00') + 86_400_000;
+      timer = window.setTimeout(updateDay, Math.max(1, midnight - Date.now()));
+    };
+    updateDay();
+    document.addEventListener('visibilitychange', updateDay);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', updateDay);
+    };
+  }, []);
 
   const precomputedOverviewMetrics = useMemo(() => {
     if (!snapshot || !incrementalRef.current) return undefined;
