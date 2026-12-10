@@ -2316,15 +2316,6 @@ function parseOrderHour(createdAt: string): number {
   return parseOrderHourFast(createdAt);
 }
 
-function mapHourToSlotIndex(hour: number): number {
-  if (hour <= 12) return 0;
-  if (hour <= 15) return 1;
-  if (hour <= 17) return 2;
-  if (hour === 18) return 3;
-  if (hour === 19) return 4;
-  return 5;
-}
-
 export function computeDishSalesTrends(
   dishes: AdminDish[],
   orders: AdminOrder[],
@@ -2454,17 +2445,6 @@ export interface StoreThroughputTrendResult {
   peakTimeLabel: string;
   peakTimeValue: number;
   totalValue: number;
-}
-
-function mapHourToThroughputBucketIndex(hour: number): number {
-  if (hour <= 11) return 0;
-  if (hour === 12) return 1;
-  if (hour <= 15) return 2;
-  if (hour <= 17) return 3;
-  if (hour === 18) return 4;
-  if (hour === 19) return 5;
-  if (hour === 20) return 6;
-  return 7;
 }
 
 export function computeStoreThroughputTrend(
