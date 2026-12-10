@@ -135,7 +135,7 @@ class WorkspaceErrorBoundary extends React.Component<
       return (
         <div
           role="alert"
-          className="bg-[#FCFBF8] border border-[#E5DCCB] rounded-t-[6px] p-8 text-center space-y-3"
+          className="yb-card-elevated p-8 text-center space-y-3"
         >
           <p className="font-serif-sc text-base font-bold text-[#1A1715]">当前视图加载遇到异常</p>
           <p className="text-xs text-[#786D61]">{this.state.message}</p>
@@ -266,6 +266,7 @@ export function App() {
 
   const [loading, setLoading] = useState(() => !initialBootstrap);
   const [loadError, setLoadError] = useState('');
+  const [sseStatus, setSseStatus] = useState<'connecting' | 'live' | 'reconnecting'>('connecting');
   const [activeTab, setActiveTab] = useState<NavTab>('overview');
   const [storeFilter, setStoreFilter] = useState<StoreId | 'all'>('all');
   const storeFilterRef = useRef<StoreId | 'all'>('all');
@@ -459,7 +460,14 @@ export function App() {
   useEffect(() => {
     if (typeof EventSource === 'undefined') return;
     const es = new EventSource('/api/v1/events');
+    es.onopen = () => {
+      setSseStatus('live');
+    };
+    es.onerror = () => {
+      setSseStatus('reconnecting');
+    };
     const onSnapshotEvent = (evt: MessageEvent) => {
+      setSseStatus('live');
       try {
         const meta = JSON.parse(evt.data) as Partial<SseSnapshotEvent>;
         syncServerOffsetSafe(meta.serverNow);
@@ -1329,15 +1337,37 @@ export function App() {
   }, [heatmapRows]);
 
   return (
-    <div className="min-h-dvh flex flex-col bg-[#F7F3EB] text-[#1A1715]">
+    <div className="min-h-dvh flex flex-col bg-[#F7F3EB] text-[#1A1715] relative overflow-x-clip">
+      {/* Whisper-Quiet Xuan-Paper Pattern Watermarks (Pure Luxury Restraint) */}
+      <img
+        src="/assets/patterns/keyfret-crest.png"
+        alt=""
+        aria-hidden="true"
+        decoding="async"
+        className="pointer-events-none select-none fixed top-14 -right-6 w-60 lg:w-72 opacity-[0.042] z-0"
+      />
+      <img
+        src="/assets/patterns/pomegranate-line.png"
+        alt=""
+        aria-hidden="true"
+        decoding="async"
+        className="pointer-events-none select-none fixed bottom-14 md:bottom-2 -left-8 w-52 lg:w-64 opacity-[0.038] z-0"
+      />
+
       {/* Isolated Auto-Fade Toast Banner (0 App re-renders when showing/hiding) */}
       <ToastBanner />
 
-      {/* Top Navigation Bar aligned 1:1 with He Shi Liu Customer Ordering Menu */}
-      <header className="sticky top-0 z-30 h-14 md:h-16 bg-[#FAF6EE]/98 border-b border-[#E5DCCB]">
+      {/* Flagship Editorial Masthead Bar (Pure CSS Frosted Glass + Antique-Gold Hairline) */}
+      <header className="sticky top-0 z-30 h-14 md:h-[66px] yb-frost-light border-x-0 border-t-0 border-b border-[#DFD3BD]/80">
+        {/* Top 2px Obsidian & Antique-Gold Lacquer Trim */}
+        <div
+          aria-hidden="true"
+          className="absolute top-0 inset-x-0 h-[2px] bg-gradient-to-r from-[#1A1715] via-[#B68B4C] to-[#1A1715] opacity-85"
+        />
+
         <div className="max-w-[1440px] mx-auto w-full h-full px-4 lg:px-8 flex items-center justify-between gap-2 lg:gap-4">
-          {/* Left: Calligraphy Logo + Store Switcher Pill */}
-          <div className="flex items-center gap-2 lg:gap-3 min-w-0">
+          {/* Left: Calligraphy Logo + Editorial Store Selector + SSE Live Telemetry Pill */}
+          <div className="flex items-center gap-2 lg:gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => handleSelectNavTab('overview')}
@@ -1349,33 +1379,77 @@ export function App() {
                 alt="何世榴"
                 referrerPolicy="no-referrer"
                 decoding="async"
-                className="h-7 lg:h-9 w-auto object-contain group-hover:scale-[1.03] transition-transform"
+                className="h-7 lg:h-8 w-auto object-contain group-hover:scale-[1.03] transition-transform"
               />
             </button>
-            <div className="hidden lg:block h-5 w-px bg-[#DFD3BD] mx-0.5" />
+            <div className="hidden lg:block h-5 w-px bg-gradient-to-b from-transparent via-[#C9A86A]/70 to-transparent mx-0.5 shrink-0" />
             <button
               type="button"
               onClick={() => setStoreSheetOpen(true)}
               aria-label="切换门店"
-              className="craft-press inline-flex items-center gap-1 lg:gap-1.5 px-2.5 lg:px-3 py-1.5 rounded-full bg-[#EFE8D8]/80 hover:bg-[#E5DCCB] border border-[#DFD3BD] text-[11px] lg:text-xs text-[#4C3F31] transition truncate max-w-[140px] lg:max-w-[200px]"
+              className="craft-press inline-flex items-center gap-1 lg:gap-1.5 px-2.5 lg:px-3 py-1.5 rounded-full bg-[#FCFBF8]/90 hover:bg-[#FCFBF8] border border-[#D9CCB4] hover:border-[#B68B4C]/65 shadow-[0_1px_2px_rgba(26,23,21,0.05)] text-[11px] lg:text-xs text-[#3A3027] transition truncate max-w-[138px] lg:max-w-[170px] xl:max-w-[205px]"
             >
-              <MapPin className="w-3.5 h-3.5 text-[var(--brand-primary)] shrink-0" strokeWidth={1.75} />
+              <MapPin className="w-3.5 h-3.5 text-[var(--brand-primary)] shrink-0" strokeWidth={1.85} />
               <span className="font-serif-sc font-bold truncate">{activeStoreLabel}</span>
-              <ChevronRight className="w-3 h-3 lg:w-3.5 lg:h-3.5 text-[#8E8173] shrink-0" />
+              <ChevronRight className="w-3 h-3 lg:w-3.5 lg:h-3.5 text-[#B68B4C] shrink-0" />
             </button>
+
+            {/* SSE Live Synchronization Telemetry Badge */}
+            <div
+              role="status"
+              aria-label={
+                sseStatus === 'live'
+                  ? '实时数据通道已连接'
+                  : sseStatus === 'reconnecting'
+                    ? '实时数据通道重连中'
+                    : '实时数据通道连接中'
+              }
+              title={
+                sseStatus === 'live'
+                  ? 'SSE 实时同步已连接'
+                  : sseStatus === 'reconnecting'
+                    ? 'SSE 连接中断，正在自动重连'
+                    : '正在建立 SSE 实时同步通道'
+              }
+              className={`hidden md:inline-flex items-center gap-1.5 px-2 xl:px-2.5 py-1 rounded-full border text-[11px] font-serif-sc shrink-0 transition ${
+                sseStatus === 'live'
+                  ? 'bg-[#EDF7F1]/90 border-[#2E7D5B]/30 text-[#1E5B41]'
+                  : sseStatus === 'reconnecting'
+                    ? 'bg-[#FEF3C7]/90 border-[#B45309]/35 text-[#92400E]'
+                    : 'bg-[#F3ECE0]/90 border-[#D9CCB4] text-[#6E6050]'
+              }`}
+            >
+              <span
+                aria-hidden="true"
+                className={`yb-live-dot shrink-0 ${
+                  sseStatus === 'live'
+                    ? 'bg-[#2E7D5B] text-[#2E7D5B]'
+                    : sseStatus === 'reconnecting'
+                      ? 'bg-[#D97706] text-[#D97706]'
+                      : 'bg-[#B68B4C] text-[#B68B4C]'
+                }`}
+              />
+              <span className="hidden xl:inline font-bold tracking-[0.02em]">
+                {sseStatus === 'live'
+                  ? '实时同步'
+                  : sseStatus === 'reconnecting'
+                    ? '重连中'
+                    : '连接中'}
+              </span>
+            </div>
           </div>
 
-          {/* Center: Sliding Dark-Lacquer Capsule Navigation (Tablet & Desktop) */}
+          {/* Center: Sliding Obsidian-Lacquer Capsule Navigation (Tablet & Desktop) */}
           <nav
             aria-label="主导航"
-            className="hidden md:grid relative grid-cols-6 items-center p-1 rounded-full bg-[#EFE8D8] border border-[#DFD3BD] w-[408px] lg:w-[492px] shrink-0"
+            className="hidden md:grid relative grid-cols-6 items-center p-1 rounded-full bg-[#E9E0CF]/88 border border-[#D8CBB3] shadow-[inset_0_1px_2px_rgba(26,23,21,0.08)] w-[396px] lg:w-[444px] xl:w-[504px] shrink-0"
           >
             <div className="pointer-events-none absolute inset-1 z-0">
               <div
                 className="yb-dock-pill w-1/6 h-full"
                 style={{ transform: `translateX(${activeNavIndex * 100}%)` }}
               >
-                <div className="w-full h-full rounded-full bg-[#1A1715] shadow-md shadow-[#1A1715]/20 border border-[#C9A86A]/35" />
+                <div className="w-full h-full rounded-full bg-gradient-to-b from-[#29231E] to-[#161311] shadow-[0_3px_10px_-2px_rgba(26,23,21,0.45),inset_0_1px_0_rgba(226,194,133,0.28)] border border-[#D7B477]/42" />
               </div>
             </div>
             {NAV_ITEMS.map((item) => {
@@ -1390,10 +1464,15 @@ export function App() {
                   onClick={() => handleSelectNavTab(item.id)}
                   aria-current={active ? 'page' : undefined}
                   className={`relative z-10 h-8 lg:h-9 flex items-center justify-center gap-1.5 rounded-full text-xs lg:text-[13px] font-serif-sc font-bold transition-colors whitespace-nowrap ${
-                    active ? 'text-[#FAF7F2]' : 'text-[#6E6050] hover:text-[#1A1715]'
+                    active ? 'text-[#FAF7F2]' : 'text-[#625546] hover:text-[#1A1715]'
                   }`}
                 >
-                  <Icon className="w-3.5 h-3.5 shrink-0" strokeWidth={1.8} />
+                  <Icon
+                    className={`w-3.5 h-3.5 shrink-0 transition-colors ${
+                      active ? 'text-[#E2C285]' : ''
+                    }`}
+                    strokeWidth={1.8}
+                  />
                   <span>{item.label}</span>
                 </button>
               );
@@ -1410,8 +1489,8 @@ export function App() {
               onClick={() => setVoiceAlertEnabled((prev) => !prev)}
               className={`craft-press hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-serif-sc font-bold border transition whitespace-nowrap ${
                 voiceAlertEnabled
-                  ? 'bg-[#1A1715] text-[#FAF7F2] border-[#C9A86A]/50 shadow-xs'
-                  : 'bg-[#EFE8D8] border-[#DFD3BD] text-[#6E6050] hover:text-[#1A1715]'
+                  ? 'yb-btn-lacquer'
+                  : 'bg-[#FCFBF8]/85 border-[#D8CBB3] text-[#6E6050] hover:text-[#1A1715] hover:border-[#B68B4C]/60'
               }`}
             >
               {voiceAlertEnabled ? (
@@ -1421,8 +1500,10 @@ export function App() {
               )}
               <span className="hidden lg:inline">播报</span>
               <span
-                className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono-num ${
-                  voiceAlertEnabled ? 'bg-[#B53226] text-[#FAF7F2]' : 'bg-[#FCFBF8] text-[#786D61]'
+                className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono-num tabular-nums ${
+                  voiceAlertEnabled
+                    ? 'bg-[#B53226] text-[#FAF7F2]'
+                    : 'bg-[#EFE8D8] text-[#786D61]'
                 }`}
               >
                 {voiceAlertEnabled ? 'ON' : 'OFF'}
@@ -1434,27 +1515,28 @@ export function App() {
               onClick={() => handleSelectNavTab('orders')}
               className={`craft-press inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-serif-sc font-bold transition whitespace-nowrap ${
                 pendingKitchenCount > 0
-                  ? 'yb-btn-vermilion shadow-xs'
-                  : 'bg-[#EFE8D8] border border-[#DFD3BD] text-[#6E6050]'
+                  ? 'yb-btn-vermilion'
+                  : 'bg-[#FCFBF8]/85 border border-[#D8CBB3] text-[#6E6050] hover:text-[#1A1715] hover:border-[#B68B4C]/60'
               }`}
             >
               <ChefHat className="w-3.5 h-3.5 shrink-0" strokeWidth={1.8} />
               <span>待出菜</span>
-              <span className="font-mono-num">{pendingKitchenCount}</span>
+              <span className="font-mono-num tabular-nums">{pendingKitchenCount}</span>
             </button>
           </div>
         </div>
+        <div className="yb-gold-rule absolute bottom-0 left-0 right-0 opacity-75" />
       </header>
 
       {/* Per-Store Alert Prompt Cards & Dynamic 15-Min Snooze Queue (Visible across ALL tabs) */}
       {voiceAlertEnabled && (unackedOverloadRows.length > 0 || activeSnoozeQueue.length > 0) && (
         <section
           aria-label="门店语音告警与动态静音队列"
-          className="bg-[#FAF6EE] border-b border-[#E5DCCB] px-4 lg:px-8 py-2.5"
+          className="relative z-20 bg-[#F3ECE0]/90 backdrop-blur-md border-b border-[#DFD3BD] px-4 lg:px-8 py-3"
         >
-          <div className="max-w-[1440px] mx-auto space-y-2">
+          <div className="max-w-[1440px] mx-auto space-y-2.5">
             {unackedOverloadRows.length > 0 && (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
                 {unackedOverloadRows.map((row) => (
                   <OverloadAlertCard
                     key={row.storeId}
@@ -1476,9 +1558,9 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => setEmergencyModalOpen(true)}
-                  className="craft-press inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#1A1715] text-[#FAF7F2] text-[11px] font-serif-sc font-bold hover:bg-[#B53226] transition"
+                  className="craft-press inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full yb-btn-lacquer text-[11px] font-serif-sc font-bold transition"
                 >
-                  <AlertTriangle className="w-3 h-3 text-[#E2C285]" />
+                  <AlertTriangle className="w-3.5 h-3.5 text-[#E2C285]" />
                   打开紧急处理中心 ({unackedOverloadRows.length})
                 </button>
               </div>
@@ -1488,21 +1570,21 @@ export function App() {
               <div
                 aria-label="动态静音队列"
                 data-testid="dynamic-snooze-queue"
-                className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-t-[6px] rounded-b-none bg-[#EFE8D8]/85 border border-[#DFD3BD] text-xs"
+                className="yb-card-xuan flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 rounded-[10px] text-xs"
               >
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="inline-flex items-center gap-1 font-serif-sc font-bold text-[#4C3F31] text-[11px]">
-                    <Clock className="w-3.5 h-3.5 text-[#8E8173]" />
+                    <Clock className="w-3.5 h-3.5 text-[#B68B4C]" />
                     动态静音队列 ({activeSnoozeQueue.length})
                   </span>
                   {activeSnoozeQueue.map((item) => (
                     <span
                       key={item.storeId}
                       data-testid={`snooze-item-${item.storeId}`}
-                      className="inline-flex items-center gap-1.5 pl-2.5 pr-1 py-0.5 rounded-full bg-[#FCFBF8] border border-[#DFD3BD] text-[11px] text-[#4C3F31]"
+                      className="inline-flex items-center gap-1.5 pl-2.5 pr-1 py-0.5 rounded-full bg-[#F7F3EB] border border-[#DFD3BD] text-[11px] text-[#4C3F31]"
                     >
                       <span className="font-serif-sc font-bold">{item.shortName}</span>
-                      <span className="font-mono-num text-[#786D61]">
+                      <span className="font-mono-num tabular-nums text-[#786D61]">
                         余 {item.remainingMinutes}m
                       </span>
                       <button
@@ -1527,27 +1609,27 @@ export function App() {
       )}
 
       {/* Main Workspace */}
-      <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-5 md:py-6 pb-24 md:pb-10">
+      <main className="relative z-10 flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-5 md:py-6 pb-24 md:pb-10">
         {loading ? (
           <div className="space-y-5" aria-busy="true" aria-label="加载中">
-            <div className="h-8 w-48 bg-[#EBE3D5] rounded-[6px]" />
+            <div className="h-9 w-56 bg-[#EAE1D1] rounded-full animate-pulse" />
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               {[0, 1, 2, 3].map((i) => (
                 <div
                   key={i}
-                  className="h-24 bg-[#FCFBF8] border border-[#E5DCCB] rounded-t-[6px]"
+                  className="yb-card-elevated h-28 animate-pulse"
                 />
               ))}
             </div>
-            <div className="h-64 bg-[#FCFBF8] border border-[#E5DCCB] rounded-t-[6px]" />
+            <div className="yb-card-elevated h-72 animate-pulse" />
           </div>
         ) : loadError || !snapshot ? (
-          <div className="bg-[#FCFBF8] border border-[#E5DCCB] rounded-t-[6px] p-8 text-center">
-            <p className="text-sm text-[var(--status-danger)]">{loadError || '数据加载失败'}</p>
+          <div className="yb-card-elevated p-8 text-center">
+            <p className="text-sm text-[var(--status-danger)] font-serif-sc">{loadError || '数据加载失败'}</p>
             <button
               type="button"
               onClick={() => fetchBootstrap(false)}
-              className="mt-4 px-4 py-2 text-xs font-medium rounded-full yb-btn-vermilion"
+              className="craft-press mt-4 px-4.5 py-2 text-xs font-serif-sc font-bold rounded-full yb-btn-vermilion"
             >
               重新加载
             </button>
@@ -1557,8 +1639,8 @@ export function App() {
             <Suspense
               fallback={
                 <div className="space-y-4" aria-busy="true" aria-label="视图切换加载中">
-                  <div className="h-14 bg-[#FAF6EE] border border-[#E5DCCB] rounded-t-[6px]" />
-                  <div className="h-56 bg-[#FCFBF8] border border-[#E5DCCB] rounded-t-[6px]" />
+                  <div className="yb-card-elevated h-16 animate-pulse" />
+                  <div className="yb-card-elevated h-60 animate-pulse" />
                 </div>
               }
             >
@@ -1681,18 +1763,19 @@ export function App() {
         )}
       </main>
 
-      {/* Mobile Bottom Dock Bar aligned with He Shi Liu Customer App */}
+      {/* Mobile Bottom Dock Bar aligned with He Shi Liu Customer App (Frosted Xuan + Lacquer Capsule) */}
       <nav
         aria-label="底部导航"
-        className="md:hidden fixed bottom-0 inset-x-0 h-[60px] bg-[#FAF6EE]/98 border-t border-[#E5DCCB] px-2 flex items-center z-30"
+        className="md:hidden fixed bottom-0 inset-x-0 h-[62px] yb-frost-light border-x-0 border-b-0 border-t border-[#DFD3BD] px-2 flex items-center z-30"
       >
+        <div className="yb-gold-rule absolute top-0 left-0 right-0 opacity-75" />
         <div className="relative grid grid-cols-6 w-full h-11 items-center">
           <div className="pointer-events-none absolute inset-y-0 inset-x-0 z-0">
             <div
               className="yb-dock-pill w-1/6 h-full px-0.5"
               style={{ transform: `translateX(${activeNavIndex * 100}%)` }}
             >
-              <div className="w-full h-full rounded-full bg-[#1A1715] border border-[#C9A86A]/35" />
+              <div className="w-full h-full rounded-full bg-gradient-to-b from-[#28221D] to-[#161311] border border-[#D7B477]/42 shadow-[0_3px_10px_-2px_rgba(26,23,21,0.45)]" />
             </div>
           </div>
           {NAV_ITEMS.map((item) => {
@@ -1705,10 +1788,13 @@ export function App() {
                 onClick={() => handleSelectNavTab(item.id)}
                 aria-current={active ? 'page' : undefined}
                 className={`relative z-10 flex flex-col items-center justify-center gap-0.5 h-full text-[11px] font-serif-sc font-bold transition-colors ${
-                  active ? 'text-[#FAF7F2]' : 'text-[#6E6050]'
+                  active ? 'text-[#FAF7F2]' : 'text-[#625546]'
                 }`}
               >
-                <Icon className="w-4 h-4" strokeWidth={1.75} />
+                <Icon
+                  className={`w-4 h-4 ${active ? 'text-[#E2C285]' : ''}`}
+                  strokeWidth={1.75}
+                />
                 <span>{item.label}</span>
               </button>
             );
@@ -1716,58 +1802,74 @@ export function App() {
         </div>
       </nav>
 
-      {/* Store Selector Sheet (Aligned with CustomerTerminal.tsx Store Sheet) */}
+      {/* Store Selector Sheet (Editorial Lacquer Masthead + Xuan-Paper Drawer) */}
       {storeSheetOpen && snapshot && (
         <div
           role="dialog"
           aria-modal="true"
           aria-labelledby="store-sheet-title"
-          className="yb-backdrop-enter fixed inset-0 bg-black/50 backdrop-blur-[1px] z-50 flex items-end md:items-center md:justify-center md:p-6"
+          className="yb-backdrop-enter fixed inset-0 bg-[#120F0D]/60 backdrop-blur-[5px] z-50 flex items-end md:items-center md:justify-center md:p-6"
           onClick={(e) => e.target === e.currentTarget && setStoreSheetOpen(false)}
         >
-          <div className="yb-modal-enter w-full md:max-w-lg rounded-t-[13px] md:rounded-t-[10px] md:rounded-b-[6px] bg-[#FAF6EE] text-[#1A1715] p-5 space-y-3 border-t md:border border-[#DFD3BD] shadow-2xl max-h-[80vh] flex flex-col relative overflow-hidden">
-            <img
-              src="/assets/patterns/keyfret-crest.png"
-              alt=""
-              loading="lazy"
-              decoding="async"
-              className="pointer-events-none select-none absolute right-8 -top-2 w-28 opacity-15"
-            />
-            <div className="flex items-center justify-between relative z-10">
-              <h2 id="store-sheet-title" className="font-serif-sc text-lg font-bold">
-                选择门店
-              </h2>
+          <div className="yb-modal-enter w-full md:max-w-lg rounded-t-[20px] md:rounded-[18px] bg-[#FAF6EE] text-[#1A1715] border-t md:border border-[#C9A86A]/45 shadow-[0_14px_34px_rgba(10,8,6,0.34),0_32px_68px_-16px_rgba(10,8,6,0.62)] max-h-[82vh] flex flex-col relative overflow-hidden">
+            {/* Obsidian-Lacquer Header */}
+            <div className="relative px-5 py-4 bg-gradient-to-r from-[#1A1715] via-[#241D18] to-[#1A1715] text-[#FAF7F2] flex items-center justify-between overflow-hidden">
+              <img
+                src="/assets/patterns/keyfret-crest.png"
+                alt=""
+                aria-hidden="true"
+                loading="lazy"
+                decoding="async"
+                className="pointer-events-none select-none absolute right-6 -top-3 w-32 opacity-[0.1] mix-blend-screen"
+              />
+              <div className="relative z-10">
+                <h2
+                  id="store-sheet-title"
+                  className="font-serif-sc text-lg font-bold tracking-[0.05em]"
+                >
+                  选择门店
+                </h2>
+                <p className="text-[11px] text-[#CFC3B2] mt-0.5">
+                  切换直营五店经营视角与后厨调度范围
+                </p>
+              </div>
               <button
                 type="button"
                 onClick={() => setStoreSheetOpen(false)}
                 aria-label="关闭门店选择"
-                className="w-7 h-7 rounded-full bg-[#EAE2D3] flex items-center justify-center text-[#5C5145]"
+                className="craft-press relative z-10 w-8 h-8 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-[#E2C285]/25 flex items-center justify-center text-[#E2C285] transition"
               >
-                <X className="w-3.5 h-3.5" />
+                <X className="w-4 h-4" />
               </button>
+              <div className="yb-gold-rule absolute bottom-0 left-0 right-0" />
             </div>
 
-            <div className="flex-1 overflow-y-auto overscroll-contain space-y-2 py-1 relative z-10">
+            <div className="flex-1 overflow-y-auto overscroll-contain p-4 space-y-2.5 bg-[#F7F3EB] relative z-10">
               <button
                 type="button"
                 onClick={() => {
                   handleSelectStore('all');
                   setStoreSheetOpen(false);
                 }}
-                className={`w-full text-left p-3.5 rounded-t-[6px] rounded-b-none border transition flex items-center justify-between gap-3 ${
+                className={`craft-press w-full text-left p-3.5 rounded-[12px] border transition flex items-center justify-between gap-3 ${
                   storeFilter === 'all'
-                    ? 'border-2 border-[var(--brand-primary)] bg-[#FCFBF8] shadow-xs'
-                    : 'border-[#E5DCCB] bg-[#F5EFE3] hover:bg-[#FCFBF8]'
+                    ? 'border-[var(--brand-primary)] bg-[#FCFBF8] ring-1 ring-[var(--brand-primary)]/25 shadow-[var(--shadow-xuan-md)]'
+                    : 'border-[#E2D9C8] bg-[#FCFBF8]/75 hover:bg-[#FCFBF8] hover:border-[#B68B4C]/55'
                 }`}
               >
                 <div>
-                  <div className="font-serif-sc font-bold text-sm text-[#1A1715]">全部门店</div>
-                  <div className="text-xs text-[#786D61] mt-0.5">
-                    {snapshot.stores.length} 家门店 · {snapshot.dishes.length} 道菜品
+                  <div className="flex items-center gap-2">
+                    <span className="font-serif-sc font-bold text-sm text-[#1A1715]">全部门店</span>
+                    <span className="yb-seal-gold text-[10px]">全域统筹</span>
+                  </div>
+                  <div className="text-xs text-[#786D61] mt-1 font-mono-num tabular-nums">
+                    {snapshot.stores.length} 家直营门店 · {snapshot.dishes.length} 道在册菜品
                   </div>
                 </div>
                 {storeFilter === 'all' && (
-                  <Check className="w-4 h-4 text-[var(--brand-primary)] shrink-0" />
+                  <span className="w-6 h-6 rounded-full bg-[#B53226]/12 border border-[#B53226]/35 flex items-center justify-center shrink-0">
+                    <Check className="w-3.5 h-3.5 text-[var(--brand-primary)]" strokeWidth={2.5} />
+                  </span>
                 )}
               </button>
 
@@ -1782,21 +1884,25 @@ export function App() {
                       handleSelectStore(st.id);
                       setStoreSheetOpen(false);
                     }}
-                    className={`w-full text-left p-3.5 rounded-t-[6px] rounded-b-none border transition flex items-center justify-between gap-3 ${
+                    className={`craft-press w-full text-left p-3.5 rounded-[12px] border transition flex items-center justify-between gap-3 ${
                       active
-                        ? 'border-2 border-[var(--brand-primary)] bg-[#FCFBF8] shadow-xs'
-                        : 'border-[#E5DCCB] bg-[#F5EFE3] hover:bg-[#FCFBF8]'
+                        ? 'border-[var(--brand-primary)] bg-[#FCFBF8] ring-1 ring-[var(--brand-primary)]/25 shadow-[var(--shadow-xuan-md)]'
+                        : 'border-[#E2D9C8] bg-[#FCFBF8]/75 hover:bg-[#FCFBF8] hover:border-[#B68B4C]/55'
                     }`}
                   >
                     <div className="min-w-0">
                       <div className="font-serif-sc font-bold text-sm text-[#1A1715] truncate">
                         {st.name}
                       </div>
-                      <div className="text-xs text-[#786D61] mt-0.5 truncate">
+                      <div className="text-xs text-[#786D61] mt-1 font-mono-num tabular-nums truncate">
                         {st.city} · {dishCount} 道菜 · 人均 ¥{st.perCapita}
                       </div>
                     </div>
-                    {active && <Check className="w-4 h-4 text-[var(--brand-primary)] shrink-0" />}
+                    {active && (
+                      <span className="w-6 h-6 rounded-full bg-[#B53226]/12 border border-[#B53226]/35 flex items-center justify-center shrink-0">
+                        <Check className="w-3.5 h-3.5 text-[var(--brand-primary)]" strokeWidth={2.5} />
+                      </span>
+                    )}
                   </button>
                 );
               })}

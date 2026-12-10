@@ -23,6 +23,17 @@ function getXRatio(index: number, count: number): number {
   return index / (count - 1);
 }
 
+/**
+ * Closes a Fritsch-Carlson monotone curve down to the chart baseline for seamless SVG area gradients.
+ */
+function buildMonotoneAreaPath(pts: ChartPoint2D[], baselineY = SVG_H): string {
+  if (pts.length < 2) return '';
+  const lineD = buildMonotonePath(pts);
+  const first = pts[0];
+  const last = pts[pts.length - 1];
+  return `${lineD} L ${last.x.toFixed(1)},${baselineY.toFixed(1)} L ${first.x.toFixed(1)},${baselineY.toFixed(1)} Z`;
+}
+
 function readCachedPlotBounds(
   el: HTMLDivElement | null,
   cacheRef: React.MutableRefObject<{ left: number; width: number } | null>,
@@ -56,7 +67,9 @@ interface StaticForecastSvgLayerProps {
   longCycleMode: LongCycleBaselineMode;
   longCyclePath: string;
   actualPath: string;
+  actualAreaPath: string;
   forecastPath: string;
+  forecastAreaPath: string;
 }
 
 const StaticForecastSvgLayer: React.FC<StaticForecastSvgLayerProps> = React.memo(
@@ -74,13 +87,29 @@ const StaticForecastSvgLayer: React.FC<StaticForecastSvgLayerProps> = React.memo
     longCycleMode,
     longCyclePath,
     actualPath,
+    actualAreaPath,
     forecastPath,
+    forecastAreaPath,
   }) => (
     <>
       <defs>
+        {/* Warm ink-to-gold veil under today's realized curve fading into Xuan paper */}
+        <linearGradient id="precisionActualAreaGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#B68B4C" stopOpacity={0.22} />
+          <stop offset="48%" stopColor="#1A1715" stopOpacity={0.07} />
+          <stop offset="100%" stopColor="#FCFBF8" stopOpacity={0} />
+        </linearGradient>
+        {/* Multi-stop vermilion-to-gold confidence band for future 4h AI forecast */}
         <linearGradient id="precisionForecastConfidenceGrad" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#B53226" stopOpacity={0.18} />
-          <stop offset="100%" stopColor="#B53226" stopOpacity={0.04} />
+          <stop offset="0%" stopColor="#B53226" stopOpacity={0.22} />
+          <stop offset="55%" stopColor="#C98A54" stopOpacity={0.1} />
+          <stop offset="100%" stopColor="#FCFBF8" stopOpacity={0.02} />
+        </linearGradient>
+        {/* Whisper vermilion area under the AI forecast curve */}
+        <linearGradient id="precisionForecastAreaGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#B53226" stopOpacity={0.09} />
+          <stop offset="65%" stopColor="#B53226" stopOpacity={0.025} />
+          <stop offset="100%" stopColor="#FCFBF8" stopOpacity={0} />
         </linearGradient>
       </defs>
 
@@ -93,9 +122,9 @@ const StaticForecastSvgLayer: React.FC<StaticForecastSvgLayerProps> = React.memo
             y1={y}
             x2={SVG_W}
             y2={y}
-            stroke={tick === 0 ? '#DFD3BD' : '#E8DFCE'}
-            strokeDasharray={tick === 0 ? undefined : '3 3'}
-            strokeWidth={1}
+            stroke={tick === 0 ? '#D8CCB6' : '#E7DEC9'}
+            strokeDasharray={tick === 0 ? undefined : '2 4'}
+            strokeWidth={tick === 0 ? 1.15 : 1}
             vectorEffect="non-scaling-stroke"
           />
         );
@@ -107,9 +136,10 @@ const StaticForecastSvgLayer: React.FC<StaticForecastSvgLayerProps> = React.memo
           y1={0}
           x2={getXRatio(anchorIdx, pointCount) * SVG_W}
           y2={SVG_H}
-          stroke="#C9A86A"
+          stroke="#B68B4C"
+          strokeOpacity={0.72}
           strokeDasharray="3 3"
-          strokeWidth={1.2}
+          strokeWidth={1.3}
           vectorEffect="non-scaling-stroke"
         />
       )}
@@ -120,12 +150,18 @@ const StaticForecastSvgLayer: React.FC<StaticForecastSvgLayerProps> = React.memo
           x2={getXRatio(selectedIdx, pointCount) * SVG_W}
           y2={SVG_H}
           stroke="#B53226"
-          strokeOpacity={0.75}
-          strokeWidth={1.6}
+          strokeOpacity={0.8}
+          strokeWidth={1.75}
           vectorEffect="non-scaling-stroke"
         />
       )}
 
+      {actualAreaPath && (
+        <path d={actualAreaPath} fill="url(#precisionActualAreaGrad)" stroke="none" />
+      )}
+      {forecastAreaPath && (
+        <path d={forecastAreaPath} fill="url(#precisionForecastAreaGrad)" stroke="none" />
+      )}
       {bandPath && (
         <path d={bandPath} fill="url(#precisionForecastConfidenceGrad)" stroke="none" />
       )}
@@ -134,7 +170,7 @@ const StaticForecastSvgLayer: React.FC<StaticForecastSvgLayerProps> = React.memo
           d={upperPath}
           fill="none"
           stroke="#B53226"
-          strokeOpacity={0.22}
+          strokeOpacity={0.28}
           strokeDasharray="2 3"
           strokeWidth={1}
           vectorEffect="non-scaling-stroke"
@@ -145,7 +181,7 @@ const StaticForecastSvgLayer: React.FC<StaticForecastSvgLayerProps> = React.memo
           d={lowerPath}
           fill="none"
           stroke="#B53226"
-          strokeOpacity={0.22}
+          strokeOpacity={0.26}
           strokeDasharray="2 3"
           strokeWidth={1}
           vectorEffect="non-scaling-stroke"
@@ -157,8 +193,10 @@ const StaticForecastSvgLayer: React.FC<StaticForecastSvgLayerProps> = React.memo
           d={histPath}
           fill="none"
           stroke="#B68B4C"
-          strokeOpacity={0.55}
+          strokeOpacity={0.62}
           strokeWidth={1.5}
+          strokeLinecap="round"
+          strokeLinejoin="round"
           vectorEffect="non-scaling-stroke"
         />
       )}
@@ -169,7 +207,8 @@ const StaticForecastSvgLayer: React.FC<StaticForecastSvgLayerProps> = React.memo
           fill="none"
           stroke={longCycleMode === 'lastWeek' ? '#3B5B8C' : '#2E7D5B'}
           strokeWidth={2}
-          strokeDasharray={longCycleMode === 'lastWeek' ? '4 2' : '6 3'}
+          strokeDasharray={longCycleMode === 'lastWeek' ? '4 2.5' : '6 3'}
+          strokeLinecap="round"
           vectorEffect="non-scaling-stroke"
         />
       )}
@@ -179,7 +218,9 @@ const StaticForecastSvgLayer: React.FC<StaticForecastSvgLayerProps> = React.memo
           d={actualPath}
           fill="none"
           stroke="#1A1715"
-          strokeWidth={2.25}
+          strokeWidth={2.4}
+          strokeLinecap="round"
+          strokeLinejoin="round"
           vectorEffect="non-scaling-stroke"
         />
       )}
@@ -191,6 +232,8 @@ const StaticForecastSvgLayer: React.FC<StaticForecastSvgLayerProps> = React.memo
           stroke="#B53226"
           strokeWidth={2.5}
           strokeDasharray="5 4"
+          strokeLinecap="round"
+          strokeLinejoin="round"
           vectorEffect="non-scaling-stroke"
         />
       )}
@@ -283,7 +326,22 @@ export const ForecastPrecisionChart: React.FC<ForecastPrecisionChartProps> = Rea
     };
   }, []);
 
-  const { yMax, yTicks, anchorIdx, selectedIdx, bandPath, upperPath, lowerPath, actualPath, forecastPath, histPath, longCyclePath, coords } =
+  const {
+    yMax,
+    yTicks,
+    anchorIdx,
+    selectedIdx,
+    bandPath,
+    upperPath,
+    lowerPath,
+    actualPath,
+    actualAreaPath,
+    forecastPath,
+    forecastAreaPath,
+    histPath,
+    longCyclePath,
+    coords,
+  } =
     useMemo(() => {
       let maxVal = 2;
       for (let i = 0; i < points.length; i++) {
@@ -361,7 +419,9 @@ export const ForecastPrecisionChart: React.FC<ForecastPrecisionChartProps> = Rea
         upperPath: buildMonotonePath(bandUpper),
         lowerPath: buildMonotonePath(bandLower),
         actualPath: buildMonotonePath(actualPts),
+        actualAreaPath: buildMonotoneAreaPath(actualPts),
         forecastPath: buildMonotonePath(forecastPts),
+        forecastAreaPath: buildMonotoneAreaPath(forecastPts),
         histPath: buildMonotonePath(histPts),
         longCyclePath: longCycleCompareEnabled ? buildMonotonePath(longCyclePts) : '',
         coords: mappedCoords,
@@ -390,9 +450,14 @@ export const ForecastPrecisionChart: React.FC<ForecastPrecisionChartProps> = Rea
     if (activeDot) {
       const yPct = c.forecastYPct ?? c.actualYPct;
       if (yPct !== null) {
+        const isForecast = c.forecastYPct !== null;
         activeDot.style.left = `${c.xPct}%`;
         activeDot.style.top = `${yPct}%`;
-        activeDot.style.borderColor = c.forecastYPct !== null ? '#B53226' : '#1A1715';
+        activeDot.style.borderColor = isForecast ? '#B53226' : '#1A1715';
+        activeDot.style.backgroundColor = isForecast ? 'rgba(181,50,38,0.18)' : 'rgba(182,139,76,0.22)';
+        activeDot.style.boxShadow = isForecast
+          ? '0 0 0 5px rgba(181,50,38,0.14)'
+          : '0 0 0 5px rgba(182,139,76,0.18)';
         activeDot.style.opacity = '1';
       } else {
         activeDot.style.opacity = '0';
@@ -416,11 +481,20 @@ export const ForecastPrecisionChart: React.FC<ForecastPrecisionChartProps> = Rea
     });
   };
 
+  if (points.length === 0) {
+    return (
+      <div className="w-full h-full min-h-[236px] flex flex-col items-center justify-center rounded-xl bg-[#FAF6EE]/60 border border-dashed border-[#DFD3BD] text-xs text-[#786D61] font-serif-sc gap-1">
+        <span className="text-[#B68B4C]">暂无吞吐预测序列</span>
+        <span className="text-[11px] text-[#8E8173]">待门店产生今日实测单量后自动绘制</span>
+      </div>
+    );
+  }
+
   return (
-    <div className="w-full h-[222px] flex flex-col select-none">
-      <div className="flex-1 min-h-0 flex items-stretch pt-2.5 pr-4">
+    <div className="w-full h-full min-h-[236px] flex flex-col select-none">
+      <div className="flex-1 min-h-0 flex items-stretch pt-3 pr-4">
         {/* Y-Axis Ticks */}
-        <div className="w-9 shrink-0 flex flex-col justify-between items-end pr-2 pb-5 text-[10px] font-mono-num text-[#786D61] tabular-nums">
+        <div className="w-10 shrink-0 flex flex-col justify-between items-end pr-2.5 pb-6 text-[10.5px] font-mono-num font-medium text-[#786D61] tabular-nums">
           {yTicks.map((t) => (
             <span key={t} className="leading-none">
               {t}
@@ -429,7 +503,7 @@ export const ForecastPrecisionChart: React.FC<ForecastPrecisionChartProps> = Rea
         </div>
 
         {/* Plot & X-Axis Column */}
-        <div className="flex-1 min-w-0 mx-3 flex flex-col">
+        <div className="flex-1 min-w-0 mx-2.5 flex flex-col">
           <div
             ref={plotRef}
             onPointerEnter={() => {
@@ -475,20 +549,22 @@ export const ForecastPrecisionChart: React.FC<ForecastPrecisionChartProps> = Rea
                 longCycleMode={longCycleMode}
                 longCyclePath={longCyclePath}
                 actualPath={actualPath}
+                actualAreaPath={actualAreaPath}
                 forecastPath={forecastPath}
+                forecastAreaPath={forecastAreaPath}
               />
             </svg>
 
-            {/* Direct-DOM GPU Crosshair & Active Halo (0 React renders) */}
+            {/* Direct-DOM GPU Crosshair & Luminous Active Halo (0 React renders) */}
             <div
               ref={crosshairRef}
               style={{ opacity: 0 }}
-              className="pointer-events-none absolute top-0 bottom-0 w-0 border-l border-dashed border-[#B53226]/55 will-change-transform"
+              className="pointer-events-none absolute top-0 bottom-0 w-[1.5px] -translate-x-1/2 bg-gradient-to-b from-[#B68B4C]/15 via-[#B53226]/70 to-[#B68B4C]/20 will-change-transform transition-opacity duration-100"
             />
             <span
               ref={activeDotRef}
               style={{ opacity: 0 }}
-              className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 w-3.5 h-3.5 rounded-full bg-[#B53226]/15 border-2 border-[#B53226] z-20"
+              className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 w-3.5 h-3.5 rounded-full bg-[#B53226]/18 border-2 border-[#B53226] z-20 transition-opacity duration-100"
             />
 
             {/* Static Crisp Dots & Interactive AI Forecast Nodes (never re-rendered on hover) */}
@@ -500,7 +576,7 @@ export const ForecastPrecisionChart: React.FC<ForecastPrecisionChartProps> = Rea
                     {c.actualYPct !== null && (
                       <span
                         style={{ left: `${c.xPct}%`, top: `${c.actualYPct}%` }}
-                        className="absolute -translate-x-1/2 -translate-y-1/2 w-1.5 h-1.5 rounded-full bg-[#FCFBF8] border-[1.5px] border-[#1A1715]"
+                        className="absolute -translate-x-1/2 -translate-y-1/2 w-2 h-2 rounded-full bg-[#FCFBF8] border-[1.75px] border-[#1A1715] shadow-[0_0_0_2px_rgba(252,251,248,0.85)]"
                       />
                     )}
                     {longCycleCompareEnabled && (
@@ -527,16 +603,16 @@ export const ForecastPrecisionChart: React.FC<ForecastPrecisionChartProps> = Rea
                         onBlur={() => {
                           if (hoveredIdxRef.current === idx) applyHoverDom(null);
                         }}
-                        className="pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 w-6 h-6 flex items-center justify-center rounded-full cursor-pointer focus-visible:outline-2 focus-visible:outline-[#B53226]"
+                        className="pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 w-6 h-6 flex items-center justify-center rounded-full cursor-pointer focus-visible:outline-2 focus-visible:outline-[#B53226] group"
                       >
                         {isSelectedDot && (
                           <span className="absolute w-5 h-5 rounded-full bg-[#B53226]/16 border-[1.5px] border-[#B53226]" />
                         )}
                         <span
-                          className={`relative rounded-full ${
+                          className={`relative rounded-full transition-transform duration-150 group-hover:scale-125 ${
                             isSelectedDot
-                              ? 'w-3 h-3 bg-[#B53226] border-2 border-[#FAF7F2]'
-                              : 'w-2 h-2 bg-[#FDF1F0] border-[1.8px] border-[#B53226]'
+                              ? 'w-3 h-3 bg-[#B53226] border-2 border-[#FAF7F2] shadow-sm'
+                              : 'w-2.5 h-2.5 bg-[#FDF1F0] border-[1.8px] border-[#B53226] shadow-[0_0_0_2px_rgba(252,251,248,0.8)]'
                           }`}
                         />
                       </button>
@@ -555,14 +631,16 @@ export const ForecastPrecisionChart: React.FC<ForecastPrecisionChartProps> = Rea
           </div>
 
           {/* X-Axis Labels */}
-          <div className="relative h-5 shrink-0 mt-1">
+          <div className="relative h-6 shrink-0 mt-1.5">
             {coords.map((c, idx) => (
               <span
                 key={c.pt.hour}
                 style={{ left: `${c.xPct}%` }}
-                className={`absolute -translate-x-1/2 text-[10px] font-mono-num text-[#786D61] whitespace-nowrap ${
-                  idx % 2 === 1 ? 'hidden sm:inline' : ''
-                }`}
+                className={`absolute -translate-x-1/2 text-[10.5px] font-mono-num tabular-nums whitespace-nowrap ${
+                  c.pt.time === anchorTimeLabel
+                    ? 'text-[#8C6429] font-bold'
+                    : 'text-[#786D61]'
+                } ${idx % 2 === 1 ? 'hidden sm:inline' : ''}`}
               >
                 {c.pt.time}
               </span>
@@ -571,26 +649,26 @@ export const ForecastPrecisionChart: React.FC<ForecastPrecisionChartProps> = Rea
         </div>
       </div>
 
-      {/* Compact Legend Strip */}
-      <div className="px-4 pb-2 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-[11px] text-[#5C5145]">
-        <span className="inline-flex items-center gap-1.5">
-          <span className="w-3 h-2.5 bg-[#B53226]/15 border border-dashed border-[#B53226]/45 rounded-[2px]" />
+      {/* Editorial Legend Pill Strip */}
+      <div className="px-4 pt-1 pb-2.5 flex flex-wrap items-center justify-center gap-2 text-[11px] text-[#5C5145]">
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#F7F3EB]/90 border border-[#E5DCCB]">
+          <span className="w-3 h-2.5 bg-gradient-to-b from-[#B53226]/28 to-[#C98A54]/10 border border-dashed border-[#B53226]/45 rounded-[2px]" />
           置信区间
         </span>
-        <span className="inline-flex items-center gap-1.5">
-          <span className="w-3.5 h-0.5 bg-[#1A1715]" />
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#F7F3EB]/90 border border-[#E5DCCB]">
+          <span className="w-3.5 h-0.5 bg-[#1A1715] rounded-full" />
           今日实测
         </span>
-        <span className="inline-flex items-center gap-1.5">
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#F7F3EB]/90 border border-[#E5DCCB]">
           <span className="w-3.5 h-0 border-t-2 border-dashed border-[#B53226]" />
           AI 预测 (未来4h)
         </span>
-        <span className="inline-flex items-center gap-1.5">
-          <span className="w-3.5 h-0.5 bg-[#B68B4C]/60" />
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#F7F3EB]/90 border border-[#E5DCCB]">
+          <span className="w-3.5 h-0.5 bg-[#B68B4C]/70 rounded-full" />
           昨日同期参考
         </span>
         {longCycleCompareEnabled && (
-          <span className="inline-flex items-center gap-1.5">
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#F7F3EB]/90 border border-[#E5DCCB]">
             <span
               className={`w-3.5 h-0 border-t-2 border-dashed ${
                 longCycleMode === 'lastWeek' ? 'border-[#3B5B8C]' : 'border-[#2E7D5B]'
@@ -611,40 +689,77 @@ export const ForecastPrecisionChart: React.FC<ForecastPrecisionChartProps> = Rea
 interface StaticMultiStoreSvgLayerProps {
   yMax: number;
   yTicks: number[];
-  seriesPaths: Array<{ meta: StoreThroughputSeriesMeta; d: string }>;
+  seriesPaths: Array<{ meta: StoreThroughputSeriesMeta; d: string; areaD: string }>;
 }
 
 const StaticMultiStoreSvgLayer: React.FC<StaticMultiStoreSvgLayerProps> = React.memo(
-  ({ yMax, yTicks, seriesPaths }) => (
-    <>
-      {yTicks.map((tick) => {
-        const y = SVG_H - (tick / yMax) * SVG_H;
-        return (
-          <line
-            key={tick}
-            x1={0}
-            y1={y}
-            x2={SVG_W}
-            y2={y}
-            stroke={tick === 0 ? '#DFD3BD' : '#E8DFCE'}
-            strokeDasharray={tick === 0 ? undefined : '3 3'}
-            strokeWidth={1}
+  ({ yMax, yTicks, seriesPaths }) => {
+    const isSingle = seriesPaths.length === 1;
+    const topOpacity = isSingle ? 0.2 : 0.085;
+    const midOpacity = isSingle ? 0.06 : 0.02;
+
+    return (
+      <>
+        <defs>
+          {seriesPaths.map((sp, idx) => (
+            <linearGradient
+              key={sp.meta.storeId}
+              id={`multiStoreAreaGrad-${idx}`}
+              x1="0"
+              y1="0"
+              x2="0"
+              y2="1"
+            >
+              <stop offset="0%" stopColor={sp.meta.color} stopOpacity={topOpacity} />
+              <stop offset="55%" stopColor={sp.meta.color} stopOpacity={midOpacity} />
+              <stop offset="100%" stopColor="#FCFBF8" stopOpacity={0} />
+            </linearGradient>
+          ))}
+        </defs>
+
+        {yTicks.map((tick) => {
+          const y = SVG_H - (tick / yMax) * SVG_H;
+          return (
+            <line
+              key={tick}
+              x1={0}
+              y1={y}
+              x2={SVG_W}
+              y2={y}
+              stroke={tick === 0 ? '#D8CCB6' : '#E7DEC9'}
+              strokeDasharray={tick === 0 ? undefined : '2 4'}
+              strokeWidth={tick === 0 ? 1.15 : 1}
+              vectorEffect="non-scaling-stroke"
+            />
+          );
+        })}
+
+        {seriesPaths.map((sp, idx) =>
+          sp.areaD ? (
+            <path
+              key={`${sp.meta.storeId}-area`}
+              d={sp.areaD}
+              fill={`url(#multiStoreAreaGrad-${idx})`}
+              stroke="none"
+            />
+          ) : null,
+        )}
+
+        {seriesPaths.map((sp) => (
+          <path
+            key={sp.meta.storeId}
+            d={sp.d}
+            fill="none"
+            stroke={sp.meta.color}
+            strokeWidth={isSingle ? 2.6 : 2.25}
+            strokeLinecap="round"
+            strokeLinejoin="round"
             vectorEffect="non-scaling-stroke"
           />
-        );
-      })}
-      {seriesPaths.map((sp) => (
-        <path
-          key={sp.meta.storeId}
-          d={sp.d}
-          fill="none"
-          stroke={sp.meta.color}
-          strokeWidth={2.25}
-          vectorEffect="non-scaling-stroke"
-        />
-      ))}
-    </>
-  ),
+        ))}
+      </>
+    );
+  },
 );
 
 interface MultiStoreTrendChartProps {
@@ -693,7 +808,11 @@ export const MultiStoreTrendChart: React.FC<MultiStoreTrendChartProps> = React.m
       for (let i = 0; i < n; i++) {
         pts.push({ x: xOf(i), y: yOf(Number(points[i][s.storeId] ?? 0)) });
       }
-      return { meta: s, d: buildMonotonePath(pts) };
+      return {
+        meta: s,
+        d: buildMonotonePath(pts),
+        areaD: buildMonotoneAreaPath(pts),
+      };
     });
 
     const dots = points.map((pt, i) => ({
@@ -769,9 +888,18 @@ export const MultiStoreTrendChart: React.FC<MultiStoreTrendChartProps> = React.m
     });
   };
 
+  if (points.length === 0 || series.length === 0) {
+    return (
+      <div className="w-full h-full min-h-[235px] flex flex-col items-center justify-center rounded-xl bg-[#FAF6EE]/60 border border-dashed border-[#DFD3BD] text-xs text-[#786D61] font-serif-sc gap-1">
+        <span className="text-[#B68B4C]">暂无门店吞吐曲线</span>
+        <span className="text-[11px] text-[#8E8173]">请选择门店或等待实时订单流更新</span>
+      </div>
+    );
+  }
+
   return (
-    <div className="w-full h-[235px] flex items-stretch pt-2.5 pr-4 select-none">
-      <div className="w-9 shrink-0 flex flex-col justify-between items-end pr-2 pb-5 text-[10px] font-mono-num text-[#786D61] tabular-nums">
+    <div className="w-full h-full min-h-[235px] flex items-stretch pt-3 pr-4 select-none">
+      <div className="w-10 shrink-0 flex flex-col justify-between items-end pr-2.5 pb-6 text-[10.5px] font-mono-num font-medium text-[#786D61] tabular-nums">
         {yTicks.map((t) => (
           <span key={t} className="leading-none">
             {t}
@@ -779,7 +907,7 @@ export const MultiStoreTrendChart: React.FC<MultiStoreTrendChartProps> = React.m
         ))}
       </div>
 
-      <div className="flex-1 min-w-0 mx-3 flex flex-col">
+      <div className="flex-1 min-w-0 mx-2.5 flex flex-col">
         <div
           ref={plotRef}
           onPointerEnter={() => {
@@ -814,7 +942,7 @@ export const MultiStoreTrendChart: React.FC<MultiStoreTrendChartProps> = React.m
           <div
             ref={crosshairRef}
             style={{ opacity: 0 }}
-            className="pointer-events-none absolute top-0 bottom-0 w-0 border-l border-dashed border-[#B68B4C]/65"
+            className="pointer-events-none absolute top-0 bottom-0 w-[1.5px] -translate-x-1/2 bg-gradient-to-b from-[#B68B4C]/15 via-[#B68B4C]/80 to-[#B68B4C]/15 transition-opacity duration-100"
           />
 
           <div className="pointer-events-none absolute inset-0">
@@ -827,37 +955,38 @@ export const MultiStoreTrendChart: React.FC<MultiStoreTrendChartProps> = React.m
                     top: `${v.yPct}%`,
                     borderColor: v.color,
                   }}
-                  className="absolute -translate-x-1/2 -translate-y-1/2 w-1.5 h-1.5 rounded-full bg-[#FCFBF8] border-[1.5px]"
+                  className="absolute -translate-x-1/2 -translate-y-1/2 w-2 h-2 rounded-full bg-[#FCFBF8] border-[1.75px] shadow-[0_0_0_1.5px_rgba(252,251,248,0.85)]"
                 />
               )),
             )}
           </div>
 
-          {/* Pre-mounted Direct-DOM Tooltip (0 React renders on pointermove) */}
+          {/* Pre-mounted Pure CSS Frosted-Glass Direct-DOM Tooltip (0 React renders on pointermove) */}
           <div
             ref={tooltipRef}
             style={{ opacity: 0, top: '6px' }}
-            className="pointer-events-none absolute z-30 min-w-[148px] rounded-[6px] bg-[#FCFBF8] border border-[#DFD3BD] shadow-md p-2.5 text-xs text-[#1A1715]"
+            className="pointer-events-none absolute z-30 min-w-[162px] rounded-xl yb-frost-light p-3 text-xs text-[#1A1715] transition-opacity duration-100"
           >
             <div
               ref={tooltipTimeRef}
-              className="font-bold font-mono-num border-b border-[#E8DFCE] pb-1 mb-1.5"
+              className="font-bold font-mono-num tabular-nums text-[12px] text-[#1A1715] pb-1.5"
             />
-            <div className="space-y-1">
+            <div className="yb-gold-rule-left mb-2" />
+            <div className="space-y-1.5">
               {series.map((s, idx) => (
                 <div key={s.storeId} className="flex items-center justify-between gap-3 text-[11px]">
                   <span className="inline-flex items-center gap-1.5 text-[#5C5145]">
                     <span
-                      className="w-2 h-2 rounded-full shrink-0"
+                      className="w-2 h-2 rounded-full shrink-0 ring-2 ring-[#FCFBF8]"
                       style={{ backgroundColor: s.color }}
                     />
-                    {s.shortName}
+                    <span className="font-serif-sc">{s.shortName}</span>
                   </span>
                   <strong
                     ref={(el) => {
                       tooltipValRefs.current[idx] = el;
                     }}
-                    className="font-mono-num text-[#1A1715]"
+                    className="font-mono-num tabular-nums text-[#1A1715]"
                   />
                 </div>
               ))}
@@ -865,12 +994,12 @@ export const MultiStoreTrendChart: React.FC<MultiStoreTrendChartProps> = React.m
           </div>
         </div>
 
-        <div className="relative h-5 shrink-0 mt-1">
+        <div className="relative h-6 shrink-0 mt-1.5">
           {dotCoords.map((c) => (
             <span
               key={c.time}
               style={{ left: `${c.xPct}%` }}
-              className="absolute -translate-x-1/2 text-[10px] font-mono-num text-[#786D61] whitespace-nowrap"
+              className="absolute -translate-x-1/2 text-[10.5px] font-mono-num tabular-nums text-[#786D61] whitespace-nowrap"
             >
               {c.time}
             </span>
@@ -889,12 +1018,26 @@ interface StaticDualComparisonSvgLayerProps {
   yMax: number;
   yTicks: number[];
   yesterdayPath: string;
+  yesterdayAreaPath: string;
   todayPath: string;
+  todayAreaPath: string;
 }
 
 const StaticDualComparisonSvgLayer: React.FC<StaticDualComparisonSvgLayerProps> = React.memo(
-  ({ yMax, yTicks, yesterdayPath, todayPath }) => (
+  ({ yMax, yTicks, yesterdayPath, yesterdayAreaPath, todayPath, todayAreaPath }) => (
     <>
+      <defs>
+        <linearGradient id="dualTodayAreaGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#B53226" stopOpacity={0.2} />
+          <stop offset="55%" stopColor="#C98A54" stopOpacity={0.07} />
+          <stop offset="100%" stopColor="#FCFBF8" stopOpacity={0} />
+        </linearGradient>
+        <linearGradient id="dualYesterdayAreaGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#B68B4C" stopOpacity={0.12} />
+          <stop offset="100%" stopColor="#FCFBF8" stopOpacity={0} />
+        </linearGradient>
+      </defs>
+
       {yTicks.map((tick) => {
         const y = SVG_H - (tick / yMax) * SVG_H;
         return (
@@ -904,20 +1047,27 @@ const StaticDualComparisonSvgLayer: React.FC<StaticDualComparisonSvgLayerProps> 
             y1={y}
             x2={SVG_W}
             y2={y}
-            stroke={tick === 0 ? '#DFD3BD' : '#E8DFCE'}
-            strokeDasharray={tick === 0 ? undefined : '3 3'}
-            strokeWidth={1}
+            stroke={tick === 0 ? '#D8CCB6' : '#E7DEC9'}
+            strokeDasharray={tick === 0 ? undefined : '2 4'}
+            strokeWidth={tick === 0 ? 1.15 : 1}
             vectorEffect="non-scaling-stroke"
           />
         );
       })}
+      {yesterdayAreaPath && (
+        <path d={yesterdayAreaPath} fill="url(#dualYesterdayAreaGrad)" stroke="none" />
+      )}
+      {todayAreaPath && (
+        <path d={todayAreaPath} fill="url(#dualTodayAreaGrad)" stroke="none" />
+      )}
       {yesterdayPath && (
         <path
           d={yesterdayPath}
           fill="none"
-          stroke="#8E8173"
-          strokeWidth={2}
+          stroke="#9B8B77"
+          strokeWidth={1.9}
           strokeDasharray="5 4"
+          strokeLinecap="round"
           vectorEffect="non-scaling-stroke"
         />
       )}
@@ -927,6 +1077,8 @@ const StaticDualComparisonSvgLayer: React.FC<StaticDualComparisonSvgLayerProps> 
           fill="none"
           stroke="#B53226"
           strokeWidth={2.5}
+          strokeLinecap="round"
+          strokeLinejoin="round"
           vectorEffect="non-scaling-stroke"
         />
       )}
@@ -960,7 +1112,7 @@ export const DualComparisonChart: React.FC<DualComparisonChartProps> = React.mem
     };
   }, []);
 
-  const { yMax, yTicks, todayPath, yesterdayPath, coords } = useMemo(() => {
+  const { yMax, yTicks, todayPath, todayAreaPath, yesterdayPath, yesterdayAreaPath, coords } = useMemo(() => {
     let maxVal = 2;
     for (let i = 0; i < points.length; i++) {
       if (points[i].today > maxVal) maxVal = points[i].today;
@@ -991,7 +1143,9 @@ export const DualComparisonChart: React.FC<DualComparisonChartProps> = React.mem
       yMax: nice.max,
       yTicks: nice.ticks,
       todayPath: buildMonotonePath(tPts),
+      todayAreaPath: buildMonotoneAreaPath(tPts),
       yesterdayPath: buildMonotonePath(yPts),
+      yesterdayAreaPath: buildMonotoneAreaPath(yPts),
       coords: mapped,
     };
   }, [points]);
@@ -1044,10 +1198,19 @@ export const DualComparisonChart: React.FC<DualComparisonChartProps> = React.mem
     });
   };
 
+  if (points.length === 0) {
+    return (
+      <div className="w-full h-full min-h-[214px] flex flex-col items-center justify-center rounded-xl bg-[#FAF6EE]/60 border border-dashed border-[#DFD3BD] text-xs text-[#786D61] font-serif-sc gap-1">
+        <span className="text-[#B68B4C]">暂无同期对比数据</span>
+        <span className="text-[11px] text-[#8E8173]">今日与昨日同期数据就绪后自动呈现</span>
+      </div>
+    );
+  }
+
   return (
-    <div className="w-full h-[205px] flex flex-col select-none">
-      <div className="flex-1 min-h-0 flex items-stretch pt-2 pr-4">
-        <div className="w-8 shrink-0 flex flex-col justify-between items-end pr-1.5 pb-5 text-[10px] font-mono-num text-[#786D61] tabular-nums">
+    <div className="w-full h-full min-h-[214px] flex flex-col select-none">
+      <div className="flex-1 min-h-0 flex items-stretch pt-2.5 pr-4">
+        <div className="w-9 shrink-0 flex flex-col justify-between items-end pr-2 pb-6 text-[10.5px] font-mono-num font-medium text-[#786D61] tabular-nums">
           {yTicks.map((t) => (
             <span key={t} className="leading-none">
               {t}
@@ -1055,7 +1218,7 @@ export const DualComparisonChart: React.FC<DualComparisonChartProps> = React.mem
           ))}
         </div>
 
-        <div className="flex-1 min-w-0 mx-3 flex flex-col">
+        <div className="flex-1 min-w-0 mx-2.5 flex flex-col">
           <div
             ref={plotRef}
             onPointerEnter={() => {
@@ -1084,14 +1247,16 @@ export const DualComparisonChart: React.FC<DualComparisonChartProps> = React.mem
                 yMax={yMax}
                 yTicks={yTicks}
                 yesterdayPath={yesterdayPath}
+                yesterdayAreaPath={yesterdayAreaPath}
                 todayPath={todayPath}
+                todayAreaPath={todayAreaPath}
               />
             </svg>
 
             <div
               ref={crosshairRef}
               style={{ opacity: 0 }}
-              className="pointer-events-none absolute top-0 bottom-0 w-0 border-l border-dashed border-[#B53226]/55"
+              className="pointer-events-none absolute top-0 bottom-0 w-[1.5px] -translate-x-1/2 bg-gradient-to-b from-[#B68B4C]/15 via-[#B53226]/70 to-[#B68B4C]/20 transition-opacity duration-100"
             />
 
             <div className="pointer-events-none absolute inset-0">
@@ -1099,11 +1264,11 @@ export const DualComparisonChart: React.FC<DualComparisonChartProps> = React.mem
                 <React.Fragment key={c.pt.time}>
                   <span
                     style={{ left: `${c.xPct}%`, top: `${c.yesterdayYPct}%` }}
-                    className="absolute -translate-x-1/2 -translate-y-1/2 w-1.5 h-1.5 rounded-full bg-[#FAF6EE] border-[1.5px] border-[#8E8173]"
+                    className="absolute -translate-x-1/2 -translate-y-1/2 w-1.5 h-1.5 rounded-full bg-[#FAF6EE] border-[1.5px] border-[#9B8B77]"
                   />
                   <span
                     style={{ left: `${c.xPct}%`, top: `${c.todayYPct}%` }}
-                    className="absolute -translate-x-1/2 -translate-y-1/2 w-1.5 h-1.5 rounded-full bg-[#FCFBF8] border-[1.8px] border-[#B53226]"
+                    className="absolute -translate-x-1/2 -translate-y-1/2 w-2 h-2 rounded-full bg-[#FCFBF8] border-[1.8px] border-[#B53226] shadow-[0_0_0_1.5px_rgba(252,251,248,0.85)]"
                   />
                 </React.Fragment>
               ))}
@@ -1112,26 +1277,33 @@ export const DualComparisonChart: React.FC<DualComparisonChartProps> = React.mem
             <div
               ref={tooltipRef}
               style={{ opacity: 0, top: '4px' }}
-              className="pointer-events-none absolute z-30 min-w-[136px] rounded-[6px] bg-[#FCFBF8] border border-[#DFD3BD] shadow-md p-2 text-xs text-[#1A1715] space-y-1"
+              className="pointer-events-none absolute z-30 min-w-[144px] rounded-xl yb-frost-light p-2.5 text-xs text-[#1A1715] space-y-1.5 transition-opacity duration-100"
             >
-              <div ref={timeRef} className="font-mono-num font-bold border-b border-[#E8DFCE] pb-1" />
+              <div ref={timeRef} className="font-mono-num tabular-nums font-bold text-[12px]" />
+              <div className="yb-gold-rule-left" />
               <div className="flex justify-between gap-2 text-[11px]">
-                <span className="text-[#B53226]">今日</span>
-                <strong ref={todayRef} className="font-mono-num" />
+                <span className="inline-flex items-center gap-1.5 text-[#B53226] font-serif-sc font-bold">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#B53226]" />
+                  今日
+                </span>
+                <strong ref={todayRef} className="font-mono-num tabular-nums" />
               </div>
               <div className="flex justify-between gap-2 text-[11px]">
-                <span className="text-[#786D61]">昨日同期</span>
-                <strong ref={yesterdayRef} className="font-mono-num" />
+                <span className="inline-flex items-center gap-1.5 text-[#786D61] font-serif-sc">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#9B8B77]" />
+                  昨日同期
+                </span>
+                <strong ref={yesterdayRef} className="font-mono-num tabular-nums" />
               </div>
             </div>
           </div>
 
-          <div className="relative h-5 shrink-0 mt-1">
+          <div className="relative h-6 shrink-0 mt-1.5">
             {coords.map((c) => (
               <span
                 key={c.pt.time}
                 style={{ left: `${c.xPct}%` }}
-                className="absolute -translate-x-1/2 text-[10px] font-mono-num text-[#786D61] whitespace-nowrap"
+                className="absolute -translate-x-1/2 text-[10.5px] font-mono-num tabular-nums text-[#786D61] whitespace-nowrap"
               >
                 {c.pt.time}
               </span>
@@ -1140,13 +1312,13 @@ export const DualComparisonChart: React.FC<DualComparisonChartProps> = React.mem
         </div>
       </div>
 
-      <div className="px-3 pb-1 flex items-center justify-center gap-4 text-[11px] text-[#5C5145]">
-        <span className="inline-flex items-center gap-1.5">
-          <span className="w-3.5 h-0.5 bg-[#B53226]" />
+      <div className="px-3 pt-1 pb-2 flex items-center justify-center gap-2 text-[11px] text-[#5C5145]">
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#F7F3EB]/90 border border-[#E5DCCB]">
+          <span className="w-3.5 h-0.5 bg-[#B53226] rounded-full" />
           今日
         </span>
-        <span className="inline-flex items-center gap-1.5">
-          <span className="w-3.5 h-0 border-t-2 border-dashed border-[#8E8173]" />
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#F7F3EB]/90 border border-[#E5DCCB]">
+          <span className="w-3.5 h-0 border-t-2 border-dashed border-[#9B8B77]" />
           昨日同期
         </span>
       </div>
