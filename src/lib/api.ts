@@ -20,7 +20,7 @@ import type {
 const DEFAULT_REQUEST_TIMEOUT_MS = 12_000;
 let inFlightBootstrapPromise: Promise<AdminSnapshot> | null = null;
 
-function createIdempotencyKey(): string {
+export function createIdempotencyKey(): string {
   if (typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.randomUUID === 'function') {
     return globalThis.crypto.randomUUID();
   }
@@ -181,9 +181,10 @@ export const adminApi = {
     note?: string;
     paidByBalance?: boolean;
     items: { dishId?: string; name: string; photo: string; spec: string; price: number; qty: number }[];
-  }) =>
+  }, operationKey?: string) =>
     requestJson<{ order: AdminOrder; revision?: number; evictedOrderIds?: string[] }>('/api/v1/orders', {
       method: 'POST',
+      headers: operationKey ? { 'Idempotency-Key': operationKey } : undefined,
       body: JSON.stringify(payload),
     }),
 

@@ -1,3 +1,4 @@
+import { createIdempotencyKey } from '../lib/api';
 import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, BellRing, CheckCircle2, ChevronDown, ChevronUp, Clock, Flame, Plus, Search, X } from 'lucide-react';
 import {
@@ -29,7 +30,7 @@ interface OrdersViewProps {
   focusOverdueNonce?: number;
   onOverdueOnlyChange?: (next: boolean) => void;
   onAdvanceOrder: (orderId: string, nextStatus: OrderStatus) => Promise<void>;
-  onCreateOrder: (payload: {
+  onCreateOrder: (operationKey: string, payload: {
     storeId: StoreId;
     diningType: '堂食' | '自提';
     tableOrCode: string;
@@ -79,6 +80,7 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
   const deferredQuery = useDeferredValue(query);
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(orders[0]?.id ?? null);
   const [efficiencyPanelOpen, setEfficiencyPanelOpen] = useState(true);
+  const orderOperationKey = useRef('');
   const [showNewModal, setShowNewModal] = useState(false);
   const [highlightedOrderIds, setHighlightedOrderIds] = useState<string[]>([]);
   const [urgingBatch, setUrgingBatch] = useState(false);
@@ -251,6 +253,7 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
     setSelectedDishIds([]);
     setFormError('');
     setShowNewModal(true);
+    orderOperationKey.current = createIdempotencyKey();
   };
 
   const handleSubmitOrder = async (e: React.FormEvent) => {
@@ -282,7 +285,7 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
 
     try {
       setSubmitting(true);
-      await onCreateOrder({
+      await onCreateOrder(orderOperationKey.current, {
         storeId: newStoreId,
         diningType: newDiningType,
         tableOrCode: newTableOrCode.trim(),

@@ -36,6 +36,9 @@ import {
   getBootstrapInlineScript,
   getDb,
   getDbRevision,
+  getOrderReceipt,
+  identifyOrderRequest,
+  ORDER_RETRY_WINDOW_MS,
   getSerializedBootstrapAsync,
   getSerializedOverviewViewAsync,
   getSerializedReadEndpointAsync,
@@ -321,6 +324,30 @@ async function startServer() {
       return;
     }
 
+    const orderCreate = req.method === 'POST' && /^\/orders\/?$/i.test(req.path);
+    if (orderCreate) {
+      const rawKey = req.headers['idempotency-key'] ?? req.body?.requestId;
+      if (rawKey !== undefined) {
+        const key = normalizeIdempotencyKey(rawKey);
+        if (!key) {
+          res.status(400).json({ error: '无效的下单重试标识' });
+          return;
+        }
+        const identity = identifyOrderRequest(key, req.body ?? {});
+        const receipt = getOrderReceipt(identity.keyHash);
+        if (receipt) {
+          if (receipt.bodyHash !== identity.bodyHash) {
+            res.status(409).json({ error: '这次下单已确认，内容已更改。如需再下一单，请重新打开补录。' });
+          } else {
+            res.setHeader('X-Idempotent-Replay', 'true');
+            res.status(201).json(receipt.response);
+          }
+          return;
+        }
+        res.locals.orderRequest = identity;
+      }
+    }
+
     const ifMatch = req.headers['if-match'];
     if (typeof ifMatch === 'string' && ifMatch.trim()) {
       const m = ifMatch.match(/rev-(\d+)/);
@@ -337,7 +364,7 @@ async function startServer() {
       }
     }
 
-    if (req.method === 'POST') {
+    if (req.method === 'POST' && !orderCreate) {
       const rawKey = req.headers['idempotency-key'] ?? req.body?.requestId;
       const key = normalizeIdempotencyKey(rawKey);
       if (key) {
@@ -842,8 +869,11 @@ async function startServer() {
 
     const retained = retainOrdersAfterInsert([draftOrder, ...db.orders]);
     const removed = retained.evictedOrderIds.length ? { evictedOrderIds: retained.evictedOrderIds } : {};
-    persistDb({ ...db, orders: retained.orders }, { orderUpsert: draftOrder, ...removed });
-    res.status(201).json({ order: draftOrder, totalCents, revision: getDbRevision(), ...removed });
+    const response = { order: draftOrder, totalCents, revision: getDbRevision() + 1, ...removed };
+    const identity = res.locals.orderRequest;
+    const receipt = identity ? { ...identity, expiresAt: Date.now() + ORDER_RETRY_WINDOW_MS, response } : undefined;
+    persistDb({ ...db, orders: retained.orders }, { orderUpsert: draftOrder, ...removed }, receipt);
+    res.status(201).json(response);
   });
 
   app.patch('/api/v1/orders/:id/status', (req, res) => {

@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { promisify } from 'node:util';
@@ -16,7 +16,7 @@ import {
   projectIncrementalStoreSummaries,
   type IncrementalAnalyticsState,
 } from '../lib/adminLogic.ts';
-import type { AdminSnapshot, SnapshotDeltaPatch, SseSnapshotEvent, StoreId } from '../types/admin.ts';
+import type { AdminOrder, AdminSnapshot, SnapshotDeltaPatch, SseSnapshotEvent, StoreId } from '../types/admin.ts';
 
 const brotliCompressAsync = promisify(zlib.brotliCompress);
 const gzipAsync = promisify(zlib.gzip);
@@ -25,6 +25,42 @@ const DATA_DIR = path.resolve(process.cwd(), '.data');
 const DB_FILE = path.join(DATA_DIR, 'heshiliu-db.json');
 const WAL_FILE = path.join(DATA_DIR, 'heshiliu-wal.ndjson');
 const WAL_COMPACT_THRESHOLD = 120;
+
+// Receipts belong exclusively to the storage layer; never include them in a public snapshot or SSE patch.
+interface OrderReceipt {
+  keyHash: string;
+  bodyHash: string;
+  expiresAt: number;
+  response: { order: AdminOrder; totalCents: number; revision: number };
+}
+
+const orderReceipts = new Map<string, OrderReceipt>();
+export const ORDER_RETRY_WINDOW_MS = 10 * 60_000;
+
+export function identifyOrderRequest(key: string, body: unknown) {
+  const canonical = JSON.stringify(body, (_property, value) => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+    return Object.fromEntries(Object.keys(value).sort().map(name => [name, value[name]]));
+  });
+  return {
+    keyHash: createHash('sha256').update(key).digest('hex'),
+    bodyHash: createHash('sha256').update(canonical).digest('hex'),
+  };
+}
+
+function pruneOrderReceipts(now = Date.now()): void {
+  for (const [key, receipt] of orderReceipts) {
+    if (receipt.expiresAt > now) break;
+    orderReceipts.delete(key);
+  }
+}
+
+export function getOrderReceipt(keyHash: string): OrderReceipt | undefined {
+  ensureLoaded();
+  pruneOrderReceipts();
+  const receipt = orderReceipts.get(keyHash);
+  return receipt && receipt.expiresAt > Date.now() ? receipt : undefined;
+}
 
 let memoryDb: AdminSnapshot | null = null;
 let incrementalState: IncrementalAnalyticsState | null = null;
@@ -270,7 +306,10 @@ function replaceSnapshot(snapshot: AdminSnapshot): void {
   const fd = fs.openSync(temporary, 'wx', 0o600);
   try {
     try {
-      fs.writeFileSync(fd, serializeSnapshotFast(snapshot, snapshot.revision!));
+      pruneOrderReceipts();
+      const json = serializeSnapshotFast(snapshot, snapshot.revision!);
+      const privateReceipts = JSON.stringify([...orderReceipts.values()]);
+      fs.writeFileSync(fd, json.slice(0, -1) + ',"orderReceipts":' + privateReceipts + '}');
       fs.fsyncSync(fd);
     } finally {
       fs.closeSync(fd);
@@ -281,8 +320,14 @@ function replaceSnapshot(snapshot: AdminSnapshot): void {
   }
 }
 
-function appendWal(rev: number, serverNow: string, patch: SnapshotDeltaPatch): void {
-  const line = Buffer.from(JSON.stringify({ rev, serverNow, patch }) + '\n');
+function appendWal(rev: number, serverNow: string, patch: SnapshotDeltaPatch, receipt?: OrderReceipt): void {
+  // The order is already in the public delta. Store its replay metadata once beside that delta.
+  let retry;
+  if (receipt) {
+    const { order, ...response } = receipt.response;
+    retry = { ...receipt, response };
+  }
+  const line = Buffer.from(JSON.stringify({ rev, serverNow, patch, retry }) + '\n');
   const fd = fs.openSync(WAL_FILE, fs.constants.O_RDWR | fs.constants.O_CREAT, 0o600);
   try {
     if (walRepairOffset !== undefined) {
@@ -364,6 +409,11 @@ function replayWal(base: AdminSnapshot, raw: Buffer): AdminSnapshot {
     if (record.rev <= base.revision!) continue;
     if (record.rev !== snapshot.revision! + 1) throw new Error('Unexpected WAL revision');
     snapshot = applySnapshotDeltaPatch(snapshot, record.patch, record.rev, record.serverNow);
+    if (record.retry && record.retry.expiresAt > Date.now()) {
+      if (!record.patch.orderUpsert) throw new Error('Order receipt is missing its committed order');
+      const receipt = { ...record.retry, response: { ...record.retry.response, order: record.patch.orderUpsert } };
+      orderReceipts.set(receipt.keyHash, receipt);
+    }
     replayed++;
   }
   walEntriesSinceCompaction = replayed;
@@ -375,7 +425,12 @@ function ensureLoaded(): AdminSnapshot {
   const raw = readOptionalFile(DB_FILE);
   const wal = readOptionalFile(WAL_FILE);
   if (!raw && wal?.length) throw new Error('Cannot replay WAL without a base snapshot');
-  const parsed: AdminSnapshot = raw ? JSON.parse(raw.toString('utf8')) : createInitialSnapshot();
+  const stored: AdminSnapshot & { orderReceipts?: OrderReceipt[] } = raw ? JSON.parse(raw.toString('utf8')) : createInitialSnapshot();
+  const { orderReceipts: receipts = [], ...parsed } = stored;
+  orderReceipts.clear();
+  for (const receipt of receipts) {
+    if (receipt.expiresAt > Date.now()) orderReceipts.set(receipt.keyHash, receipt);
+  }
   if (!parsed ||
       ![parsed.stores, parsed.dishes, parsed.orders, parsed.members, parsed.signageBoards, parsed.collabTasks].every(Array.isArray) ||
       !parsed.themeSpec || (parsed.revision !== undefined && (!Number.isSafeInteger(parsed.revision) || parsed.revision < 1))) {
@@ -426,14 +481,15 @@ function ensureLoaded(): AdminSnapshot {
   return loaded;
 }
 
-export function persistDb(next: AdminSnapshot, patch?: SnapshotDeltaPatch): void {
+export function persistDb(next: AdminSnapshot, patch?: SnapshotDeltaPatch, receipt?: OrderReceipt): void {
   ensureLoaded();
   const prevRevision = currentRevision;
   const revision = prevRevision + 1;
   const serverNow = new Date().toISOString();
   const stamped = { ...next, revision, serverNow };
   if (patch && !patch.fullReset) {
-    appendWal(revision, serverNow, patch);
+    appendWal(revision, serverNow, patch, receipt);
+    if (receipt) orderReceipts.set(receipt.keyHash, receipt);
     walEntriesSinceCompaction++;
     if (walEntriesSinceCompaction >= WAL_COMPACT_THRESHOLD) scheduleDiskCompaction();
   } else {

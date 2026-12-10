@@ -9,7 +9,7 @@ function runStore(cwd: string, source: string) {
   const storage = new URL('./storeDb.ts', import.meta.url).href;
   return spawnSync(process.execPath, [
     '--import', import.meta.resolve('tsx'), '--input-type=module', '-e',
-    `import { getDb, persistDb, resetDb, getSerializedBootstrap, subscribeDbChanges, flushDbSync } from ${JSON.stringify(storage)};
+    `import { getDb, persistDb, resetDb, getSerializedBootstrap, subscribeDbChanges, flushDbSync, identifyOrderRequest, getOrderReceipt, ORDER_RETRY_WINDOW_MS } from ${JSON.stringify(storage)};
      import fs from 'node:fs'; import assert from 'node:assert/strict';
      ${source}`,
   ], { cwd, encoding: 'utf8' });
@@ -111,4 +111,46 @@ test('startup preserves orphaned and malformed committed WAL records', (t) => {
   assert.equal(corrupt.status, 0, corrupt.stderr);
   assert.deepEqual(fs.readFileSync(snapshot), original);
   assert.equal(fs.readFileSync(wal, 'utf8'), 'broken\n');
+});
+
+test('a receipt and its order commit together and survive WAL replay, retention and checkpoint until expiry', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hsl-order-receipt-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const prepare = `
+    const identity = identifyOrderRequest('retry-key', { qty: 1, table: 'R-31' });
+    assert.deepEqual(identity, identifyOrderRequest('retry-key', { table: 'R-31', qty: 1 }));
+    assert.notEqual(identity.bodyHash, identifyOrderRequest('retry-key', { qty: 2, table: 'R-31' }).bodyHash);
+    const base = getDb();
+    const order = { ...base.orders[0], id: 'R-31' };
+    const response = { order, totalCents: 100, revision: base.revision + 1 };
+    const receipt = { ...identity, expiresAt: Date.now() + ORDER_RETRY_WINDOW_MS, response };
+    const add = () => persistDb({ ...base, orders: [order, ...base.orders] }, { orderUpsert: order }, receipt);
+    fs.mkdirSync('.data/heshiliu-wal.ndjson');
+    assert.throws(add);
+    assert.equal(getOrderReceipt(identity.keyHash), undefined);
+    assert.equal(getDb().revision, base.revision);
+    fs.rmdirSync('.data/heshiliu-wal.ndjson');
+    add();
+  `;
+  const first = runStore(dir, prepare);
+  assert.equal(first.status, 0, first.stderr);
+  const check = `
+    const { keyHash } = identifyOrderRequest('retry-key', {});
+    const receipt = getOrderReceipt(keyHash);
+    assert.equal(receipt.response.order.id, 'R-31');
+    assert.equal(getDb().orderReceipts, undefined);
+    const bytes = getSerializedBootstrap(false).body.toString();
+    assert.ok(!bytes.includes(keyHash) && !bytes.includes('orderReceipts'));
+  `;
+  const replay = runStore(dir, check + `
+    assert.equal(getDb().orders[0].id, 'R-31');
+    persistDb({ ...getDb(), orders: [] });
+  `);
+  assert.equal(replay.status, 0, replay.stderr);
+  const compacted = runStore(dir, check + `
+    assert.deepEqual(getDb().orders, []);
+    Date.now = () => receipt.expiresAt;
+    assert.equal(getOrderReceipt(keyHash), undefined);
+  `);
+  assert.equal(compacted.status, 0, compacted.stderr);
 });

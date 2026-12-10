@@ -580,9 +580,9 @@ export function App() {
   );
 
   const handleCreateOrder = useCallback(
-    async (payload: Parameters<typeof adminApi.createOrder>[0]) => {
+    async (operationKey: string, payload: Parameters<typeof adminApi.createOrder>[0]) => {
       await runTrackedMutation(async () => {
-        const { order, revision, evictedOrderIds } = await adminApi.createOrder(payload);
+        const { order, revision, evictedOrderIds } = await adminApi.createOrder(payload, operationKey);
         if (revision !== undefined && revision > revisionRef.current + 1) {
           await fetchBootstrap(true);
         } else if (revision === undefined || revision > revisionRef.current) {
