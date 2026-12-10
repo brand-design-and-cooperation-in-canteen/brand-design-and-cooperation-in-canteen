@@ -48,6 +48,7 @@ import {
   type PrecompressedEncoding,
 } from './src/server/storeDb.ts';
 import { ensureCustomerAssetsHydrated } from './src/server/hydrateAssets.ts';
+import { formatOrderCode } from './src/server/orderCode.ts';
 
 const brotliCompressAsync = promisify(zlib.brotliCompress);
 const gzipAsync = promisify(zlib.gzip);
@@ -110,15 +111,6 @@ let idCounter = 0;
 function nextMonotonicId(prefix: string): string {
   idCounter = (idCounter + 1) % 100000;
   return `${prefix}-${Date.now().toString(36)}-${idCounter.toString(36)}`;
-}
-
-let orderSeqCounter = 0;
-function nextOrderCode(existingOrders: AdminOrder[]): string {
-  if (orderSeqCounter === 0) {
-    orderSeqCounter = Math.max(82 + existingOrders.length, 100);
-  }
-  orderSeqCounter += 1;
-  return `HSL-261206-${String(orderSeqCounter).padStart(3, '0')}`;
 }
 
 function clampText(value: unknown, maxLen: number): string {
@@ -463,7 +455,6 @@ async function startServer() {
   });
 
   app.post('/api/v1/reset', (_req, res) => {
-    orderSeqCounter = 0;
     res.json(resetDb());
   });
 
@@ -827,9 +818,10 @@ async function startServer() {
     const totalCents = Math.max(0, originalCents - savedCents);
     const savedAmount = fromCents(savedCents);
     const total = fromCents(totalCents);
-    const nowIso = new Date().toISOString();
+    const placedAt = new Date();
+    const nowIso = placedAt.toISOString();
     const draftOrder: AdminOrder = {
-      id: nextOrderCode(db.orders),
+      id: formatOrderCode(placedAt, getDbRevision() + 1),
       storeId,
       storeName: store.name,
       tableOrCode,
