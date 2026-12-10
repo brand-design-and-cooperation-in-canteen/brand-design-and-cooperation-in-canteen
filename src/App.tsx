@@ -183,6 +183,50 @@ declare global {
   }
 }
 
+function isShallowRecordEqual<T extends string | number | boolean>(
+  a?: Record<string, T>,
+  b?: Record<string, T>,
+): boolean {
+  if (a === b) return true;
+  const keysA = a ? Object.keys(a) : [];
+  const keysB = b ? Object.keys(b) : [];
+  if (keysA.length !== keysB.length) return false;
+  for (let i = 0; i < keysA.length; i++) {
+    const key = keysA[i];
+    if (!b || !Object.prototype.hasOwnProperty.call(b, key) || a![key] !== b[key]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isVoiceAlertStateEqual(a: VoiceAlertState, b: VoiceAlertState): boolean {
+  if (a === b) return true;
+  if (a.lastThresholdPct !== b.lastThresholdPct) return false;
+  if (
+    !isShallowRecordEqual(a.latchedStores, b.latchedStores) ||
+    !isShallowRecordEqual(a.latchedAt, b.latchedAt) ||
+    !isShallowRecordEqual(a.lastAnnouncedAt, b.lastAnnouncedAt) ||
+    !isShallowRecordEqual(a.ackedUntil, b.ackedUntil)
+  ) {
+    return false;
+  }
+  if (a.snoozeQueue.length !== b.snoozeQueue.length) return false;
+  for (let i = 0; i < a.snoozeQueue.length; i++) {
+    const itemA = a.snoozeQueue[i];
+    const itemB = b.snoozeQueue[i];
+    if (
+      itemA.storeId !== itemB.storeId ||
+      itemA.shortName !== itemB.shortName ||
+      itemA.snoozedAt !== itemB.snoozedAt ||
+      itemA.snoozedUntil !== itemB.snoozedUntil
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function applyBrandThemeToDom(theme: BrandThemeSpec) {
   const root = document.documentElement;
   root.style.setProperty('--brand-primary', theme.seedColor);
@@ -284,6 +328,9 @@ export function App() {
   );
   const inFlightMutationsRef = useRef<number>(0);
   const deferredSseRevisionRef = useRef<number>(0);
+  const pendingSseEventsRef = useRef<Array<Partial<SseSnapshotEvent>>>([]);
+  const sseRafIdRef = useRef<number | null>(null);
+  const sseTimerIdRef = useRef<number | null>(null);
 
   // Global SCADA voice alert state (persists across all navigation tabs)
   const [voiceAlertEnabled, setVoiceAlertEnabled] = useState(false);
@@ -375,10 +422,20 @@ export function App() {
     setAnalyticsEpoch(inc.analyticsEpoch);
   }, []);
 
+  const applyIncrementalPatches = useCallback((patches: SnapshotDeltaPatch[]) => {
+    const inc = incrementalRef.current;
+    if (!inc || patches.length === 0) return;
+    for (let i = 0; i < patches.length; i++) {
+      applyDeltaToIncrementalAnalytics(inc, patches[i]);
+    }
+    setAnalyticsEpoch(inc.analyticsEpoch);
+  }, []);
+
   const applyServerSnapshot = useCallback(
     (data: AdminSnapshot) => {
       incrementalRef.current = createIncrementalAnalyticsState(data);
       setAnalyticsEpoch((e) => e + 1);
+      snapshotRef.current = data;
       setSnapshot(data);
       applyBrandThemeToDom(data.themeSpec);
       if (typeof data.revision === 'number') {
@@ -456,10 +513,131 @@ export function App() {
     return () => window.clearTimeout(timer);
   }, []);
 
-  // Live SSE synchronization across multi-client terminals (delta-patch first, deadband clock sync)
+  // Live SSE synchronization across multi-client terminals (rAF-coalesced delta-patch first, deadband clock sync)
   useEffect(() => {
     if (typeof EventSource === 'undefined') return;
     const es = new EventSource('/api/v1/events');
+
+    const cancelScheduledSseFlush = () => {
+      if (sseRafIdRef.current !== null && typeof window !== 'undefined') {
+        window.cancelAnimationFrame(sseRafIdRef.current);
+        sseRafIdRef.current = null;
+      }
+      if (sseTimerIdRef.current !== null && typeof window !== 'undefined') {
+        window.clearTimeout(sseTimerIdRef.current);
+        sseTimerIdRef.current = null;
+      }
+    };
+
+    const flushPendingSseEvents = () => {
+      const queued = pendingSseEventsRef.current.splice(0, pendingSseEventsRef.current.length);
+      if (queued.length === 0) return;
+
+      if (inFlightMutationsRef.current > 0) {
+        for (let i = 0; i < queued.length; i++) {
+          const rev = queued[i].revision;
+          if (typeof rev === 'number' && Number.isFinite(rev)) {
+            deferredSseRevisionRef.current = Math.max(deferredSseRevisionRef.current, rev);
+          }
+        }
+        return;
+      }
+
+      let workingSnapshot = snapshotRef.current;
+      let currentRev = revisionRef.current;
+      let appliedAny = false;
+      let needsFullRefetch = false;
+      let latestThemeSpec: BrandThemeSpec | undefined;
+      const appliedPatches: SnapshotDeltaPatch[] = [];
+
+      for (let i = 0; i < queued.length; i++) {
+        const meta = queued[i];
+        if (typeof meta.revision !== 'number' || !Number.isFinite(meta.revision)) {
+          continue;
+        }
+        if (!shouldRefetchForSseRevision(currentRev, meta.revision)) {
+          continue;
+        }
+
+        const canApplyDelta =
+          Boolean(workingSnapshot) &&
+          Boolean(meta.patch) &&
+          !meta.patch?.fullReset &&
+          typeof meta.prevRevision === 'number' &&
+          meta.prevRevision === currentRev;
+
+        if (canApplyDelta && workingSnapshot && meta.patch) {
+          workingSnapshot = applySnapshotDeltaPatch(
+            workingSnapshot,
+            meta.patch,
+            meta.revision,
+            meta.serverNow,
+          );
+          currentRev = meta.revision;
+          appliedAny = true;
+          appliedPatches.push(meta.patch);
+          if (meta.patch.themeSpec) {
+            latestThemeSpec = meta.patch.themeSpec;
+          }
+        } else {
+          needsFullRefetch = true;
+          break;
+        }
+      }
+
+      if (needsFullRefetch) {
+        void fetchBootstrap(true);
+        return;
+      }
+
+      if (appliedAny && workingSnapshot) {
+        revisionRef.current = currentRev;
+        snapshotRef.current = workingSnapshot;
+        if (latestThemeSpec) {
+          applyBrandThemeToDom(latestThemeSpec);
+        }
+        applyIncrementalPatches(appliedPatches);
+        setSnapshot(workingSnapshot);
+      }
+    };
+
+    const scheduleSseFlush = () => {
+      if (sseRafIdRef.current !== null || sseTimerIdRef.current !== null) {
+        return;
+      }
+      const isHidden = typeof document !== 'undefined' && document.hidden;
+      if (
+        !isHidden &&
+        typeof window !== 'undefined' &&
+        typeof window.requestAnimationFrame === 'function'
+      ) {
+        sseRafIdRef.current = window.requestAnimationFrame(() => {
+          sseRafIdRef.current = null;
+          flushPendingSseEvents();
+        });
+      } else if (typeof window !== 'undefined') {
+        sseTimerIdRef.current = window.setTimeout(() => {
+          sseTimerIdRef.current = null;
+          flushPendingSseEvents();
+        }, 16);
+      } else {
+        flushPendingSseEvents();
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (
+        typeof document !== 'undefined' &&
+        document.hidden &&
+        sseRafIdRef.current !== null &&
+        pendingSseEventsRef.current.length > 0
+      ) {
+        window.cancelAnimationFrame(sseRafIdRef.current);
+        sseRafIdRef.current = null;
+        scheduleSseFlush();
+      }
+    };
+
     es.onopen = () => {
       setSseStatus('live');
     };
@@ -482,41 +660,27 @@ export function App() {
           if (!shouldRefetchForSseRevision(revisionRef.current, meta.revision)) {
             return;
           }
-          const currentSnapshot = snapshotRef.current;
-          const canApplyDelta =
-            Boolean(currentSnapshot) &&
-            Boolean(meta.patch) &&
-            !meta.patch?.fullReset &&
-            typeof meta.prevRevision === 'number' &&
-            meta.prevRevision === revisionRef.current;
-
-          if (canApplyDelta && currentSnapshot && meta.patch) {
-            const patched = applySnapshotDeltaPatch(
-              currentSnapshot,
-              meta.patch,
-              meta.revision,
-              meta.serverNow,
-            );
-            revisionRef.current = meta.revision;
-            if (meta.patch.themeSpec) {
-              applyBrandThemeToDom(meta.patch.themeSpec);
-            }
-            applyIncrementalPatch(meta.patch);
-            setSnapshot(patched);
-          } else {
-            void fetchBootstrap(true);
-          }
+          pendingSseEventsRef.current.push(meta);
+          scheduleSseFlush();
         }
       } catch {
         // Ignore malformed SSE frame
       }
     };
     es.addEventListener('snapshot', onSnapshotEvent);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibilityChange);
+    }
     return () => {
+      cancelScheduledSseFlush();
+      pendingSseEventsRef.current.length = 0;
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+      }
       es.removeEventListener('snapshot', onSnapshotEvent);
       es.close();
     };
-  }, [fetchBootstrap, syncServerOffsetSafe, applyIncrementalPatch]);
+  }, [fetchBootstrap, syncServerOffsetSafe, applyIncrementalPatches]);
 
   const handleAdvanceOrder = useCallback(
     async (orderId: string, nextStatus: OrderStatus) => {
@@ -1029,7 +1193,9 @@ export function App() {
       if (wasEnabled) {
         const resetState = createInitialVoiceAlertState();
         voiceStateRef.current = resetState;
-        setVoiceAlertState(resetState);
+        setVoiceAlertState((prev) =>
+          isVoiceAlertStateEqual(prev, resetState) ? prev : resetState,
+        );
         setLastAlertText('');
         if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
           window.speechSynthesis.cancel();
@@ -1047,14 +1213,20 @@ export function App() {
       180_000,
       overloadThresholdPct,
     );
-    voiceStateRef.current = nextState;
-    setVoiceAlertState(nextState);
+    if (!isVoiceAlertStateEqual(voiceStateRef.current, nextState)) {
+      voiceStateRef.current = nextState;
+    }
+    setVoiceAlertState((prev) => (isVoiceAlertStateEqual(prev, nextState) ? prev : nextState));
 
     if (activeLatchedRows.length === 0) {
-      setLastAlertText('');
-      setEmergencyTrackedStores((prev) =>
-        prev.filter((id) => heatmapRows.find((r) => r.storeId === id)?.busyLevel === 'overload'),
-      );
+      setLastAlertText((prev) => (prev === '' ? prev : ''));
+      setEmergencyTrackedStores((prev) => {
+        if (prev.length === 0) return prev;
+        const filtered = prev.filter(
+          (id) => heatmapRows.find((r) => r.storeId === id)?.busyLevel === 'overload',
+        );
+        return filtered.length === prev.length ? prev : filtered;
+      });
     } else if (storesToAnnounce.length > 0) {
       const names = storesToAnnounce.map((r) => r.shortName);
       const message = buildVoiceAlertMessage(names, voicePresetId);

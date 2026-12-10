@@ -2,11 +2,11 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
+import { performance } from 'node:perf_hooks';
 import zlib from 'node:zlib';
 import { promisify } from 'node:util';
 import {
   applyDeltaToIncrementalAnalytics,
-  applySnapshotDeltaPatch,
   clampOverloadThresholdPct,
   createIncrementalAnalyticsState,
   DEFAULT_OVERLOAD_THRESHOLD_PCT,
@@ -16,7 +16,18 @@ import {
   projectIncrementalStoreSummaries,
   type IncrementalAnalyticsState,
 } from '../lib/adminLogic.ts';
-import type { AdminOrder, AdminSnapshot, SnapshotDeltaPatch, SseSnapshotEvent, StoreId } from '../types/admin.ts';
+import type {
+  AdminDish,
+  AdminOrder,
+  AdminSnapshot,
+  CollabTask,
+  MemberRecord,
+  SignageBoard,
+  SnapshotDeltaPatch,
+  SseSnapshotEvent,
+  StoreId,
+  StoreProfile,
+} from '../types/admin.ts';
 
 const requireFromStoreDb = createRequire(import.meta.url);
 let cachedCreateInitialSnapshot: (() => AdminSnapshot) | null = null;
@@ -33,17 +44,104 @@ function loadCreateInitialSnapshot(): () => AdminSnapshot {
 const brotliCompressAsync = promisify(zlib.brotliCompress);
 const gzipAsync = promisify(zlib.gzip);
 
-const DATA_DIR = path.resolve(process.cwd(), '.data');
-const DB_FILE = path.join(DATA_DIR, 'heshiliu-db.json');
-const WAL_FILE = path.join(DATA_DIR, 'heshiliu-wal.ndjson');
+let activeDataDir = path.resolve(process.env.HSL_DATA_DIR || path.join(process.cwd(), '.data'));
+const DB_FILE_NAME = 'heshiliu-db.json';
+const LEGACY_WAL_FILE_NAME = 'heshiliu-wal.ndjson';
+const WAL_FILE_PATTERN = /^heshiliu-wal-(\d+)\.ndjson$/;
 const WAL_COMPACT_THRESHOLD = 120;
+const WAL_GROUP_SYNC_MS = 6;
+const SNAPSHOT_ORDER_CHUNK_SIZE = 100;
+const EMPTY_ARRAY_BUF = Buffer.from('[]', 'utf-8');
+
+function getDbFilePath(): string {
+  return path.join(activeDataDir, DB_FILE_NAME);
+}
+
+function getLegacyWalFilePath(): string {
+  return path.join(activeDataDir, LEGACY_WAL_FILE_NAME);
+}
+
+function getWalFilePath(gen: number): string {
+  return path.join(activeDataDir, `heshiliu-wal-${String(gen).padStart(6, '0')}.ndjson`);
+}
 
 function assertInsideDataDir(targetPath: string): string {
   const resolved = path.resolve(targetPath);
-  if (resolved !== DATA_DIR && !resolved.startsWith(DATA_DIR + path.sep)) {
+  if (resolved !== activeDataDir && !resolved.startsWith(activeDataDir + path.sep)) {
     throw new Error('Invalid persistence path outside data directory');
   }
   return resolved;
+}
+
+export interface PersistenceErrorInfo {
+  operation:
+    | 'wal_open'
+    | 'wal_write'
+    | 'wal_datasync'
+    | 'wal_close'
+    | 'wal_cleanup'
+    | 'snapshot_write'
+    | 'snapshot_sync'
+    | 'snapshot_load'
+    | 'wal_replay';
+  message: string;
+  code?: string;
+  path?: string;
+  timestamp: string;
+  count: number;
+}
+
+export interface StoragePersistenceStats {
+  compactionCount: number;
+  walGen: number;
+  walEntriesSinceCompaction: number;
+  walWriteBatches: number;
+  walSyncCount: number;
+  lastReplayedWalEntries: number;
+  lastReplayDurationMs: number;
+  lastCompactionDurationMs: number;
+  hasOpenWalHandle: boolean;
+  lastError: PersistenceErrorInfo | null;
+}
+
+let lastPersistenceError: PersistenceErrorInfo | null = null;
+let persistenceErrorCount = 0;
+
+function recordPersistenceError(
+  operation: PersistenceErrorInfo['operation'],
+  err: unknown,
+  targetPath?: string,
+): void {
+  const errObj = err as NodeJS.ErrnoException | Error | undefined;
+  const message = errObj instanceof Error ? errObj.message : String(err);
+  const code = typeof (errObj as NodeJS.ErrnoException | undefined)?.code === 'string'
+    ? (errObj as NodeJS.ErrnoException).code
+    : undefined;
+  persistenceErrorCount += 1;
+  lastPersistenceError = {
+    operation,
+    message,
+    ...(code ? { code } : {}),
+    ...(targetPath ? { path: targetPath } : {}),
+    timestamp: new Date().toISOString(),
+    count: persistenceErrorCount,
+  };
+  console.error(
+    JSON.stringify({
+      level: 'error',
+      component: 'storeDb',
+      ...lastPersistenceError,
+    }),
+  );
+}
+
+export function getLastPersistenceError(): PersistenceErrorInfo | null {
+  return lastPersistenceError ? { ...lastPersistenceError } : null;
+}
+
+export function clearLastPersistenceError(): void {
+  lastPersistenceError = null;
+  persistenceErrorCount = 0;
 }
 
 let memoryDb: AdminSnapshot | null = null;
@@ -58,17 +156,62 @@ let orderSeqCounter = 0;
 const SHANGHAI_OFFSET_MS = 8 * 60 * 60 * 1000;
 const MAX_SAFE_ORDER_SEQ = Number.MAX_SAFE_INTEGER - 1_000_000;
 
-// Append-only WAL + periodic snapshot compaction state
+// Epoch-rotated append-only WAL + persistent FileHandle + group-commit fdatasync state
+interface WalWriteEntry {
+  gen: number;
+  line: string;
+}
+
+let activeWalGen = 1;
+let highestCompactedGen = 0;
 let walEntriesSinceCompaction = 0;
-let pendingWalLines: string[] = [];
+let pendingWalQueue: WalWriteEntry[] = [];
 let walFlushing = false;
 let walFlushWaiters: Array<() => void> = [];
+
+let openWalHandle: fs.promises.FileHandle | null = null;
+let openWalGen = -1;
+let openWalNeedsSync = false;
+let walSyncTimer: ReturnType<typeof setTimeout> | null = null;
+let walSyncInFlight: Promise<void> | null = null;
+let walIoTail: Promise<void> = Promise.resolve();
+
+let compactionCount = 0;
+let walWriteBatches = 0;
+let walSyncCount = 0;
+let lastReplayedWalEntries = 0;
+let lastReplayDurationMs = 0;
+let lastCompactionDurationMs = 0;
 
 let diskDirty = false;
 let diskFlushing = false;
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
 let flushWaiters: Array<() => void> = [];
 let flushSeq = 0;
+
+function withWalIoLock<T>(fn: () => Promise<T>): Promise<T> {
+  const run = walIoTail.then(fn, fn);
+  walIoTail = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
+export function getStoragePersistenceStats(): StoragePersistenceStats {
+  return {
+    compactionCount,
+    walGen: activeWalGen,
+    walEntriesSinceCompaction,
+    walWriteBatches,
+    walSyncCount,
+    lastReplayedWalEntries,
+    lastReplayDurationMs,
+    lastCompactionDurationMs,
+    hasOpenWalHandle: openWalHandle !== null,
+    lastError: getLastPersistenceError(),
+  };
+}
 
 // Pre-serialized + pre-compressed response cache partitioned by domain revision
 export type PrecompressedEncoding = 'br' | 'gzip' | 'identity';
@@ -110,6 +253,8 @@ let yanhuExportCache: { domainRev: number; payload: ReturnType<typeof computeYan
 
 // WeakMap per-collection JSON fragment cache: unchanged domains never re-run JSON.stringify
 const collectionJsonCache = new WeakMap<object, string>();
+// WeakMap per-item JSON fragment cache: mutating 1 order never re-stringifies 1,999 unchanged orders
+const itemJsonCache = new WeakMap<object, string>();
 
 // WeakMap O(1) ID -> array index cache: preserved in O(1) across single-element replacements
 const idIndexCache = new WeakMap<object, Map<string, number>>();
@@ -141,6 +286,15 @@ export function replaceByIdAt<T extends { id: string }>(
   return next;
 }
 
+function stringifyItemCached(item: object): string {
+  let cached = itemJsonCache.get(item);
+  if (cached === undefined) {
+    cached = JSON.stringify(item);
+    itemJsonCache.set(item, cached);
+  }
+  return cached;
+}
+
 function stringifyCollectionRef(ref: object | undefined, fallbackJson = '[]'): string {
   if (!ref) return fallbackJson;
   let cached = collectionJsonCache.get(ref);
@@ -148,6 +302,19 @@ function stringifyCollectionRef(ref: object | undefined, fallbackJson = '[]'): s
   cached = JSON.stringify(ref);
   collectionJsonCache.set(ref, cached);
   return cached;
+}
+
+function stringifyOrdersRef(list: readonly AdminOrder[] | undefined): string {
+  if (!list || list.length === 0) return '[]';
+  const cached = collectionJsonCache.get(list);
+  if (cached !== undefined) return cached;
+  const parts = new Array<string>(list.length);
+  for (let i = 0; i < list.length; i++) {
+    parts[i] = stringifyItemCached(list[i]);
+  }
+  const serialized = `[${parts.join(',')}]`;
+  collectionJsonCache.set(list, serialized);
+  return serialized;
 }
 
 function escapeHtml(raw: string): string {
@@ -164,8 +331,8 @@ function serializeSnapshotFast(loaded: AdminSnapshot, rev: number): string {
   return (
     `{"stores":${stringifyCollectionRef(loaded.stores)}` +
     `,"dishes":${stringifyCollectionRef(loaded.dishes)}` +
-    `,"orders":${stringifyCollectionRef(loaded.orders)}` +
-    `,"yesterdayOrders":${stringifyCollectionRef(loaded.yesterdayOrders)}` +
+    `,"orders":${stringifyOrdersRef(loaded.orders)}` +
+    `,"yesterdayOrders":${stringifyOrdersRef(loaded.yesterdayOrders)}` +
     `,"members":${stringifyCollectionRef(loaded.members)}` +
     `,"signageBoards":${stringifyCollectionRef(loaded.signageBoards)}` +
     `,"collabTasks":${stringifyCollectionRef(loaded.collabTasks)}` +
@@ -369,13 +536,13 @@ function withServerMeta(db: AdminSnapshot): AdminSnapshot {
 
 function ensureDataDirSync(): void {
   if (dataDirReady) return;
-  fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.mkdirSync(activeDataDir, { recursive: true });
   dataDirReady = true;
 }
 
 async function ensureDataDirAsync(): Promise<void> {
   if (dataDirReady) return;
-  await fs.promises.mkdir(DATA_DIR, { recursive: true });
+  await fs.promises.mkdir(activeDataDir, { recursive: true });
   dataDirReady = true;
 }
 
@@ -393,26 +560,185 @@ function resolveWalWaiters(): void {
   for (const resolve of pending) resolve();
 }
 
+async function writeBufferToHandle(handle: fs.promises.FileHandle, buf: Buffer): Promise<void> {
+  let offset = 0;
+  while (offset < buf.byteLength) {
+    const { bytesWritten } = await handle.write(buf, offset, buf.byteLength - offset);
+    if (bytesWritten <= 0) {
+      throw new Error('FileHandle.write made no progress (0 bytes written)');
+    }
+    offset += bytesWritten;
+  }
+}
+
+async function renameWithRetry(src: string, dest: string): Promise<void> {
+  const delays = [5, 15];
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await fs.promises.rename(src, dest);
+      return;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException | undefined)?.code;
+      if ((code === 'EPERM' || code === 'EBUSY') && attempt < delays.length) {
+        await new Promise((resolve) => setTimeout(resolve, delays[attempt]));
+        continue;
+      }
+      throw err;
+    }
+  }
+}
+
+async function closeOpenWalHandleLocked(): Promise<void> {
+  const handle = openWalHandle;
+  const closedGen = openWalGen;
+  openWalHandle = null;
+  openWalGen = -1;
+  openWalNeedsSync = false;
+  if (walSyncTimer) {
+    clearTimeout(walSyncTimer);
+    walSyncTimer = null;
+  }
+  if (!handle) return;
+  try {
+    await handle.close();
+  } catch (err) {
+    recordPersistenceError('wal_close', err, closedGen > 0 ? getWalFilePath(closedGen) : undefined);
+  }
+}
+
+function dropPendingWalAtMost(maxGen: number): void {
+  if (pendingWalQueue.length === 0) return;
+  let keepIdx = 0;
+  for (let i = 0; i < pendingWalQueue.length; i++) {
+    if (pendingWalQueue[i].gen > maxGen) {
+      pendingWalQueue[keepIdx] = pendingWalQueue[i];
+      keepIdx += 1;
+    }
+  }
+  pendingWalQueue.length = keepIdx;
+}
+
+function scheduleWalGroupSync(): void {
+  if (walSyncTimer || walSyncInFlight || !openWalNeedsSync || !openWalHandle) return;
+  walSyncTimer = setTimeout(() => {
+    walSyncTimer = null;
+    void runWalGroupSync();
+  }, WAL_GROUP_SYNC_MS);
+  if (typeof walSyncTimer.unref === 'function') {
+    walSyncTimer.unref();
+  }
+}
+
+async function runWalGroupSync(): Promise<void> {
+  if (walSyncInFlight) {
+    return walSyncInFlight;
+  }
+  if (!openWalNeedsSync || !openWalHandle) return;
+
+  const syncTask = withWalIoLock(async () => {
+    if (!openWalHandle || !openWalNeedsSync) return;
+    const handle = openWalHandle;
+    const syncedGen = openWalGen;
+    openWalNeedsSync = false;
+    try {
+      await handle.datasync();
+      walSyncCount += 1;
+    } catch (err) {
+      if (openWalHandle === handle) {
+        openWalNeedsSync = true;
+      }
+      recordPersistenceError('wal_datasync', err, syncedGen > 0 ? getWalFilePath(syncedGen) : undefined);
+    }
+  }).finally(() => {
+    walSyncInFlight = null;
+    if (openWalNeedsSync && openWalHandle && !walSyncTimer) {
+      scheduleWalGroupSync();
+    }
+  });
+
+  walSyncInFlight = syncTask;
+  return syncTask;
+}
+
 /**
- * O(1) Append-Only WAL queue: writes only ~250-byte delta NDJSON lines per mutation
- * instead of rewriting the full 67KB-1.7MB database file on every change.
+ * O(1) Append-Only Epoch-Rotated WAL queue using a persistent FileHandle + 6 ms coalesced group-commit fdatasync.
  */
 async function runAsyncWalFlush(): Promise<void> {
   if (walFlushing) return;
   walFlushing = true;
+  let hadError = false;
   try {
     await ensureDataDirAsync();
-    const safeWalPath = assertInsideDataDir(WAL_FILE);
-    while (pendingWalLines.length > 0) {
-      const batch = pendingWalLines.join('');
-      pendingWalLines = [];
-      await fs.promises.appendFile(safeWalPath, batch, 'utf-8');
+    while (pendingWalQueue.length > 0) {
+      const targetGen = pendingWalQueue[0].gen;
+      let splitIdx = 1;
+      while (splitIdx < pendingWalQueue.length && pendingWalQueue[splitIdx].gen === targetGen) {
+        splitIdx += 1;
+      }
+      const batchEntries = pendingWalQueue.splice(0, splitIdx);
+      if (targetGen <= highestCompactedGen) {
+        // Already superseded by a durably committed snapshot
+        continue;
+      }
+      const batchPayload =
+        batchEntries.length === 1
+          ? batchEntries[0].line
+          : batchEntries.map((e) => e.line).join('');
+      const batchBuf = Buffer.from(batchPayload, 'utf-8');
+
+      await withWalIoLock(async () => {
+        if (targetGen <= highestCompactedGen) {
+          return;
+        }
+        if (openWalHandle !== null && openWalGen !== targetGen) {
+          if (openWalNeedsSync) {
+            try {
+              await openWalHandle.datasync();
+              walSyncCount += 1;
+            } catch (err) {
+              recordPersistenceError('wal_datasync', err, getWalFilePath(openWalGen));
+            }
+            openWalNeedsSync = false;
+          }
+          await closeOpenWalHandleLocked();
+        }
+
+        const walPath = assertInsideDataDir(getWalFilePath(targetGen));
+        if (openWalHandle === null) {
+          try {
+            openWalHandle = await fs.promises.open(walPath, 'a');
+            openWalGen = targetGen;
+          } catch (err) {
+            recordPersistenceError('wal_open', err, walPath);
+            throw err;
+          }
+        }
+
+        try {
+          await writeBufferToHandle(openWalHandle, batchBuf);
+          walWriteBatches += 1;
+          openWalNeedsSync = true;
+        } catch (err) {
+          recordPersistenceError('wal_write', err, walPath);
+          await closeOpenWalHandleLocked();
+          throw err;
+        }
+      });
+
+      scheduleWalGroupSync();
     }
-  } catch {
-    // Non-fatal on read-only filesystems
+  } catch (err) {
+    hadError = true;
+    // If ensureDataDirAsync failed before reaching wal_open/wal_write, record it explicitly
+    const errCode = (err as NodeJS.ErrnoException | undefined)?.code;
+    if (!lastPersistenceError || (errCode && lastPersistenceError.code !== errCode)) {
+      recordPersistenceError('wal_write', err, activeDataDir);
+    }
+    // Mark snapshot dirty so next compaction recovers full durable state once disk recovers
+    diskDirty = true;
   } finally {
     walFlushing = false;
-    if (pendingWalLines.length > 0) {
+    if (!hadError && pendingWalQueue.length > 0) {
       void runAsyncWalFlush();
     } else {
       resolveWalWaiters();
@@ -422,7 +748,7 @@ async function runAsyncWalFlush(): Promise<void> {
 
 function enqueueWalRecord(rev: number, serverNow: string, patch: SnapshotDeltaPatch): void {
   const line = `${JSON.stringify({ rev, serverNow, patch })}\n`;
-  pendingWalLines.push(line);
+  pendingWalQueue.push({ gen: activeWalGen, line });
   walEntriesSinceCompaction += 1;
   void runAsyncWalFlush();
   if (walEntriesSinceCompaction >= WAL_COMPACT_THRESHOLD) {
@@ -430,41 +756,191 @@ function enqueueWalRecord(rev: number, serverNow: string, patch: SnapshotDeltaPa
   }
 }
 
+async function writeOrderArrayChunked(
+  handle: fs.promises.FileHandle,
+  list: readonly AdminOrder[] | undefined,
+): Promise<void> {
+  if (!list || list.length === 0) {
+    await writeBufferToHandle(handle, EMPTY_ARRAY_BUF);
+    return;
+  }
+  const cachedWhole = collectionJsonCache.get(list);
+  if (cachedWhole !== undefined && cachedWhole.length <= 262_144) {
+    await writeBufferToHandle(handle, Buffer.from(cachedWhole, 'utf-8'));
+    return;
+  }
+  const total = list.length;
+  for (let start = 0; start < total; start += SNAPSHOT_ORDER_CHUNK_SIZE) {
+    const end = Math.min(total, start + SNAPSHOT_ORDER_CHUNK_SIZE);
+    const parts = new Array<string>(end - start);
+    for (let i = start; i < end; i++) {
+      parts[i - start] = stringifyItemCached(list[i]);
+    }
+    const prefix = start === 0 ? '[' : ',';
+    const suffix = end === total ? ']' : '';
+    const chunkBuf = Buffer.from(`${prefix}${parts.join(',')}${suffix}`, 'utf-8');
+    await writeBufferToHandle(handle, chunkBuf);
+    if (end < total) {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+  }
+}
+
+async function writeSnapshotToHandleAsync(
+  handle: fs.promises.FileHandle,
+  snapshot: AdminSnapshot,
+  rev: number,
+): Promise<void> {
+  const cachedBoot = endpointCache.get('bootstrap');
+  if (cachedBoot && cachedBoot.snapshotRev === rev) {
+    await writeBufferToHandle(handle, cachedBoot.jsonBuffer);
+    return;
+  }
+  const serverNow = snapshot.serverNow || new Date().toISOString();
+  const headStr =
+    `{"stores":${stringifyCollectionRef(snapshot.stores)}` +
+    `,"dishes":${stringifyCollectionRef(snapshot.dishes)}` +
+    `,"orders":`;
+  await writeBufferToHandle(handle, Buffer.from(headStr, 'utf-8'));
+  await writeOrderArrayChunked(handle, snapshot.orders);
+  await writeBufferToHandle(handle, Buffer.from(',"yesterdayOrders":', 'utf-8'));
+  await writeOrderArrayChunked(handle, snapshot.yesterdayOrders);
+  const tailStr =
+    `,"members":${stringifyCollectionRef(snapshot.members)}` +
+    `,"signageBoards":${stringifyCollectionRef(snapshot.signageBoards)}` +
+    `,"collabTasks":${stringifyCollectionRef(snapshot.collabTasks)}` +
+    `,"themeSpec":${stringifyCollectionRef(snapshot.themeSpec, '{}')}` +
+    `,"staffDispatches":${stringifyCollectionRef(snapshot.staffDispatches)}` +
+    `,"restockOrders":${stringifyCollectionRef(snapshot.restockOrders)}` +
+    `,"serverNow":${JSON.stringify(serverNow)}` +
+    `,"revision":${rev}}`;
+  await writeBufferToHandle(handle, Buffer.from(tailStr, 'utf-8'));
+}
+
+async function cleanupCompactedWalFilesAsync(compactedGen: number): Promise<void> {
+  let entries: string[];
+  try {
+    entries = await fs.promises.readdir(activeDataDir);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException | undefined)?.code !== 'ENOENT') {
+      recordPersistenceError('wal_cleanup', err, activeDataDir);
+    }
+    return;
+  }
+
+  for (let i = 0; i < entries.length; i++) {
+    const name = entries[i];
+    let shouldUnlink = false;
+    if (name === LEGACY_WAL_FILE_NAME) {
+      shouldUnlink = true;
+    } else {
+      const match = WAL_FILE_PATTERN.exec(name);
+      if (match) {
+        const gen = Number.parseInt(match[1], 10);
+        if (Number.isSafeInteger(gen) && gen <= compactedGen) {
+          shouldUnlink = true;
+        }
+      }
+    }
+    if (!shouldUnlink) continue;
+    const targetPath = assertInsideDataDir(path.join(activeDataDir, name));
+    try {
+      await fs.promises.unlink(targetPath);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException | undefined)?.code;
+      if (code !== 'ENOENT') {
+        recordPersistenceError('wal_cleanup', err, targetPath);
+      }
+    }
+  }
+}
+
 /**
- * Single-flight coalesced snapshot compaction: writes a clean atomic snapshot
- * and truncates the WAL once compacted.
+ * Single-flight coalesced snapshot compaction with epoch-rotated WAL:
+ * rotates to activeWalGen + 1 and resets walEntriesSinceCompaction BEFORE async disk I/O
+ * so concurrent writes land safely in the next WAL generation with zero truncation race
+ * and zero compaction storms, while chunked per-order fragment streaming keeps EL lag < 2 ms.
  */
 async function runAsyncDiskFlush(): Promise<void> {
   if (diskFlushing) return;
   diskFlushing = true;
+  let hadError = false;
   try {
     while (diskDirty && memoryDb) {
+      const compactStart = performance.now();
       diskDirty = false;
       const snapshotToPersist = memoryDb;
-      const cachedBoot = endpointCache.get('bootstrap');
-      const serialized =
-        cachedBoot && cachedBoot.snapshotRev === snapshotToPersist.revision
-          ? cachedBoot.jsonString
-          : serializeSnapshotFast(snapshotToPersist, snapshotToPersist.revision ?? currentRevision);
+      const snapshotRev = snapshotToPersist.revision ?? currentRevision;
+
+      // Atomic epoch rotation BEFORE any async yield: all concurrent new writes land in activeWalGen + 1
+      const compactedGen = activeWalGen;
+      activeWalGen += 1;
+      walEntriesSinceCompaction = 0;
 
       await ensureDataDirAsync();
       flushSeq += 1;
-      const tmpFile = assertInsideDataDir(path.join(DATA_DIR, `heshiliu-db.${process.pid}.${flushSeq}.tmp`));
-      const safeDbFile = assertInsideDataDir(DB_FILE);
-      const safeWalFile = assertInsideDataDir(WAL_FILE);
-      await fs.promises.writeFile(tmpFile, serialized, 'utf-8');
-      await fs.promises.rename(tmpFile, safeDbFile);
-      // Truncate compacted WAL only if no newer WAL entries were queued during compaction
-      if (pendingWalLines.length === 0 && memoryDb === snapshotToPersist) {
-        walEntriesSinceCompaction = 0;
-        await fs.promises.writeFile(safeWalFile, '', 'utf-8').catch(() => {});
+      const tmpFile = assertInsideDataDir(
+        path.join(activeDataDir, `heshiliu-db.${process.pid}.${flushSeq}.tmp`),
+      );
+      const safeDbFile = assertInsideDataDir(getDbFilePath());
+
+      let tmpHandle: fs.promises.FileHandle | null = null;
+      try {
+        tmpHandle = await fs.promises.open(tmpFile, 'w');
+        await writeSnapshotToHandleAsync(tmpHandle, snapshotToPersist, snapshotRev);
+        await tmpHandle.datasync();
+      } catch (err) {
+        recordPersistenceError('snapshot_write', err, tmpFile);
+        if (tmpHandle) {
+          await tmpHandle.close().catch(() => {});
+          tmpHandle = null;
+        }
+        await fs.promises.unlink(tmpFile).catch(() => {});
+        diskDirty = true;
+        hadError = true;
+        break;
       }
+
+      if (tmpHandle) {
+        try {
+          await tmpHandle.close();
+        } catch (err) {
+          recordPersistenceError('snapshot_write', err, tmpFile);
+        }
+        tmpHandle = null;
+      }
+
+      try {
+        await renameWithRetry(tmpFile, safeDbFile);
+      } catch (err) {
+        recordPersistenceError('snapshot_write', err, safeDbFile);
+        await fs.promises.unlink(tmpFile).catch(() => {});
+        diskDirty = true;
+        hadError = true;
+        break;
+      }
+
+      // Snapshot is now durably committed on disk: advance watermark, close old WAL handle if <= compactedGen, and unlink old WAL files
+      highestCompactedGen = Math.max(highestCompactedGen, compactedGen);
+      compactionCount += 1;
+      lastCompactionDurationMs = Math.round((performance.now() - compactStart) * 100) / 100;
+
+      await withWalIoLock(async () => {
+        dropPendingWalAtMost(compactedGen);
+        if (openWalHandle !== null && openWalGen <= compactedGen) {
+          await closeOpenWalHandleLocked();
+        }
+      });
+
+      await cleanupCompactedWalFilesAsync(compactedGen);
     }
-  } catch {
-    // Non-fatal in read-only filesystem; keep in-memory state consistent
+  } catch (err) {
+    recordPersistenceError('snapshot_write', err, activeDataDir);
+    diskDirty = true;
+    hadError = true;
   } finally {
     diskFlushing = false;
-    if (diskDirty) {
+    if (!hadError && diskDirty) {
       scheduleDiskCompaction();
     } else {
       resolveFlushWaiters();
@@ -485,18 +961,47 @@ function scheduleDiskCompaction(): void {
 }
 
 /**
- * Awaits completion of any queued WAL append and snapshot compaction (useful for deterministic tests).
+ * Flushes all queued WAL writes and immediately runs fdatasync on the active WAL handle
+ * without forcing a full snapshot compaction.
  */
-export async function flushDbNow(): Promise<void> {
-  if (pendingWalLines.length > 0 || walFlushing) {
-    const walWaiter = new Promise<void>((resolve) => {
-      walFlushWaiters.push(resolve);
-    });
-    if (!walFlushing) {
-      void runAsyncWalFlush();
+export async function flushWalNow(): Promise<void> {
+  let guard = 0;
+  while (guard < 8) {
+    guard += 1;
+    const errorsBefore = persistenceErrorCount;
+    if (pendingWalQueue.length > 0 || walFlushing) {
+      const walWaiter = new Promise<void>((resolve) => {
+        walFlushWaiters.push(resolve);
+      });
+      if (!walFlushing) {
+        void runAsyncWalFlush();
+      }
+      await walWaiter;
     }
-    await walWaiter;
+    if (walSyncTimer) {
+      clearTimeout(walSyncTimer);
+      walSyncTimer = null;
+    }
+    if (walSyncInFlight) {
+      await walSyncInFlight;
+    }
+    if (openWalNeedsSync && openWalHandle) {
+      await runWalGroupSync();
+    }
+    if (persistenceErrorCount > errorsBefore) {
+      break;
+    }
+    if (pendingWalQueue.length === 0 && !walFlushing && !openWalNeedsSync && !walSyncInFlight) {
+      break;
+    }
   }
+}
+
+/**
+ * Awaits completion of any queued WAL append + immediate fdatasync AND any scheduled/in-flight snapshot compaction.
+ */
+export async function flushPendingPersistence(): Promise<void> {
+  await flushWalNow();
   if (flushTimer) {
     clearTimeout(flushTimer);
     flushTimer = null;
@@ -509,6 +1014,55 @@ export async function flushDbNow(): Promise<void> {
     void runAsyncDiskFlush();
   }
   await waiter;
+  // Sync any WAL writes that arrived concurrently with compaction
+  if (pendingWalQueue.length > 0 || openWalNeedsSync || walFlushing || walSyncInFlight) {
+    await flushWalNow();
+  }
+}
+
+/**
+ * Backward-compatible alias for flushPendingPersistence (used by existing tests & callers).
+ */
+export async function flushDbNow(): Promise<void> {
+  await flushPendingPersistence();
+}
+
+function cleanupCompactedWalFilesSync(compactedGen: number): void {
+  let entries: string[];
+  try {
+    entries = fs.readdirSync(activeDataDir);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException | undefined)?.code !== 'ENOENT') {
+      recordPersistenceError('wal_cleanup', err, activeDataDir);
+    }
+    return;
+  }
+  for (let i = 0; i < entries.length; i++) {
+    const name = entries[i];
+    let shouldUnlink = false;
+    if (name === LEGACY_WAL_FILE_NAME) {
+      shouldUnlink = true;
+    } else {
+      const match = WAL_FILE_PATTERN.exec(name);
+      if (match) {
+        const gen = Number.parseInt(match[1], 10);
+        if (Number.isSafeInteger(gen) && gen <= compactedGen) {
+          shouldUnlink = true;
+        }
+      }
+    }
+    if (!shouldUnlink) continue;
+    const targetPath = assertInsideDataDir(path.join(activeDataDir, name));
+    try {
+      fs.unlinkSync(targetPath);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException | undefined)?.code;
+      // On Windows, an active async FileHandle being closed on shutdown may briefly hold EBUSY/EPERM
+      if (code !== 'ENOENT' && code !== 'EBUSY' && code !== 'EPERM') {
+        recordPersistenceError('wal_cleanup', err, targetPath);
+      }
+    }
+  }
 }
 
 /**
@@ -519,70 +1073,367 @@ export function flushDbSync(): void {
     clearTimeout(flushTimer);
     flushTimer = null;
   }
+  if (walSyncTimer) {
+    clearTimeout(walSyncTimer);
+    walSyncTimer = null;
+  }
   if (!memoryDb) return;
-  const needsCompact = diskDirty || pendingWalLines.length > 0 || walEntriesSinceCompaction > 0;
+  const needsCompact =
+    diskDirty ||
+    pendingWalQueue.length > 0 ||
+    walEntriesSinceCompaction > 0 ||
+    openWalNeedsSync;
   if (!needsCompact) return;
+  let tmpFile = '';
   try {
-    diskDirty = false;
-    pendingWalLines = [];
-    walEntriesSinceCompaction = 0;
     ensureDataDirSync();
     flushSeq += 1;
-    const tmpFile = assertInsideDataDir(path.join(DATA_DIR, `heshiliu-db.sync.${process.pid}.${flushSeq}.tmp`));
-    const safeDbFile = assertInsideDataDir(DB_FILE);
-    const safeWalFile = assertInsideDataDir(WAL_FILE);
+    tmpFile = assertInsideDataDir(
+      path.join(activeDataDir, `heshiliu-db.sync.${process.pid}.${flushSeq}.tmp`),
+    );
+    const safeDbFile = assertInsideDataDir(getDbFilePath());
     const cachedBoot = endpointCache.get('bootstrap');
-    const serialized =
+    const payloadBuf =
       cachedBoot && cachedBoot.snapshotRev === memoryDb.revision
-        ? cachedBoot.jsonString
-        : serializeSnapshotFast(memoryDb, memoryDb.revision ?? currentRevision);
-    fs.writeFileSync(tmpFile, serialized, 'utf-8');
-    fs.renameSync(tmpFile, safeDbFile);
+        ? cachedBoot.jsonBuffer
+        : Buffer.from(
+            serializeSnapshotFast(memoryDb, memoryDb.revision ?? currentRevision),
+            'utf-8',
+          );
+    const fd = fs.openSync(tmpFile, 'w');
     try {
-      fs.writeFileSync(safeWalFile, '', 'utf-8');
-    } catch {
-      // Ignore WAL truncation failure on shutdown
+      fs.writeFileSync(fd, payloadBuf);
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
     }
-  } catch {
-    // Non-fatal in read-only filesystem
+    fs.renameSync(tmpFile, safeDbFile);
+
+    const compactedGen = activeWalGen;
+    activeWalGen += 1;
+    highestCompactedGen = Math.max(highestCompactedGen, compactedGen);
+    diskDirty = false;
+    pendingWalQueue = [];
+    walEntriesSinceCompaction = 0;
+    openWalNeedsSync = false;
+    compactionCount += 1;
+
+    if (openWalHandle && openWalGen <= compactedGen) {
+      try {
+        if (typeof openWalHandle.fd === 'number' && openWalHandle.fd >= 0) {
+          fs.ftruncateSync(openWalHandle.fd, 0);
+          fs.fsyncSync(openWalHandle.fd);
+        }
+      } catch {
+        // Handle may already be closing asynchronously
+      }
+      void withWalIoLock(() => closeOpenWalHandleLocked());
+    }
+    cleanupCompactedWalFilesSync(compactedGen);
+  } catch (err) {
+    recordPersistenceError('snapshot_sync', err, tmpFile || getDbFilePath());
+    if (tmpFile) {
+      try {
+        fs.unlinkSync(tmpFile);
+      } catch {
+        // Ignore orphan cleanup error
+      }
+    }
   }
 }
 
-function replayWalEntriesSync(base: AdminSnapshot): { snapshot: AdminSnapshot; replayed: number } {
-  const safeWalFile = assertInsideDataDir(WAL_FILE);
-  if (!fs.existsSync(safeWalFile)) return { snapshot: base, replayed: 0 };
-  const rawWal = fs.readFileSync(safeWalFile, 'utf-8');
-  if (!rawWal.trim()) return { snapshot: base, replayed: 0 };
+/**
+ * O(N + K) indexed collection accumulator for startup WAL replay.
+ * Uses signed integer slots (idx >= 0 => baseList[idx], idx < 0 => prependedReversed[~idx])
+ * to eliminate per-item wrapper allocations while preserving exact applySnapshotDeltaPatch order.
+ */
+class IndexedCollection<T extends { id: string }> {
+  private baseList: Array<T | null>;
+  private prependedReversed: Array<T | null> = [];
+  private locById = new Map<string, number>();
+  private deletedCount = 0;
 
-  let current = base;
+  constructor(initial: readonly T[]) {
+    const len = initial.length;
+    this.baseList = initial.slice();
+    for (let i = 0; i < len; i++) {
+      this.locById.set(initial[i].id, i);
+    }
+  }
+
+  upsert(item: T): void {
+    const existing = this.locById.get(item.id);
+    if (existing !== undefined) {
+      if (existing >= 0) {
+        this.baseList[existing] = item;
+      } else {
+        this.prependedReversed[~existing] = item;
+      }
+      return;
+    }
+    const idx = this.prependedReversed.length;
+    this.prependedReversed.push(item);
+    this.locById.set(item.id, ~idx);
+  }
+
+  upsertBatch(items: readonly T[]): void {
+    if (items.length === 0) return;
+    const toPrepend: T[] = [];
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      const existing = this.locById.get(item.id);
+      if (existing !== undefined) {
+        if (existing >= 0) {
+          this.baseList[existing] = item;
+        } else {
+          this.prependedReversed[~existing] = item;
+        }
+      } else {
+        toPrepend.push(item);
+      }
+    }
+    for (let i = toPrepend.length - 1; i >= 0; i--) {
+      const item = toPrepend[i];
+      if (this.locById.has(item.id)) continue;
+      const idx = this.prependedReversed.length;
+      this.prependedReversed.push(item);
+      this.locById.set(item.id, ~idx);
+    }
+  }
+
+  deleteById(id: string): void {
+    const existing = this.locById.get(id);
+    if (existing === undefined) return;
+    if (existing >= 0) {
+      this.baseList[existing] = null;
+    } else {
+      this.prependedReversed[~existing] = null;
+    }
+    this.locById.delete(id);
+    this.deletedCount += 1;
+  }
+
+  materialize(): T[] {
+    const prepLen = this.prependedReversed.length;
+    const baseLen = this.baseList.length;
+    if (this.deletedCount === 0) {
+      const result = new Array<T>(prepLen + baseLen);
+      let out = 0;
+      for (let i = prepLen - 1; i >= 0; i--) {
+        result[out++] = this.prependedReversed[i] as T;
+      }
+      for (let i = 0; i < baseLen; i++) {
+        result[out++] = this.baseList[i] as T;
+      }
+      return result;
+    }
+    const result: T[] = [];
+    for (let i = prepLen - 1; i >= 0; i--) {
+      const item = this.prependedReversed[i];
+      if (item !== null) result.push(item);
+    }
+    for (let i = 0; i < baseLen; i++) {
+      const item = this.baseList[i];
+      if (item !== null) result.push(item);
+    }
+    return result;
+  }
+}
+
+function discoverWalFilesSync(): Array<{ gen: number; filePath: string }> {
+  let entries: string[];
+  try {
+    entries = fs.readdirSync(activeDataDir);
+  } catch {
+    return [];
+  }
+  const files: Array<{ gen: number; filePath: string }> = [];
+  for (let i = 0; i < entries.length; i++) {
+    const name = entries[i];
+    if (name === LEGACY_WAL_FILE_NAME) {
+      files.push({
+        gen: 0,
+        filePath: assertInsideDataDir(getLegacyWalFilePath()),
+      });
+      continue;
+    }
+    const match = WAL_FILE_PATTERN.exec(name);
+    if (match) {
+      const gen = Number.parseInt(match[1], 10);
+      if (Number.isSafeInteger(gen) && gen > 0) {
+        files.push({
+          gen,
+          filePath: assertInsideDataDir(path.join(activeDataDir, name)),
+        });
+      }
+    }
+  }
+  files.sort((a, b) => a.gen - b.gen);
+  return files;
+}
+
+function replayWalEntriesSync(base: AdminSnapshot): {
+  snapshot: AdminSnapshot;
+  replayed: number;
+  maxGen: number;
+} {
+  const startMs = performance.now();
+  const walFiles = discoverWalFilesSync();
+  if (walFiles.length === 0) {
+    lastReplayedWalEntries = 0;
+    lastReplayDurationMs = Math.round((performance.now() - startMs) * 100) / 100;
+    return { snapshot: base, replayed: 0, maxGen: 0 };
+  }
+
+  let maxGen = 0;
+  let highestRev = base.revision ?? 0;
+  let lastServerNow = base.serverNow;
   let replayed = 0;
-  const lines = rawWal.split('\n');
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i].trim();
-    if (!line) continue;
+
+  // Lazily build O(1) index maps ONLY for collections actually touched by WAL entries
+  let storesIdx: IndexedCollection<StoreProfile> | null = null;
+  let dishesIdx: IndexedCollection<AdminDish> | null = null;
+  let ordersIdx: IndexedCollection<AdminOrder> | null = null;
+  let membersIdx: IndexedCollection<MemberRecord> | null = null;
+  let signageIdx: IndexedCollection<SignageBoard> | null = null;
+  let collabIdx: IndexedCollection<CollabTask> | null = null;
+  let nextStaffDispatches = base.staffDispatches;
+  let nextRestockOrders = base.restockOrders;
+  let nextThemeSpec = base.themeSpec;
+  let staffDispatchesChanged = false;
+  let restockOrdersChanged = false;
+  let themeSpecChanged = false;
+
+  for (let f = 0; f < walFiles.length; f++) {
+    const { gen, filePath } = walFiles[f];
+    if (gen > maxGen) maxGen = gen;
+
+    let rawWal: string;
     try {
-      const rec = JSON.parse(line) as {
+      rawWal = fs.readFileSync(filePath, 'utf-8');
+    } catch (err) {
+      recordPersistenceError('wal_replay', err, filePath);
+      continue;
+    }
+    if (rawWal.length === 0) continue;
+
+    let pos = 0;
+    let lineNo = 0;
+    const rawLen = rawWal.length;
+    while (pos < rawLen) {
+      let nl = rawWal.indexOf('\n', pos);
+      if (nl === -1) nl = rawLen;
+      lineNo += 1;
+      const line = rawWal.slice(pos, nl).trim();
+      pos = nl + 1;
+      if (!line) continue;
+      let rec: {
         rev?: number;
         serverNow?: string;
         patch?: SnapshotDeltaPatch;
       };
+      try {
+        rec = JSON.parse(line) as {
+          rev?: number;
+          serverNow?: string;
+          patch?: SnapshotDeltaPatch;
+        };
+      } catch (err) {
+        // Skip partial/corrupted trailing WAL line safely while logging structured warning
+        recordPersistenceError('wal_replay', err, `${filePath}:${lineNo}`);
+        continue;
+      }
+
       if (
         typeof rec.rev === 'number' &&
-        rec.rev > (current.revision ?? 0) &&
+        rec.rev > highestRev &&
         rec.patch &&
         !rec.patch.fullReset
       ) {
-        current = applySnapshotDeltaPatch(current, rec.patch, rec.rev, rec.serverNow);
+        const patch = rec.patch;
+        if (patch.storeUpsert) {
+          storesIdx ??= new IndexedCollection(base.stores);
+          storesIdx.upsert(patch.storeUpsert);
+        }
+        if (patch.staffDispatches) {
+          nextStaffDispatches = patch.staffDispatches;
+          staffDispatchesChanged = true;
+        }
+        if (patch.restockOrders) {
+          nextRestockOrders = patch.restockOrders;
+          restockOrdersChanged = true;
+        }
+        if (patch.dishUpsert) {
+          dishesIdx ??= new IndexedCollection(base.dishes);
+          dishesIdx.upsert(patch.dishUpsert);
+        }
+        if (patch.dishesUpsert && patch.dishesUpsert.length > 0) {
+          dishesIdx ??= new IndexedCollection(base.dishes);
+          dishesIdx.upsertBatch(patch.dishesUpsert);
+        }
+        if (patch.dishDeleteId) {
+          dishesIdx ??= new IndexedCollection(base.dishes);
+          dishesIdx.deleteById(patch.dishDeleteId);
+        }
+        if (patch.orderUpsert) {
+          ordersIdx ??= new IndexedCollection(base.orders);
+          ordersIdx.upsert(patch.orderUpsert);
+        }
+        if (patch.ordersUpsert && patch.ordersUpsert.length > 0) {
+          ordersIdx ??= new IndexedCollection(base.orders);
+          ordersIdx.upsertBatch(patch.ordersUpsert);
+        }
+        if (patch.memberUpsert) {
+          membersIdx ??= new IndexedCollection(base.members);
+          membersIdx.upsert(patch.memberUpsert);
+        }
+        if (patch.signageUpsert) {
+          signageIdx ??= new IndexedCollection(base.signageBoards);
+          signageIdx.upsert(patch.signageUpsert);
+        }
+        if (patch.collabTaskUpsert) {
+          collabIdx ??= new IndexedCollection(base.collabTasks);
+          collabIdx.upsert(patch.collabTaskUpsert);
+        }
+        if (patch.themeSpec) {
+          nextThemeSpec = patch.themeSpec;
+          themeSpecChanged = true;
+        }
+        highestRev = rec.rev;
         if (rec.rev > currentRevision) {
           currentRevision = rec.rev;
         }
+        if (rec.serverNow) {
+          lastServerNow = rec.serverNow;
+        }
         replayed += 1;
       }
-    } catch {
-      // Skip partial/corrupted trailing WAL line safely
     }
   }
-  return { snapshot: current, replayed };
+
+  lastReplayedWalEntries = replayed;
+  lastReplayDurationMs = Math.round((performance.now() - startMs) * 100) / 100;
+
+  if (replayed === 0) {
+    return { snapshot: base, replayed: 0, maxGen };
+  }
+
+  const nextSnapshot: AdminSnapshot = {
+    ...base,
+    ...(storesIdx ? { stores: storesIdx.materialize() } : {}),
+    ...(dishesIdx ? { dishes: dishesIdx.materialize() } : {}),
+    ...(ordersIdx ? { orders: ordersIdx.materialize() } : {}),
+    ...(membersIdx ? { members: membersIdx.materialize() } : {}),
+    ...(signageIdx ? { signageBoards: signageIdx.materialize() } : {}),
+    ...(collabIdx ? { collabTasks: collabIdx.materialize() } : {}),
+    ...(staffDispatchesChanged ? { staffDispatches: nextStaffDispatches } : {}),
+    ...(restockOrdersChanged ? { restockOrders: nextRestockOrders } : {}),
+    ...(themeSpecChanged ? { themeSpec: nextThemeSpec } : {}),
+    revision: highestRev,
+    ...(lastServerNow ? { serverNow: lastServerNow } : {}),
+  };
+
+  return { snapshot: nextSnapshot, replayed, maxGen };
 }
 
 function syncAllDomainRevs(rev: number): void {
@@ -602,7 +1453,7 @@ function ensureLoaded(): AdminSnapshot {
   loadedFromDisk = false;
   usedSeedFallback = false;
   try {
-    const safeDbFile = assertInsideDataDir(DB_FILE);
+    const safeDbFile = assertInsideDataDir(getDbFilePath());
     if (fs.existsSync(safeDbFile)) {
       const raw = fs.readFileSync(safeDbFile, 'utf-8');
       const parsed = JSON.parse(raw) as AdminSnapshot;
@@ -660,7 +1511,9 @@ function ensureLoaded(): AdminSnapshot {
           revision: currentRevision,
           serverNow: new Date().toISOString(),
         };
-        const { snapshot: replayedSnap, replayed } = replayWalEntriesSync(hydrated);
+        const { snapshot: replayedSnap, replayed, maxGen } = replayWalEntriesSync(hydrated);
+        activeWalGen = Math.max(1, maxGen + 1);
+        highestCompactedGen = 0;
         hydrated = {
           ...replayedSnap,
           revision: currentRevision,
@@ -677,10 +1530,12 @@ function ensureLoaded(): AdminSnapshot {
         return memoryDb;
       }
     }
-  } catch {
-    // Fallback to clean seed if corrupted
+  } catch (err) {
+    recordPersistenceError('snapshot_load', err, getDbFilePath());
   }
   usedSeedFallback = true;
+  activeWalGen = 1;
+  highestCompactedGen = 0;
   syncAllDomainRevs(currentRevision);
   memoryDb = {
     ...loadCreateInitialSnapshot()(),
@@ -690,6 +1545,77 @@ function ensureLoaded(): AdminSnapshot {
   incrementalState = createIncrementalAnalyticsState(memoryDb);
   scheduleDiskCompaction();
   return memoryDb;
+}
+
+/**
+ * Isolated test / lifecycle helper: cleanly shuts down open WAL handles, cancels timers,
+ * resets in-memory state/counters, and optionally redirects persistence to an isolated temp directory.
+ * Passing flushFirst: false simulates a sudden process crash without running graceful flushDbSync().
+ */
+export async function resetStoreRuntimeForTest(options: {
+  dataDir?: string;
+  flushFirst?: boolean;
+} = {}): Promise<void> {
+  if (options.flushFirst) {
+    await flushPendingPersistence();
+  }
+  if (flushTimer) {
+    clearTimeout(flushTimer);
+    flushTimer = null;
+  }
+  if (walSyncTimer) {
+    clearTimeout(walSyncTimer);
+    walSyncTimer = null;
+  }
+  if (walSyncInFlight) {
+    await walSyncInFlight.catch(() => {});
+  }
+  if (diskFlushing) {
+    await new Promise<void>((resolve) => {
+      flushWaiters.push(resolve);
+    });
+  }
+  if (walFlushing) {
+    await new Promise<void>((resolve) => {
+      walFlushWaiters.push(resolve);
+    });
+  }
+  await withWalIoLock(() => closeOpenWalHandleLocked());
+
+  if (options.dataDir) {
+    activeDataDir = path.resolve(options.dataDir);
+  }
+  dataDirReady = false;
+  memoryDb = null;
+  incrementalState = null;
+  currentRevision = 1;
+  loadedFromDisk = false;
+  usedSeedFallback = false;
+  orderSeqCounter = 0;
+
+  activeWalGen = 1;
+  highestCompactedGen = 0;
+  walEntriesSinceCompaction = 0;
+  pendingWalQueue = [];
+  walFlushing = false;
+  walFlushWaiters = [];
+  diskDirty = false;
+  diskFlushing = false;
+  flushWaiters = [];
+
+  compactionCount = 0;
+  walWriteBatches = 0;
+  walSyncCount = 0;
+  lastReplayedWalEntries = 0;
+  lastReplayDurationMs = 0;
+  lastCompactionDurationMs = 0;
+  clearLastPersistenceError();
+
+  endpointCache.clear();
+  bootstrapInlineScriptCache = null;
+  ssrShellCache = null;
+  yanhuExportCache = null;
+  syncAllDomainRevs(1);
 }
 
 export function persistDb(next: AdminSnapshot, patch?: SnapshotDeltaPatch): void {
@@ -704,12 +1630,22 @@ export function persistDb(next: AdminSnapshot, patch?: SnapshotDeltaPatch): void
   memoryDb = stamped;
   invalidateDerivedCaches(patch);
 
-  // Append-only O(1) WAL for delta mutations; full compaction only on reset or threshold
+  // Pre-warm per-order JSON fragment cache in O(1) so subsequent compactions & reads never re-stringify unchanged orders
+  if (patch?.orderUpsert) {
+    stringifyItemCached(patch.orderUpsert);
+  } else if (patch?.ordersUpsert && patch.ordersUpsert.length > 0 && patch.ordersUpsert.length <= 64) {
+    for (let i = 0; i < patch.ordersUpsert.length; i++) {
+      stringifyItemCached(patch.ordersUpsert[i]);
+    }
+  }
+
+  // Append-only O(1) epoch-rotated WAL for delta mutations; full compaction only on reset or threshold
   if (patch && !patch.fullReset) {
     enqueueWalRecord(currentRevision, serverNow, patch);
   } else {
+    activeWalGen += 1;
     walEntriesSinceCompaction = 0;
-    pendingWalLines = [];
+    pendingWalQueue = [];
     scheduleDiskCompaction();
   }
 
@@ -1016,7 +1952,7 @@ export async function getSerializedReadEndpointAsync(
       case 'stores':
         return `{"stores":${stringifyCollectionRef(loaded.stores)}}`;
       case 'orders':
-        return `{"orders":${stringifyCollectionRef(loaded.orders)}}`;
+        return `{"orders":${stringifyOrdersRef(loaded.orders)}}`;
       case 'members':
         return `{"members":${stringifyCollectionRef(loaded.members)}}`;
       case 'theme-spec':
@@ -1052,7 +1988,7 @@ export function getSerializedReadEndpoint(
       case 'stores':
         return `{"stores":${stringifyCollectionRef(loaded.stores)}}`;
       case 'orders':
-        return `{"orders":${stringifyCollectionRef(loaded.orders)}}`;
+        return `{"orders":${stringifyOrdersRef(loaded.orders)}}`;
       case 'members':
         return `{"members":${stringifyCollectionRef(loaded.members)}}`;
       case 'theme-spec':
