@@ -1,5 +1,5 @@
 import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, BellRing, CheckCircle2, ChevronDown, ChevronUp, Clock, Flame, Plus, Search, X } from 'lucide-react';
+import { AlertTriangle, BellRing, CheckCircle2, ChevronDown, ChevronUp, Clock, Flame, Minus, Plus, Search, X } from 'lucide-react';
 import {
   computeCookingProgress,
   computeOrderStatusDistribution,
@@ -8,6 +8,14 @@ import {
   getNextOrderStatus,
   getOrderActionLabel,
 } from '../lib/adminLogic';
+import {
+  adjustManualDishQuantity,
+  buildManualOrderDraftSummary,
+  MAX_MANUAL_ORDER_QTY,
+  setManualDishQuantity,
+  toggleManualDishSelection,
+} from '../lib/manualOrderDraft';
+import { fromCents, toCents } from '../lib/money';
 import type { AdminDish, AdminOrder, OrderStatus, StoreId, StoreProfile } from '../types/admin';
 
 interface BatchUrgeFeedback {
@@ -155,7 +163,7 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
   const [newTableOrCode, setNewTableOrCode] = useState('');
   const [newGuestName, setNewGuestName] = useState('');
   const [newNote, setNewNote] = useState('');
-  const [selectedDishIds, setSelectedDishIds] = useState<string[]>([]);
+  const [selectedDishQuantities, setSelectedDishQuantities] = useState<Record<string, number>>({});
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -235,21 +243,47 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
     [dishes, newStoreId],
   );
 
+  const manualOrderDraft = useMemo(
+    () => buildManualOrderDraftSummary(storeDishesForModal, selectedDishQuantities),
+    [storeDishesForModal, selectedDishQuantities],
+  );
+
   const toggleDishPick = (id: string) => {
-    setSelectedDishIds((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
-    );
+    setSelectedDishQuantities((prev) => toggleManualDishSelection(prev, id));
+  };
+
+  const adjustDishQty = (id: string, delta: number) => {
+    setSelectedDishQuantities((prev) => adjustManualDishQuantity(prev, id, delta));
+  };
+
+  const updateDishQty = (id: string, rawValue: string) => {
+    if (rawValue.trim() === '') {
+      setSelectedDishQuantities((prev) => setManualDishQuantity(prev, id, 0));
+      return;
+    }
+    const parsed = Number.parseInt(rawValue, 10);
+    if (Number.isNaN(parsed)) return;
+    setSelectedDishQuantities((prev) => setManualDishQuantity(prev, id, parsed));
+  };
+
+  const resetManualOrderDraft = () => {
+    setNewTableOrCode('');
+    setNewGuestName('');
+    setNewNote('');
+    setSelectedDishQuantities({});
+    setFormError('');
+  };
+
+  const handleCloseNewModal = () => {
+    resetManualOrderDraft();
+    setShowNewModal(false);
   };
 
   const handleOpenNewModal = () => {
     const targetStore = storeFilter === 'all' ? 'zigong-yan' : storeFilter;
     setNewStoreId(targetStore);
     setNewDiningType('堂食');
-    setNewTableOrCode('');
-    setNewGuestName('');
-    setNewNote('');
-    setSelectedDishIds([]);
-    setFormError('');
+    resetManualOrderDraft();
     setShowNewModal(true);
   };
 
@@ -264,21 +298,18 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
       setFormError('请填写顾客称呼');
       return;
     }
-    if (selectedDishIds.length === 0) {
+    if (manualOrderDraft.items.length === 0) {
       setFormError('请至少选择一道菜品');
       return;
     }
-    const items = selectedDishIds
-      .map((id) => storeDishesForModal.find((d) => d.id === id))
-      .filter((d): d is AdminDish => Boolean(d))
-      .map((d) => ({
-        dishId: d.id,
-        name: d.name,
-        photo: d.photo,
-        spec: `${d.spicyLevel} · 标准份`,
-        price: d.price,
-        qty: 1,
-      }));
+    const items = manualOrderDraft.items.map(({ dishId, name, photo, spec, price, qty }) => ({
+      dishId,
+      name,
+      photo,
+      spec,
+      price,
+      qty,
+    }));
 
     try {
       setSubmitting(true);
@@ -290,7 +321,7 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
         note: newNote.trim() || undefined,
         items,
       });
-      setShowNewModal(false);
+      handleCloseNewModal();
     } catch (err) {
       setFormError(err instanceof Error ? err.message : '提交订单失败');
     } finally {
@@ -1169,7 +1200,9 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
                         <div className="text-xs text-[#8E8173] truncate">{item.spec}</div>
                       </div>
                       <div className="text-right font-mono-num text-xs shrink-0">
-                        <div className="text-[#1A1715] font-bold">¥{item.price * item.qty}</div>
+                        <div className="text-[#1A1715] font-bold">
+                          ¥{fromCents(toCents(item.price) * item.qty)}
+                        </div>
                         <div className="text-[#8E8173]">×{item.qty}</div>
                       </div>
                     </li>
@@ -1220,7 +1253,7 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
               <button
                 type="button"
                 aria-label="关闭补录弹窗"
-                onClick={() => setShowNewModal(false)}
+                onClick={handleCloseNewModal}
                 className="w-7 h-7 rounded-full bg-[#EAE2D3] flex items-center justify-center text-[#5C5145]"
               >
                 <X className="w-4 h-4" strokeWidth={1.75} />
@@ -1238,7 +1271,7 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
                     value={newStoreId}
                     onChange={(e) => {
                       setNewStoreId(e.target.value as StoreId);
-                      setSelectedDishIds([]);
+                      setSelectedDishQuantities({});
                     }}
                     className="w-full px-3 py-2 text-base sm:text-xs bg-[#FCFBF8] border border-[#E2D9C8] rounded-[6px]"
                   >
@@ -1296,30 +1329,100 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
               </div>
 
               <div>
-                <div className="text-xs text-[#6E6050] mb-1.5">
-                  选择菜品 *（已选 {selectedDishIds.length} 道）
+                <div className="flex items-center justify-between gap-2 text-xs text-[#6E6050] mb-1.5">
+                  <span>
+                    选择菜品 *（已选{' '}
+                    <span className="font-mono-num font-semibold text-[#1A1715]">
+                      {manualOrderDraft.selectedDishCount}
+                    </span>{' '}
+                    道 · 共{' '}
+                    <span className="font-mono-num font-semibold text-[var(--brand-primary)]">
+                      {manualOrderDraft.totalQty}
+                    </span>{' '}
+                    份）
+                  </span>
+                  {manualOrderDraft.selectedDishCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedDishQuantities({})}
+                      className="text-[11px] text-[#786D61] hover:text-[var(--brand-primary)] underline underline-offset-2"
+                    >
+                      清空已选
+                    </button>
+                  )}
                 </div>
-                <div className="max-h-48 overflow-y-auto border border-[#E2D9C8] rounded-[6px] divide-y divide-[#E5DCCB] bg-[#FCFBF8]">
+                <div className="max-h-56 overflow-y-auto border border-[#E2D9C8] rounded-[6px] divide-y divide-[#E5DCCB] bg-[#FCFBF8]">
                   {storeDishesForModal.map((dish) => {
-                    const checked = selectedDishIds.includes(dish.id);
+                    const qty = selectedDishQuantities[dish.id] ?? 0;
+                    const checked = qty > 0;
+                    const lineTotal = checked ? fromCents(toCents(dish.price) * qty) : dish.price;
                     return (
-                      <label
+                      <div
                         key={dish.id}
-                        className="flex items-center justify-between px-3 py-2 text-xs cursor-pointer hover:bg-[#F7F3EB]"
+                        className={`flex items-center justify-between gap-3 px-3 py-2 text-xs transition-colors ${
+                          checked ? 'bg-[#F7F3EB]/90' : 'hover:bg-[#F7F3EB]/60'
+                        }`}
                       >
-                        <span className="flex items-center gap-2.5 min-w-0">
+                        <label className="flex items-center gap-2.5 min-w-0 flex-1 cursor-pointer">
                           <input
                             type="checkbox"
                             checked={checked}
                             onChange={() => toggleDishPick(dish.id)}
-                            className="accent-[var(--brand-primary)]"
+                            className="accent-[var(--brand-primary)] shrink-0"
                           />
                           <span className="truncate font-serif-sc text-[#1A1715]">{dish.name}</span>
-                        </span>
-                        <span className="font-mono-num text-[var(--brand-primary)] font-bold shrink-0">
-                          ¥{dish.price}
-                        </span>
-                      </label>
+                          <span className="font-mono-num text-[11px] text-[#8E8173] shrink-0">
+                            ¥{dish.price}
+                          </span>
+                        </label>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          {checked ? (
+                            <>
+                              <div className="inline-flex items-center border border-[#DFD3BD] rounded-full bg-[#FCFBF8] overflow-hidden">
+                                <button
+                                  type="button"
+                                  aria-label={`减少${dish.name}份数`}
+                                  onClick={() => adjustDishQty(dish.id, -1)}
+                                  className="w-6 h-6 flex items-center justify-center text-[#5C5145] hover:bg-[#EFE8D8] transition-colors"
+                                >
+                                  <Minus className="w-3 h-3" strokeWidth={2} />
+                                </button>
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={MAX_MANUAL_ORDER_QTY}
+                                  inputMode="numeric"
+                                  aria-label={`${dish.name}份数`}
+                                  value={qty}
+                                  onChange={(e) => updateDishQty(dish.id, e.target.value)}
+                                  className="w-9 h-6 text-center text-xs font-mono-num font-semibold text-[#1A1715] bg-transparent border-x border-[#E5DCCB] focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                                />
+                                <button
+                                  type="button"
+                                  aria-label={`增加${dish.name}份数`}
+                                  disabled={qty >= MAX_MANUAL_ORDER_QTY}
+                                  onClick={() => adjustDishQty(dish.id, 1)}
+                                  className="w-6 h-6 flex items-center justify-center text-[#5C5145] hover:bg-[#EFE8D8] disabled:opacity-40 transition-colors"
+                                >
+                                  <Plus className="w-3 h-3" strokeWidth={2} />
+                                </button>
+                              </div>
+                              <span className="font-mono-num text-[var(--brand-primary)] font-bold min-w-[52px] text-right">
+                                ¥{lineTotal}
+                              </span>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => toggleDishPick(dish.id)}
+                              className="px-2 py-0.5 text-[11px] text-[#6E6050] border border-[#E2D9C8] rounded-full hover:border-[var(--brand-primary)] hover:text-[var(--brand-primary)] transition-colors"
+                            >
+                              + 加一份
+                            </button>
+                          )}
+                        </div>
+                      </div>
                     );
                   })}
                 </div>
@@ -1345,21 +1448,39 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
                 </p>
               )}
 
-              <div className="flex justify-end gap-2 pt-3 border-t border-[#E5DCCB]">
-                <button
-                  type="button"
-                  onClick={() => setShowNewModal(false)}
-                  className="craft-press px-4 py-1.5 text-xs text-[#6E6050] border border-[#DFD3BD] rounded-full"
-                >
-                  取消
-                </button>
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="craft-press px-4 py-1.5 text-xs font-serif-sc font-bold rounded-full yb-btn-vermilion disabled:opacity-60"
-                >
-                  {submitting ? '提交中...' : '确认落单'}
-                </button>
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[#E5DCCB]">
+                <div className="text-xs text-[#6E6050]">
+                  {manualOrderDraft.totalQty > 0 ? (
+                    <span>
+                      合计{' '}
+                      <span className="font-mono-num font-semibold text-[#1A1715]">
+                        {manualOrderDraft.totalQty}
+                      </span>{' '}
+                      份 ·{' '}
+                      <span className="font-mono-num text-base font-bold text-[var(--brand-primary)]">
+                        ¥{manualOrderDraft.totalYuan}
+                      </span>
+                    </span>
+                  ) : (
+                    <span>尚未选择菜品</span>
+                  )}
+                </div>
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={handleCloseNewModal}
+                    className="craft-press px-4 py-1.5 text-xs text-[#6E6050] border border-[#DFD3BD] rounded-full"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="craft-press px-4 py-1.5 text-xs font-serif-sc font-bold rounded-full yb-btn-vermilion disabled:opacity-60"
+                  >
+                    {submitting ? '提交中...' : '确认落单'}
+                  </button>
+                </div>
               </div>
             </form>
           </div>
