@@ -21,7 +21,7 @@ import {
   estimateOrderCriticalPathMinutes,
   generateSignageFromSpeech,
   restoreDishAvailabilityBatch,
-  retainOrdersAfterInsert,
+  applyOrderRetention,
 } from './src/lib/adminLogic.ts';
 import {
   addYuanExact,
@@ -869,12 +869,12 @@ async function startServer() {
     };
     draftOrder.prepMinutes = estimateOrderCriticalPathMinutes(draftOrder, db.dishes);
 
-    const retained = retainOrdersAfterInsert([draftOrder, ...db.orders]);
+    const retained = applyOrderRetention(db, [draftOrder, ...db.orders]);
     const removed = retained.evictedOrderIds.length ? { evictedOrderIds: retained.evictedOrderIds } : {};
     const response = { order: draftOrder, totalCents, revision: getDbRevision() + 1, ...removed };
     const identity = res.locals.orderRequest;
     const receipt = identity ? { ...identity, expiresAt: Date.now() + ORDER_RETRY_WINDOW_MS, response } : undefined;
-    persistDb({ ...db, orders: retained.orders }, { orderUpsert: draftOrder, ...removed }, receipt);
+    persistDb(retained.snapshot, { orderUpsert: draftOrder, ...removed }, receipt);
     res.status(201).json(response);
   });
 

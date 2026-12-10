@@ -2,6 +2,8 @@ import { fromCents, toCents } from './money.ts';
 import { orderStoreTime, storeBusinessDay } from './storeTime.ts';
 import type {
   AdminDish,
+  ArchivedReceipts,
+  ReceiptSlot,
   AdminOrder,
   AdminSnapshot,
   BrandThemeSpec,
@@ -2187,13 +2189,51 @@ export interface OverviewMetrics {
   activeSaltPassCount: number;
 }
 
+const EMPTY_ARCHIVE: ArchivedReceipts = {};
+
+function archivedTotals(archive: ArchivedReceipts, day: string, scope: StoreId | 'all') {
+  let cents = 0;
+  let count = 0;
+  for (const [store, slots] of Object.entries(archive[day] ?? {})) {
+    if (scope !== 'all' && scope !== store) continue;
+    for (const slot of slots) {
+      cents += slot.cents;
+      count += slot.orders;
+    }
+  }
+  return { count, cents };
+}
+
+function archiveFinalOrders(archive: ArchivedReceipts | undefined, evicted: Iterable<AdminOrder>) {
+  let next: ArchivedReceipts | undefined;
+  for (const order of evicted) {
+    if (order.status !== '已完成') continue;
+    const meta = getParsedOrderMeta(order);
+    next ??= { ...archive };
+    const day = next[meta.storeDay];
+    const slots = day?.[order.storeId];
+    const updatedSlots: ReceiptSlot[] = slots ? slots.slice() :
+      Array.from({ length: 8 }, () => ({ orders: 0, cents: 0, portions: 0 }));
+    const previous = updatedSlots[meta.bucketIdx8];
+    updatedSlots[meta.bucketIdx8] = {
+      orders: previous.orders + 1,
+      cents: previous.cents + toCents(meta.totalNum),
+      portions: previous.portions + meta.clampedPortionSum,
+    };
+    next[meta.storeDay] = { ...day, [order.storeId]: updatedSlots };
+  }
+  return next ?? archive;
+}
+
 function overviewOrderTotals(
   rollups: Map<StoreId, StoreOrderRollup>,
   storeFilter: StoreId | 'all',
   businessDay: string,
+  archive: ArchivedReceipts,
 ) {
-  let validOrderCount = 0;
-  let revenueCents = 0;
+  const archived = archivedTotals(archive, businessDay, storeFilter);
+  let validOrderCount = archived.count;
+  let revenueCents = archived.cents;
   let pendingKitchenCount = 0;
   for (const [storeId, rollup] of rollups) {
     if (storeFilter !== 'all' && storeFilter !== storeId) continue;
@@ -2213,13 +2253,14 @@ export function computeOverviewMetrics(
   members: MemberRecord[],
   storeFilter: StoreId | 'all',
   businessDay = storeBusinessDay(),
+  archive = EMPTY_ARCHIVE,
 ): OverviewMetrics {
   const dishIdx = getDishCatalogIndex(dishes);
   const orderIdx = getOrderIndex(orders);
   const memberIdx = getMemberCatalogIndex(members);
   return getOrComputeWeakMemo(
     overviewMetricsMemoRoot,
-    [dishIdx, orderIdx.wipToken, memberIdx],
+    [dishIdx, orderIdx.wipToken, memberIdx, archive],
     `${businessDay}:${storeFilter}`,
     () => {
 
@@ -2235,7 +2276,7 @@ export function computeOverviewMetrics(
       const activeSaltPassCount = memberBucket ? memberBucket.activeSaltPassCount : 0;
 
       return {
-        ...overviewOrderTotals(orderIdx.rollupsByStore, storeFilter, businessDay),
+        ...overviewOrderTotals(orderIdx.rollupsByStore, storeFilter, businessDay, archive),
         totalDishCount,
         soldOutDishCount,
         memberCount,
@@ -2488,11 +2529,12 @@ export function computeStoreThroughputTrend(
   orders: AdminOrder[],
   storeFilter: StoreId | 'all' = 'all',
   metric: 'portions' | 'orders' = 'portions',
+  archivedDay?: ArchivedReceipts[string],
 ): StoreThroughputTrendResult {
   const orderIdx = getOrderIndex(orders);
   return getOrComputeWeakMemo(
     throughputTrendMemoRoot,
-    [stores, orderIdx.trafficToken],
+    [stores, orderIdx.trafficToken, archivedDay ?? EMPTY_ARCHIVE],
     `${storeFilter}:${metric}`,
     () => {
       const targetStores =
@@ -2502,14 +2544,9 @@ export function computeStoreThroughputTrend(
       const bucketsByStore = new Map<StoreId, number[]>();
       for (const store of targetStores) {
         const rollup = orderIdx.rollupsByStore.get(store.id);
-        bucketsByStore.set(
-          store.id,
-          rollup
-            ? metric === 'orders'
-              ? rollup.buckets8Orders
-              : rollup.buckets8Portions
-            : ZERO_BUCKETS,
-        );
+        const live = rollup ? (metric === 'orders' ? rollup.buckets8Orders : rollup.buckets8Portions) : ZERO_BUCKETS;
+        const archive = archivedDay?.[store.id];
+        bucketsByStore.set(store.id, archive ? live.map((n, slot) => n + archive[slot][metric]) : live);
       }
 
   const points: Array<Record<string, string | number>> = THROUGHPUT_TIME_SLOTS.map(
@@ -2622,7 +2659,7 @@ export function selectReportingDays(orders: AdminOrder[], archive: AdminOrder[],
           if (day === yesterday) yesterdayOrders.push(order);
         }
       }
-      return { todayOrders, yesterdayOrders };
+      return { todayOrders, yesterdayOrders, yesterday };
     },
   );
 }
@@ -2633,12 +2670,14 @@ export function computeStoreThroughputComparison(
   yesterdayOrders: AdminOrder[],
   storeFilter: StoreId | 'all' = 'all',
   metric: 'portions' | 'orders' = 'portions',
+  archivedToday?: ArchivedReceipts[string],
+  archivedYesterday?: ArchivedReceipts[string],
 ): StoreThroughputComparisonResult {
   const todayIdx = getOrderIndex(todayOrders);
   const yesterdayIdx = getOrderIndex(yesterdayOrders);
   return getOrComputeWeakMemo(
     throughputCompareMemoRoot,
-    [stores, todayIdx.trafficToken, yesterdayIdx.trafficToken],
+    [stores, todayIdx.trafficToken, yesterdayIdx.trafficToken, archivedToday ?? EMPTY_ARCHIVE, archivedYesterday ?? EMPTY_ARCHIVE],
     `${storeFilter}:${metric}`,
     () => {
       const scopeLabel =
@@ -2652,7 +2691,15 @@ export function computeStoreThroughputComparison(
       const accumulateFromRollups = (
         rollups: Map<StoreId, StoreOrderRollup>,
         buckets: { count: number; revenue: number }[],
+        archive?: ArchivedReceipts[string],
       ) => {
+        for (const [storeId, slots] of Object.entries(archive ?? {})) {
+          if (storeFilter !== 'all' && storeFilter !== storeId) continue;
+          slots.forEach((slot, i) => {
+            buckets[i].count += slot[metric];
+            buckets[i].revenue += fromCents(slot.cents);
+          });
+        }
         if (storeFilter === 'all') {
           for (const rollup of rollups.values()) {
             const counts = metric === 'orders' ? rollup.buckets8Orders : rollup.buckets8Portions;
@@ -2673,8 +2720,8 @@ export function computeStoreThroughputComparison(
         }
       };
 
-      accumulateFromRollups(todayIdx.rollupsByStore, todayBuckets);
-      accumulateFromRollups(yesterdayIdx.rollupsByStore, yesterdayBuckets);
+      accumulateFromRollups(todayIdx.rollupsByStore, todayBuckets, archivedToday);
+      accumulateFromRollups(yesterdayIdx.rollupsByStore, yesterdayBuckets, archivedYesterday);
 
   let todayTotal = 0;
   let yesterdayTotal = 0;
@@ -3861,12 +3908,13 @@ export function computeStoreSummaries(
   dishes: AdminDish[],
   orders: AdminOrder[],
   businessDay = storeBusinessDay(),
+  archive = EMPTY_ARCHIVE,
 ): StoreSummaryRow[] {
   const dishIdx = getDishCatalogIndex(dishes);
   const orderIdx = getOrderIndex(orders);
   return getOrComputeWeakMemo(
     storeSummariesMemoRoot,
-    [stores, dishIdx, orderIdx.wipToken],
+    [stores, dishIdx, orderIdx.wipToken, archive],
     businessDay,
     () => {
       return stores.map((store) => {
@@ -3877,7 +3925,7 @@ export function computeStoreSummaries(
           soldOutCount: dishIdx.soldOutByStore.get(store.id) ?? 0,
           activeOrders: rollup ? rollup.activeCount + rollup.waitPickupCount : 0,
           completedOrders: rollup ? rollup.completedCount - rollup.waitPickupCount : 0,
-          revenue: fromCents(rollup?.dailyReceipts.get(businessDay)?.cents ?? 0),
+          revenue: fromCents((rollup?.dailyReceipts.get(businessDay)?.cents ?? 0) + archivedTotals(archive, businessDay, store.id).cents),
         };
       });
     },
@@ -4202,8 +4250,8 @@ const MAX_ORDERS_RETAINED = 2000;
 /**
  * Keeps active/pending kitchen orders intact while bounding total retained orders across long shifts.
  */
-export function retainOrdersAfterInsert(orders: AdminOrder[]): { orders: AdminOrder[]; evictedOrderIds: string[] } {
-  if (orders.length <= MAX_ORDERS_RETAINED) return { orders, evictedOrderIds: [] };
+function partitionOrdersAfterInsert(orders: AdminOrder[]): { orders: AdminOrder[]; evicted: AdminOrder[] } {
+  if (orders.length <= MAX_ORDERS_RETAINED) return { orders, evicted: [] };
   const active: AdminOrder[] = [];
   const terminal: AdminOrder[] = [];
   for (const o of orders) {
@@ -4216,7 +4264,25 @@ export function retainOrdersAfterInsert(orders: AdminOrder[]): { orders: AdminOr
   const allowedTerminal = Math.max(0, MAX_ORDERS_RETAINED - active.length);
   return {
     orders: [...active, ...terminal.slice(0, allowedTerminal)],
-    evictedOrderIds: terminal.slice(allowedTerminal).map(order => order.id),
+    evicted: terminal.slice(allowedTerminal),
+  };
+}
+
+export function retainOrdersAfterInsert(orders: AdminOrder[]) {
+  const retained = partitionOrdersAfterInsert(orders);
+  return { orders: retained.orders, evictedOrderIds: retained.evicted.map(order => order.id) };
+}
+
+export function applyOrderRetention(snapshot: AdminSnapshot, orders: AdminOrder[]) {
+  const retained = partitionOrdersAfterInsert(orders);
+  const evictedOrderIds = retained.evicted.map(order => order.id);
+  if (!evictedOrderIds.length) return { snapshot: { ...snapshot, orders: retained.orders }, evictedOrderIds };
+  const removed = new Set(evictedOrderIds);
+  const archivedReceipts = archiveFinalOrders(snapshot.archivedReceipts, retained.evicted);
+  const yesterdayOrders = snapshot.yesterdayOrders?.filter(order => !removed.has(order.id));
+  return {
+    snapshot: { ...snapshot, orders: retained.orders, yesterdayOrders, archivedReceipts },
+    evictedOrderIds,
   };
 }
 
@@ -4289,7 +4355,8 @@ export function applySnapshotDeltaPatch(
     const updated = upsertById(next.orders, patch.orderUpsert);
     // Old WAL records only carry the upsert. Reapply the original active-first
     // retention order on insert; ordinary status updates never trigger eviction.
-    next.orders = updated.length > next.orders.length ? retainOrdersAfterInsert(updated).orders : updated;
+    if (updated.length > next.orders.length) next = applyOrderRetention(next, updated).snapshot;
+    else next.orders = updated;
   }
   if (patch.ordersUpsert && patch.ordersUpsert.length > 0) {
     ensureCopy();
@@ -4340,6 +4407,7 @@ export function applySnapshotDeltaPatch(
 
 export interface IncrementalAnalyticsState {
   analyticsEpoch: number;
+  archivedReceipts: ArchivedReceipts;
   todayOrdersById: Map<string, AdminOrder>;
   todayRollupByStore: Map<StoreId, StoreOrderRollup>;
   yesterdayRollupByStore: Map<StoreId, StoreOrderRollup>;
@@ -4399,8 +4467,10 @@ function applyOrderDishSalesContribution(
 export function createIncrementalAnalyticsState(
   snapshot: Pick<AdminSnapshot, 'stores' | 'dishes' | 'orders' | 'yesterdayOrders' | 'members'>,
 ): IncrementalAnalyticsState {
+  const { archivedReceipts }: Partial<AdminSnapshot> = snapshot;
   const state: IncrementalAnalyticsState = {
     analyticsEpoch: 0,
+    archivedReceipts: archivedReceipts ?? EMPTY_ARCHIVE,
     todayOrdersById: new Map(),
     todayRollupByStore: new Map(),
     yesterdayRollupByStore: new Map(),
@@ -4620,13 +4690,18 @@ export function applyDeltaToIncrementalAnalytics(
     }
   }
 
-  for (const id of patch.evictedOrderIds ?? []) {
-    const evicted = state.todayOrdersById.get(id);
-    if (evicted) {
-      subtractOrder(evicted);
-      state.todayOrdersById.delete(id);
-      analyticsChanged = true;
+  if (patch.evictedOrderIds?.length) {
+    const evictedOrders: AdminOrder[] = [];
+    for (const id of patch.evictedOrderIds) {
+      const evicted = state.todayOrdersById.get(id);
+      if (evicted) {
+        evictedOrders.push(evicted);
+        subtractOrder(evicted);
+        state.todayOrdersById.delete(id);
+        analyticsChanged = true;
+      }
     }
+    state.archivedReceipts = archiveFinalOrders(state.archivedReceipts, evictedOrders) ?? EMPTY_ARCHIVE;
   }
 
   if (patch.memberUpsert) {
@@ -4704,7 +4779,7 @@ export function projectIncrementalOverviewMetrics(
   }
 
   return {
-    ...overviewOrderTotals(state.todayRollupByStore, storeFilter, businessDay),
+    ...overviewOrderTotals(state.todayRollupByStore, storeFilter, businessDay, state.archivedReceipts),
     totalDishCount,
     soldOutDishCount,
     memberCount,
@@ -4778,7 +4853,7 @@ export function projectIncrementalStoreSummaries(
       soldOutCount: state.dishSoldOutByStore.get(store.id) ?? 0,
       activeOrders: rollup ? rollup.activeCount + rollup.waitPickupCount : 0,
       completedOrders: rollup ? rollup.completedCount - rollup.waitPickupCount : 0,
-      revenue: fromCents(rollup?.dailyReceipts.get(businessDay)?.cents ?? 0),
+      revenue: fromCents((rollup?.dailyReceipts.get(businessDay)?.cents ?? 0) + archivedTotals(state.archivedReceipts, businessDay, store.id).cents),
     };
   });
 }

@@ -1589,6 +1589,7 @@ export function App() {
               {activeTab === 'overview' && (
                 <div className="yb-view-enter">
                   <OverviewView
+                    archivedReceipts={snapshot.archivedReceipts}
                     businessDay={businessDay}
                     stores={snapshot.stores}
                     dishes={snapshot.dishes}

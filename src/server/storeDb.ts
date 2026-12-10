@@ -158,6 +158,7 @@ function serializeSnapshotFast(loaded: AdminSnapshot, rev: number): string {
     `{"stores":${stringifyCollectionRef(loaded.stores)}` +
     `,"dishes":${stringifyCollectionRef(loaded.dishes)}` +
     `,"orders":${stringifyCollectionRef(loaded.orders)}` +
+    `,"archivedReceipts":${stringifyCollectionRef(loaded.archivedReceipts, '{}')}` +
     `,"yesterdayOrders":${stringifyCollectionRef(loaded.yesterdayOrders)}` +
     `,"members":${stringifyCollectionRef(loaded.members)}` +
     `,"signageBoards":${stringifyCollectionRef(loaded.signageBoards)}` +
@@ -447,7 +448,7 @@ function ensureLoaded(): AdminSnapshot {
         ? s.kitchenCapacity
         : capByStore.get(s.id) ?? 8,
   }));
-  if (!Array.isArray(parsed.yesterdayOrders) || parsed.yesterdayOrders.length === 0) {
+  if (!Array.isArray(parsed.yesterdayOrders)) {
     parsed.yesterdayOrders = initialSeed.yesterdayOrders;
   }
   if (!Array.isArray(parsed.staffDispatches)) {

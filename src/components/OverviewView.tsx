@@ -78,6 +78,7 @@ interface OverviewViewProps {
   stores: StoreProfile[];
   dishes: AdminDish[];
   orders: AdminOrder[];
+  archivedReceipts?: import('../types/admin').ArchivedReceipts;
   businessDay: string;
   yesterdayOrders?: AdminOrder[];
   precomputedHeatmapRows?: StoreHeatmapRow[];
@@ -316,6 +317,7 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
   stores,
   dishes,
   orders,
+  archivedReceipts,
   businessDay,
   yesterdayOrders = EMPTY_ORDERS,
   precomputedHeatmapRows,
@@ -380,12 +382,12 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
   );
   const metrics = useMemo(
     () =>
-      precomputedOverviewMetrics ?? computeOverviewMetrics(dishes, orders, members, storeFilter, businessDay),
-    [precomputedOverviewMetrics, dishes, orders, members, storeFilter, businessDay],
+      precomputedOverviewMetrics ?? computeOverviewMetrics(dishes, orders, members, storeFilter, businessDay, archivedReceipts),
+    [precomputedOverviewMetrics, dishes, orders, members, storeFilter, businessDay, archivedReceipts],
   );
   const storeRows = useMemo(
-    () => precomputedStoreSummaries ?? computeStoreSummaries(stores, dishes, orders, businessDay),
-    [precomputedStoreSummaries, stores, dishes, orders, businessDay],
+    () => precomputedStoreSummaries ?? computeStoreSummaries(stores, dishes, orders, businessDay, archivedReceipts),
+    [precomputedStoreSummaries, stores, dishes, orders, businessDay, archivedReceipts],
   );
   const heatmapRows = useMemo(
     () => precomputedHeatmapRows ?? computeStoreHeatmap(stores, orders, overloadThresholdPct),
@@ -400,8 +402,8 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
     [orders, yesterdayOrders, businessDay],
   );
   const throughputTrend = useMemo(
-    () => computeStoreThroughputTrend(stores, reporting.todayOrders, storeFilter, trendMetric),
-    [stores, reporting.todayOrders, storeFilter, trendMetric],
+    () => computeStoreThroughputTrend(stores, reporting.todayOrders, storeFilter, trendMetric, archivedReceipts?.[businessDay]),
+    [stores, reporting.todayOrders, storeFilter, trendMetric, archivedReceipts, businessDay],
   );
   const throughputComparison = useMemo(() => {
     if (!compareMode) return null;
@@ -411,8 +413,10 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
       reporting.yesterdayOrders,
       storeFilter,
       trendMetric,
+      archivedReceipts?.[businessDay],
+      archivedReceipts?.[reporting.yesterday],
     );
-  }, [compareMode, stores, reporting, storeFilter, trendMetric]);
+  }, [compareMode, stores, reporting, storeFilter, trendMetric, archivedReceipts, businessDay]);
   const throughputForecast = useMemo(
     () =>
       computeThroughputForecast(

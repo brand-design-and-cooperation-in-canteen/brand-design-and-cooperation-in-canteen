@@ -226,11 +226,21 @@ export interface RestockOrderRecord {
   createdAt: string;
 }
 
+export interface ReceiptSlot {
+  orders: number;
+  cents: number;
+  portions: number;
+}
+
+// Business day -> store -> throughput time slot. Contains only evicted final orders.
+export type ArchivedReceipts = Record<string, Partial<Record<StoreId, ReceiptSlot[]>>>;
+
 export interface AdminSnapshot {
   stores: StoreProfile[];
   dishes: AdminDish[];
   orders: AdminOrder[];
   yesterdayOrders?: AdminOrder[];
+  archivedReceipts?: ArchivedReceipts;
   staffDispatches?: StaffDispatchRecord[];
   restockOrders?: RestockOrderRecord[];
   members: MemberRecord[];
