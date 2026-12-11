@@ -1,7 +1,8 @@
-import { execFileSync, execSync } from 'node:child_process';
+import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { ensureCustomerAssetsHydrated } from '../src/server/hydrateAssets.ts';
 
@@ -9,6 +10,68 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
 const PAGES_DIST = path.join(REPO_ROOT, 'pages-dist');
 const BASE_PREFIX = (process.env.PAGES_BASE_PATH || '/brand-design-and-cooperation-in-canteen').replace(/\/+$/, '');
+
+const EOCD_SIG = 0x06054b50;
+const CEN_SIG = 0x02014b50;
+const LOC_SIG = 0x04034b50;
+
+/**
+ * Pure Node.js cross-platform ZIP extractor:
+ * handles Windows backslash separators cleanly on Ubuntu Linux without inheriting
+ * broken Unix directory permission bits (unlike Info-ZIP `unzip`).
+ */
+function extractZipSafe(zipPath, destDir) {
+  const buf = fs.readFileSync(zipPath);
+  let eocdOffset = -1;
+  const minOffset = Math.max(0, buf.length - 65557);
+  for (let i = buf.length - 22; i >= minOffset; i--) {
+    if (buf.readUInt32LE(i) === EOCD_SIG) {
+      eocdOffset = i;
+      break;
+    }
+  }
+  if (eocdOffset === -1) {
+    throw new Error(`Invalid ZIP archive (missing EOCD): ${zipPath}`);
+  }
+
+  const resolvedDest = path.resolve(destDir);
+  const totalEntries = buf.readUInt16LE(eocdOffset + 10);
+  let offset = buf.readUInt32LE(eocdOffset + 16);
+
+  for (let i = 0; i < totalEntries; i++) {
+    if (buf.readUInt32LE(offset) !== CEN_SIG) break;
+    const compression = buf.readUInt16LE(offset + 10);
+    const compSize = buf.readUInt32LE(offset + 20);
+    const nameLen = buf.readUInt16LE(offset + 28);
+    const extraLen = buf.readUInt16LE(offset + 30);
+    const commentLen = buf.readUInt16LE(offset + 32);
+    const localOffset = buf.readUInt32LE(offset + 42);
+    const rawName = buf.subarray(offset + 46, offset + 46 + nameLen).toString('utf8');
+    offset += 46 + nameLen + extraLen + commentLen;
+
+    const normalized = rawName.replace(/\\/g, '/').replace(/^\/+/, '');
+    if (!normalized || normalized.includes('..')) continue;
+    const targetPath = path.resolve(resolvedDest, normalized);
+    if (!targetPath.startsWith(`${resolvedDest}${path.sep}`) && targetPath !== resolvedDest) {
+      continue;
+    }
+
+    if (normalized.endsWith('/')) {
+      fs.mkdirSync(targetPath, { recursive: true, mode: 0o755 });
+      continue;
+    }
+
+    if (buf.readUInt32LE(localOffset) !== LOC_SIG) continue;
+    const lNameLen = buf.readUInt16LE(localOffset + 26);
+    const lExtraLen = buf.readUInt16LE(localOffset + 28);
+    const dataStart = localOffset + 30 + lNameLen + lExtraLen;
+    const compressed = buf.subarray(dataStart, dataStart + compSize);
+    const content = compression === 0 ? compressed : zlib.inflateRawSync(compressed);
+
+    fs.mkdirSync(path.dirname(targetPath), { recursive: true, mode: 0o755 });
+    fs.writeFileSync(targetPath, content, { mode: 0o644 });
+  }
+}
 
 function copyRecursive(src, dest, skipExts = new Set()) {
   if (!fs.existsSync(src)) return;
@@ -68,20 +131,7 @@ function buildCustomerApp() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hsl-customer-pages-'));
   try {
     console.log('[build-pages] 3/4 Extracting & building Customer App (read-only from zip)...');
-    if (process.platform === 'win32') {
-      execFileSync(
-        'powershell.exe',
-        [
-          '-NoProfile',
-          '-NonInteractive',
-          '-Command',
-          `Expand-Archive -LiteralPath '${customerZip.replace(/'/g, "''")}' -DestinationPath '${tmpDir.replace(/'/g, "''")}' -Force`,
-        ],
-        { stdio: 'inherit' },
-      );
-    } else {
-      execFileSync('unzip', ['-q', '-o', customerZip, '-d', tmpDir], { stdio: 'inherit' });
-    }
+    extractZipSafe(customerZip, tmpDir);
 
     const customerBase = `${BASE_PREFIX}/customer/`;
     execSync('npm ci --no-audit --no-fund', { cwd: tmpDir, stdio: 'inherit' });
@@ -93,7 +143,11 @@ function buildCustomerApp() {
     console.warn('[build-pages] Customer App build failed (non-fatal, portal & admin remain intact):', err);
     return false;
   } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+    try {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    } catch {
+      // ignore temp cleanup errors on CI runners
+    }
   }
 }
 
