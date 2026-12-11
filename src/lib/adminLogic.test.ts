@@ -3137,6 +3137,31 @@ test('Official PDF brand VI presets pass WCAG AA on Xuan paper & white, and flag
   assert.equal(phoneById['zigong-yan'], '0813-2208898');
   assert.equal(phoneById['wenjiang-yazhouwan'], '028-65484646');
   assert.equal(phoneById['wenjiang-yuanzi'], '028-82782033');
+
+  // Verify official 27-page PDF standard menu prices & synced flagship dishes
+  const byId = Object.fromEntries(snap.dishes.map((d) => [d.id, d]));
+  assert.equal(byId['zigong-yan-05']?.name, '传统坛子肉');
+  assert.equal(byId['zigong-yan-05']?.price, 498);
+  assert.equal(byId['zigong-yan-77']?.name, '石榴红烧肉');
+  assert.equal(byId['zigong-yan-77']?.price, 108);
+  assert.equal(byId['zigong-yan-80']?.price, 268); // 宫保鹅肝
+  assert.equal(byId['wenjiang-yazhouwan-44']?.price, 188); // 糖醋脆皮鱼
+  assert.equal(byId['wenjiang-yazhouwan-47']?.name, '风声水起三文鱼');
+  assert.equal(byId['wenjiang-yazhouwan-47']?.price, 228);
+  assert.equal(byId['wenjiang-yazhouwan-50']?.price, 38); // 老火靓汤
+  assert.equal(byId['wenjiang-yuanzi-56']?.name, '樱花虾脆香芹');
+  assert.equal(byId['wenjiang-yuanzi-56']?.price, 68);
+  assert.equal(byId['wenjiang-yuanzi-58']?.price, 168); // 京葱爆黄玉参
+  assert.equal(byId['wenjiang-yuanzi-60']?.name, '红油蒜泥大剑鱿');
+  assert.equal(byId['wenjiang-yuanzi-60']?.price, 288);
+  assert.equal(byId['zigong-yan-pdf-05']?.name, '红烩汉寿甲鱼');
+  assert.equal(byId['zigong-yan-pdf-05']?.price, 388);
+  assert.equal(byId['zigong-yan-pdf-10']?.name, '盐商五谷花胶');
+  assert.equal(byId['zigong-yan-pdf-10']?.price, 288);
+  assert.equal(byId['zigong-yan-pdf-14']?.name, '盐帮鲜锅兔');
+  assert.equal(byId['zigong-yan-pdf-14']?.price, 128);
+  // Shi Liu Jing sub-brand retains independent casual pricing
+  assert.equal(byId['wenjiang-shiliujing-63']?.price, 88);
 });
 
 
