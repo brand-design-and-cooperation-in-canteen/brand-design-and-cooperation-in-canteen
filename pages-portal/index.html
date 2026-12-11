@@ -29,14 +29,14 @@
       -webkit-font-smoothing: antialiased;
     }
     .wrap {
-      max-width: 1120px;
+      max-width: 1140px;
       margin: 0 auto;
-      padding: 44px 20px 64px;
+      padding: 40px 20px 60px;
     }
     .hero {
       position: relative;
       text-align: center;
-      padding: 44px 24px 36px;
+      padding: 40px 24px 34px;
       border: 1px solid rgba(209, 171, 102, 0.28);
       border-radius: 16px;
       background: linear-gradient(180deg, rgba(18, 15, 13, 0.94), rgba(1, 1, 1, 0.98));
@@ -54,9 +54,9 @@
     }
     .hero::before { top: 14px; left: 14px; border-width: 2px 0 0 2px; }
     .hero::after { bottom: 14px; right: 14px; border-width: 0 2px 2px 0; }
-    .seal { width: 58px; height: 58px; margin: 0 auto 14px; display: block; }
+    .seal { width: 56px; height: 56px; margin: 0 auto 12px; display: block; }
     .brand-zh {
-      font-size: clamp(30px, 4.5vw, 44px);
+      font-size: clamp(28px, 4.5vw, 42px);
       font-weight: 700;
       letter-spacing: 0.24em;
       color: var(--gold-foil);
@@ -72,7 +72,7 @@
     .rule {
       width: 112px;
       height: 1px;
-      margin: 18px auto;
+      margin: 16px auto;
       background: linear-gradient(90deg, transparent, var(--gold-foil), transparent);
     }
     .slogan {
@@ -82,8 +82,8 @@
       font-weight: 600;
     }
     .story {
-      max-width: 660px;
-      margin: 12px auto 0;
+      max-width: 680px;
+      margin: 10px auto 0;
       font-size: 14px;
       color: var(--gold-copy);
       font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
@@ -93,7 +93,7 @@
       flex-wrap: wrap;
       justify-content: center;
       gap: 8px;
-      margin-top: 20px;
+      margin-top: 18px;
     }
     .badge {
       padding: 4px 12px;
@@ -104,32 +104,61 @@
       color: #dfd0b2;
       font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
     }
-    .grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
-      gap: 20px;
+    .section-title {
       margin-top: 28px;
+      margin-bottom: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 13px;
+      letter-spacing: 0.1em;
+      color: #d6c7aa;
+    }
+    .section-title span:last-child {
+      font-size: 11px;
+      letter-spacing: 0.02em;
+      color: var(--gold-muted);
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+    .grid-core {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 18px;
     }
     .card {
       display: flex;
       flex-direction: column;
       justify-content: space-between;
-      gap: 18px;
-      padding: 24px;
+      gap: 16px;
+      padding: 22px;
       border-radius: 14px;
-      border: 1px solid rgba(209, 171, 102, 0.25);
+      border: 1px solid rgba(209, 171, 102, 0.26);
       background: linear-gradient(180deg, #14110e, #090807);
       transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
     }
     .card:hover {
       transform: translateY(-2px);
-      border-color: rgba(209, 171, 102, 0.62);
+      border-color: rgba(209, 171, 102, 0.65);
       box-shadow: 0 18px 40px -20px rgba(209, 171, 102, 0.25);
     }
     .card.featured {
-      border-color: rgba(209, 171, 102, 0.55);
-      background: linear-gradient(160deg, rgba(67, 43, 39, 0.42), #0a0908 58%);
+      border-color: rgba(209, 171, 102, 0.52);
+      background: linear-gradient(160deg, rgba(67, 43, 39, 0.44), #0a0908 60%);
     }
+    .card-wide {
+      margin-top: 18px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 18px;
+      padding: 20px 24px;
+      border-radius: 14px;
+      border: 1px solid rgba(209, 171, 102, 0.22);
+      background: linear-gradient(180deg, #12100d, #080706);
+    }
+    .card-wide .wide-info { flex: 1 1 420px; }
     .pill {
       display: inline-flex;
       align-items: center;
@@ -141,30 +170,30 @@
       color: #ffffff;
       font-size: 11px;
       font-weight: 700;
-      letter-spacing: 0.06em;
+      letter-spacing: 0.05em;
     }
     .pill.muted {
       background: rgba(255, 255, 255, 0.08);
       color: #d6c7aa;
       border: 1px solid rgba(209, 171, 102, 0.28);
     }
-    .card h2 {
-      margin-top: 12px;
-      font-size: 20px;
+    .card h2, .card-wide h2 {
+      margin-top: 10px;
+      font-size: 18px;
       color: var(--gold-foil);
-      letter-spacing: 0.05em;
+      letter-spacing: 0.04em;
     }
-    .card p {
-      margin-top: 8px;
+    .card p, .card-wide p {
+      margin-top: 6px;
       font-size: 13px;
       color: var(--gold-copy);
       font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
     }
     .feats {
-      margin-top: 12px;
+      margin-top: 10px;
       list-style: none;
       display: grid;
-      gap: 6px;
+      gap: 5px;
       font-size: 12px;
       color: #d6c7aa;
       font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
@@ -172,7 +201,7 @@
     .feats li::before {
       content: "◆";
       color: var(--gold-foil);
-      margin-right: 8px;
+      margin-right: 7px;
       font-size: 9px;
     }
     .btn {
@@ -180,13 +209,14 @@
       align-items: center;
       justify-content: center;
       gap: 8px;
-      padding: 11px 18px;
+      padding: 10px 18px;
       border-radius: 999px;
       text-decoration: none;
       font-size: 13px;
       font-weight: 700;
-      letter-spacing: 0.06em;
+      letter-spacing: 0.05em;
       transition: opacity 0.18s ease, transform 0.15s ease;
+      white-space: nowrap;
     }
     .btn:active { transform: scale(0.98); }
     .btn-primary {
@@ -200,8 +230,8 @@
     }
     .btn:hover { opacity: 0.92; }
     .footer {
-      margin-top: 32px;
-      padding-top: 22px;
+      margin-top: 30px;
+      padding-top: 20px;
       border-top: 1px solid rgba(209, 171, 102, 0.22);
       display: flex;
       flex-wrap: wrap;
@@ -247,7 +277,7 @@
       <div class="rule"></div>
       <p class="slogan">何世榴 · 让川味在时光里生长</p>
       <p class="story">
-        从 30 平米的 3 张台，到三店风华、一味传承。何世榴以十三年光阴，把自贡盐帮的烈性与川味的柔情，淬炼成令人惊艳的“新派自贡菜”。本门户由 GitHub Actions 自动构建发布，支持直接在线体验运营中台与顾客端界面。
+        从 30 平米的 3 张台，到三店风华、一味传承。本在线门户聚合了运营中台、顾客点餐端、顾客端内容编辑台与品牌宣传页四大在线可交互入口，由 GitHub Actions 自动构建发布。
       </p>
       <div class="badges">
         <span class="badge">商务局“温江名店”</span>
@@ -257,53 +287,79 @@
       </div>
     </header>
 
-    <section class="grid" aria-label="系统演示入口">
+    <div class="section-title">
+      <span>四大在线可交互系统入口</span>
+      <span>点选即可直达对应终端，刷新不丢失路径</span>
+    </div>
+
+    <section class="grid-core" aria-label="核心在线交互入口">
       <article class="card featured">
         <div>
-          <span class="pill">在线可交互 · 静态演示版</span>
+          <span class="pill">运营中台 · 静态演示版</span>
           <h2>门店运营与品牌协同后台</h2>
-          <p>覆盖总览监控、KDS 订单流、113 道官方菜品库、83 张高清 WebP 图库、会员盐卡、宣纸/黑金双版式水牌与五店 VI 调控。</p>
+          <p>覆盖总览监控、KDS 订单流、113 道官方菜品、83 张高清 WebP 图库、会员盐卡、宣纸/黑金水牌与五店 VI 调控。</p>
           <ul class="feats">
-            <li>同步 27 页官方黑金精装菜谱（113 道菜品与官方核准价目）</li>
-            <li>内置 83 张去重 WebP 官方棚拍与图卡素材选图器</li>
-            <li>所有改价、下单、换图、切 VI 色均在浏览器本地实时保存</li>
+            <li>同步 27 页官方黑金精装菜谱与核准价目</li>
+            <li>内置 83 张官方 WebP 选图器与本地持久化</li>
           </ul>
         </div>
-        <a class="btn btn-primary" href="./admin/">进入运营后台演示 →</a>
+        <a class="btn btn-primary" href="./admin/">进入运营后台 →</a>
+      </article>
+
+      <article class="card featured">
+        <div>
+          <span class="pill">顾客终端 · 点餐与会员</span>
+          <h2>何世榴 · 顾客端</h2>
+          <p>面向堂食与到店宾客的移动端品牌点餐终端，直达五店切换、点单加购、盐商会员中心与订单查询。</p>
+          <ul class="feats">
+            <li>直达 CustomerTerminal 点餐主流程</li>
+            <li>内置盐卡权益、辣度切换与服务半窗</li>
+          </ul>
+        </div>
+        <a class="btn btn-primary" href="./customer/#/order">进入顾客端 →</a>
       </article>
 
       <article class="card">
         <div>
-          <span class="pill">在线体验 · 顾客端 UI</span>
-          <h2>何世榴顾客端体验版</h2>
-          <p>面向到店食客与私宴宾客的移动端/桌面端品牌点餐体验，完整呈现五店风貌、品牌故事、盐商文化与招牌菜系。</p>
+          <span class="pill">视觉 CMS · 编辑端</span>
+          <h2>顾客端内容编辑台</h2>
+          <p>面向品牌与 UI 团队的可视化编辑工作台（AdminStudio），支持在线编辑文案、配图并实时预览顾客端与宣传页效果。</p>
           <ul class="feats">
-            <li>自动解包构建自官方顾客端交付包，不改动源码归档</li>
-            <li>支持手机端与桌面端自适应浏览</li>
-            <li>与运营后台共享统一品牌色系与视觉基因</li>
+            <li>直达 AdminStudio 可视化内容编辑器</li>
+            <li>支持一键跳转预览宣传页与顾客端</li>
           </ul>
         </div>
-        <a class="btn btn-secondary" href="./customer/">进入顾客端体验 →</a>
+        <a class="btn btn-secondary" href="./customer/#/editor">进入内容编辑端 →</a>
       </article>
 
       <article class="card">
         <div>
-          <span class="pill muted">本地 Python 算力应用</span>
-          <h2>盐火 · AI 宣传视频剪辑助手</h2>
-          <p>面向门店短视频宣发的自动化剪辑与分镜工具，需依赖本地 Python、FFmpeg 与大模型接口，不适合纯静态浏览器直接执行。</p>
+          <span class="pill">品牌落地页 · 宣传页</span>
+          <h2>何世榴品牌宣传主页</h2>
+          <p>沉浸式展现「千年盐都 · 传世盐帮味」的东方美学落地页，呈现五店风貌、品牌故事与一键进入点餐动线。</p>
           <ul class="feats">
-            <li>支持直接导入运营后台「导出数据包」中的五店菜品与分镜文案</li>
-            <li>Windows 一键运行 <code>启动盐火.cmd</code> 或 <code>python launch.py</code></li>
-            <li>源码与部署说明已完整托管在 GitHub 仓库</li>
+            <li>直达 PromoLandingPage 品牌宣传页</li>
+            <li>支持点击页内按钮无缝切入顾客点餐端</li>
           </ul>
         </div>
-        <a
-          class="btn btn-secondary"
-          href="https://github.com/brand-design-and-cooperation-in-canteen/brand-design-and-cooperation-in-canteen/tree/main/AI%E5%AE%A3%E4%BC%A0%E8%A7%86%E9%A2%91%E5%89%AA%E8%BE%91%E5%8A%A9%E6%89%8B"
-          target="_blank"
-          rel="noreferrer"
-        >查看盐火源码与启动指南 ↗</a>
+        <a class="btn btn-secondary" href="./customer/#/promo">进入品牌宣传页 →</a>
       </article>
+    </section>
+
+    <section class="card-wide" aria-label="盐火 AI 视频助手">
+      <div class="wide-info">
+        <span class="pill muted">本地 Python 算力应用</span>
+        <h2>盐火 · AI 宣传视频剪辑助手</h2>
+        <p>
+          依赖本地 Python、FFmpeg 与大模型接口进行视频自动化剪辑与分镜合成（无法在纯静态页面运行），支持直接导入运营后台「导出数据包」，Windows 下载后运行 <code>启动盐火.cmd</code> 即可启动。
+        </p>
+      </div>
+      <a
+        class="btn btn-secondary"
+        href="https://github.com/brand-design-and-cooperation-in-canteen/brand-design-and-cooperation-in-canteen/tree/main/AI%E5%AE%A3%E4%BC%A0%E8%A7%86%E9%A2%91%E5%89%AA%E8%BE%91%E5%8A%A9%E6%89%8B"
+        target="_blank"
+        rel="noreferrer"
+      >查看盐火源码与启动指南 ↗</a>
     </section>
 
     <footer class="footer">
