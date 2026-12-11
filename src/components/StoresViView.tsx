@@ -15,7 +15,7 @@ import {
   Store,
 } from 'lucide-react';
 import { OFFICIAL_BRAND_SPEC, OFFICIAL_STORE_PHONES } from '../data/officialBrandSpec';
-import { VI_PRESETS } from '../lib/adminLogic';
+import { computeContrastRatio, VI_PRESETS } from '../lib/adminLogic';
 import { resolveAssetUrl } from '../lib/assetUrl';
 import type { BrandThemeSpec, StoreId, StoreProfile } from '../types/admin';
 import { HeShiLiuSeal } from './HeShiLiuSeal';
@@ -65,14 +65,35 @@ export const StoresViView: React.FC<StoresViViewProps> = React.memo(({
   const surfaceGrade = getWcagGrade(themeSpec.contrastOnSurface);
   const primaryGrade = getWcagGrade(themeSpec.contrastOnPrimary);
 
+  const customHexValid = /^#[0-9a-fA-F]{6}$/.test(customHex.trim());
+  const customWcagCheck = useMemo(() => {
+    if (!customHexValid) return null;
+    const hex = customHex.trim();
+    const onSurface = computeContrastRatio(hex, '#F7F3EB');
+    const onPrimary = computeContrastRatio(hex, '#FFFDF8');
+    const ok = onSurface >= 4.5 && onPrimary >= 4.5;
+    return { onSurface, onPrimary, ok };
+  }, [customHex, customHexValid]);
+
   const handleApplyTheme = async (hex: string, name: string) => {
     setThemeError('');
     setThemeStatus('');
+    const trimmed = hex.trim();
+    if (/^#[0-9a-fA-F]{6}$/.test(trimmed)) {
+      const onSurface = computeContrastRatio(trimmed, '#F7F3EB');
+      const onPrimary = computeContrastRatio(trimmed, '#FFFDF8');
+      if (onSurface < 4.5 || onPrimary < 4.5) {
+        setThemeError(
+          `对比度未达 WCAG AA 标准（4.5:1）：宣纸底 ${onSurface}:1、白字 ${onPrimary}:1，请改用更沉稳的深色种子色。`,
+        );
+        return;
+      }
+    }
     try {
-      await onUpdateTheme(hex, name);
-      setCustomHex(hex);
+      await onUpdateTheme(trimmed, name);
+      setCustomHex(trimmed);
       setCustomName(name);
-      setThemeStatus(`全站品牌主色已切换为「${name} ${hex.toUpperCase()}」`);
+      setThemeStatus(`全站品牌主色已切换为「${name} ${trimmed.toUpperCase()}」`);
     } catch (err) {
       setThemeError(err instanceof Error ? err.message : '切换品牌色失败');
     }
@@ -381,6 +402,22 @@ export const StoresViView: React.FC<StoresViViewProps> = React.memo(({
                   />
                 </div>
               </div>
+
+              {customWcagCheck && (
+                <div
+                  role={customWcagCheck.ok ? 'status' : 'alert'}
+                  data-testid="custom-vi-wcag-preview"
+                  className={`px-2.5 py-1.5 rounded-[8px] text-[11px] font-mono-num tabular-nums border ${
+                    customWcagCheck.ok
+                      ? 'bg-jade-soft border-jade/30 text-jade-deep'
+                      : 'bg-vermilion-soft border-vermilion/40 text-vermilion'
+                  }`}
+                >
+                  {customWcagCheck.ok
+                    ? `WCAG AA 通过 · 宣纸底 ${customWcagCheck.onSurface}:1 · 白字 ${customWcagCheck.onPrimary}:1`
+                    : `未达 AA（需 ≥4.5:1）· 宣纸底 ${customWcagCheck.onSurface}:1 · 白字 ${customWcagCheck.onPrimary}:1`}
+                </div>
+              )}
 
               <button
                 type="submit"

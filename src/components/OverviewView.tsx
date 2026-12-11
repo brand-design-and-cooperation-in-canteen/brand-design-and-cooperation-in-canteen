@@ -301,8 +301,8 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
                 </div>
                 <input
                   type="range"
-                  min={50}
-                  max={100}
+                  min={70}
+                  max={140}
                   step={5}
                   value={overloadThresholdPct}
                   onChange={(e) => onChangeOverloadThreshold?.(Number(e.target.value))}
