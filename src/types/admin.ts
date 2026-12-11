@@ -16,6 +16,7 @@ export interface StoreProfile {
   tableLabel: string;
   city: string;
   address: string;
+  phone?: string;
   hours: string;
   perCapita: number;
   privateRooms: number;

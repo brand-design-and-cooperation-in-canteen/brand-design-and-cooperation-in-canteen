@@ -12,7 +12,9 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
+import { OFFICIAL_BRAND_SPEC } from '../data/officialBrandSpec';
 import { COLLAB_STAGES, getNextCollabStage } from '../lib/adminLogic';
+import { resolveAssetUrl } from '../lib/assetUrl';
 import type {
   CollabStage,
   CollabTask,
@@ -21,6 +23,7 @@ import type {
   StoreId,
   StoreProfile,
 } from '../types/admin';
+import { HeShiLiuSeal } from './HeShiLiuSeal';
 
 interface ContentCollabViewProps {
   stores: StoreProfile[];
@@ -50,9 +53,19 @@ interface ContentCollabViewProps {
 
 const SPOKEN_SAMPLES = [
   '今天温江拾六井嫩仔姜刚到，自贡鲜锅兔特别脆，顺带提醒客人现炒要等十分钟',
-  '今早降温下雨，进店先喝一碗热鸡汤，今晚包间办寿宴，散台现炒稍候',
-  '自贡宴老火松茸鸡汤刚熬好，今晚雅席还有两间包厢可留位',
+  ...OFFICIAL_BRAND_SPEC.provenanceNotes.map((note) => note.spokenSample),
 ];
+
+function getSignageEnglishCategory(tone: SignageTone): string {
+  switch (tone) {
+    case '今日灶头推荐':
+      return 'Chef Recommendation';
+    case '暖心生活告示':
+      return 'Hospitality Note';
+    case '宴席预约提示':
+      return 'Banquet Reservation';
+  }
+}
 
 function getStageTopAccent(stage: CollabStage): string {
   switch (stage) {
@@ -99,6 +112,7 @@ export const ContentCollabView: React.FC<ContentCollabViewProps> = React.memo(({
   const [signageError, setSignageError] = useState('');
   const [generating, setGenerating] = useState(false);
   const [selectedBoardId, setSelectedBoardId] = useState<string | null>(signageBoards[0]?.id ?? null);
+  const [placardTheme, setPlacardTheme] = useState<'xuan' | 'black-gold'>('xuan');
 
   // New collab task modal
   const [showTaskModal, setShowTaskModal] = useState(false);
@@ -195,13 +209,13 @@ export const ContentCollabView: React.FC<ContentCollabViewProps> = React.memo(({
       {/* Unified Editorial Header */}
       <div className="yb-card-elevated yb-paper-sheen relative overflow-hidden px-5 py-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <img
-          src="/assets/cloud-arch-left.png"
+          src={resolveAssetUrl('/assets/cloud-arch-left.png')}
           alt=""
           decoding="async"
           className="pointer-events-none select-none absolute -left-3 -top-2 w-28 opacity-[0.14] mix-blend-multiply"
         />
         <img
-          src="/assets/cloud-arch-right.png"
+          src={resolveAssetUrl('/assets/cloud-arch-right.png')}
           alt=""
           decoding="async"
           className="pointer-events-none select-none absolute -right-3 -top-2 w-28 opacity-[0.14] mix-blend-multiply"
@@ -468,22 +482,167 @@ export const ContentCollabView: React.FC<ContentCollabViewProps> = React.memo(({
                       <strong className="text-on-lacquer">{activeBoard.storeName}</strong>
                     </span>
                   </div>
-                  <span
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium ${
-                      activeBoard.activeOnScreen
-                        ? 'bg-jade/20 text-[#9FE2C0] border border-jade/45'
-                        : 'bg-white/10 text-on-lacquer-faint border border-white/15'
-                    }`}
-                  >
-                    {activeBoard.activeOnScreen && (
-                      <span className="yb-live-dot text-jade-bright bg-jade-bright" />
-                    )}
-                    {activeBoard.activeOnScreen ? '正在门店屏幕展示' : '暂未投放'}
-                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div
+                      role="group"
+                      aria-label="水牌版式风格"
+                      className="inline-flex items-center gap-0.5 rounded-full bg-black/45 border border-gold-soft/30 p-0.5 text-[11px]"
+                    >
+                      <button
+                        type="button"
+                        aria-pressed={placardTheme === 'xuan'}
+                        onClick={() => setPlacardTheme('xuan')}
+                        className={`px-2.5 py-0.5 rounded-full font-serif-sc transition-colors ${
+                          placardTheme === 'xuan'
+                            ? 'bg-[#F7F3EB] text-lacquer font-bold shadow-xs'
+                            : 'bg-transparent text-[#B6A896] hover:text-white'
+                        }`}
+                      >
+                        宣纸雅集
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={placardTheme === 'black-gold'}
+                        onClick={() => setPlacardTheme('black-gold')}
+                        className={`px-2.5 py-0.5 rounded-full font-serif-sc transition-colors ${
+                          placardTheme === 'black-gold'
+                            ? 'bg-[#D1AB66] text-[#010101] font-bold shadow-xs'
+                            : 'bg-transparent text-[#B6A896] hover:text-white'
+                        }`}
+                      >
+                        黑金精装
+                      </button>
+                    </div>
+                    <span
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium ${
+                        activeBoard.activeOnScreen
+                          ? 'bg-jade/20 text-[#9FE2C0] border border-jade/45'
+                          : 'bg-white/10 text-on-lacquer-faint border border-white/15'
+                      }`}
+                    >
+                      {activeBoard.activeOnScreen && (
+                        <span className="yb-live-dot text-jade-bright bg-jade-bright" />
+                      )}
+                      {activeBoard.activeOnScreen ? '正在门店屏幕展示' : '暂未投放'}
+                    </span>
+                  </div>
                 </div>
 
-                {/* Xuan-Paper Museum Placard Outer Mount */}
-                <div className="p-4 sm:p-6 bg-gradient-to-b from-[#F5EFE3] via-xuan-warm to-[#EFE7D8]">
+                {placardTheme === 'black-gold' ? (
+                  /* Official He Shi Liu Print Menu Black-Gold Banquet Placard (PDF P2–P27 style) */
+                  <div className="p-4 sm:p-6 bg-[#0B0A09]">
+                    <div className="relative rounded-[12px] border border-[#8C7240]/60 bg-[#010101] p-1.5 shadow-[0_18px_40px_-14px_rgba(0,0,0,0.75)]">
+                      <div className="relative overflow-hidden rounded-[8px] border border-[#8C7240]/30 p-5 sm:p-7 space-y-5 text-[#FAF7F2]">
+                        {/* Antique-Gold Corner L-Brackets */}
+                        <span aria-hidden="true" className="pointer-events-none absolute top-2.5 left-2.5 w-3.5 h-3.5 border-t-2 border-l-2 border-[#D1AB66]/75" />
+                        <span aria-hidden="true" className="pointer-events-none absolute top-2.5 right-2.5 w-3.5 h-3.5 border-t-2 border-r-2 border-[#D1AB66]/75" />
+                        <span aria-hidden="true" className="pointer-events-none absolute bottom-2.5 left-2.5 w-3.5 h-3.5 border-b-2 border-l-2 border-[#D1AB66]/75" />
+                        <span aria-hidden="true" className="pointer-events-none absolute bottom-2.5 right-2.5 w-3.5 h-3.5 border-b-2 border-r-2 border-[#D1AB66]/75" />
+
+                        {/* Official PDF Category Header: ChefHat + Serif EN + Solid Bronze Tag + Crimson Seal */}
+                        <div className="relative z-10 flex items-center justify-between gap-3">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <ChefHat className="w-4 h-4 text-[#D1AB66] shrink-0" strokeWidth={1.7} />
+                            <span className="font-serif-sc text-xs tracking-[0.06em] text-[#D1AB66]">
+                              {getSignageEnglishCategory(activeBoard.tone)}
+                            </span>
+                            <span className="px-2 py-0.5 rounded-[3px] bg-[#7A5E2E] text-white font-serif-sc text-[11px] font-bold tracking-[0.06em]">
+                              {activeBoard.tone}
+                            </span>
+                          </div>
+                          <div className="inline-flex items-center gap-1.5 shrink-0">
+                            <HeShiLiuSeal className="w-7 h-7" color="#EB1D25" />
+                            <span className="font-serif-sc text-xs font-bold tracking-[0.14em] text-[#D1AB66]">
+                              {OFFICIAL_BRAND_SPEC.brandZh}
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Foil-Gold Headline & Editorial Subhead */}
+                        <div className="relative z-10 space-y-2.5">
+                          <div className="flex items-baseline justify-between gap-3">
+                            <h2 className="font-serif-sc text-[26px] sm:text-[32px] font-bold tracking-[0.06em] text-[#D1AB66] headline-balance">
+                              {activeBoard.headline}
+                            </h2>
+                            <span className="hidden sm:inline font-serif-sc text-xs tracking-[0.18em] text-[#8C7240] shrink-0">
+                              {OFFICIAL_BRAND_SPEC.editorialSloganZh}
+                            </span>
+                          </div>
+                          <div className="h-px max-w-48 bg-gradient-to-r from-[#D1AB66] via-[#8C7240]/70 to-transparent" />
+                          <p className="text-[14px] text-[#C8B99B] leading-relaxed body-pretty">
+                            {activeBoard.subhead}
+                          </p>
+                        </div>
+
+                        {/* Dark-Stone Framed Dish Photography */}
+                        {activeBoard.featuredDishPhoto && (
+                          <div className="relative z-10 space-y-2.5">
+                            <div className="group rounded-[10px] bg-[#12100E] p-2 border border-[#8C7240]/35">
+                              <div className="aspect-[16/10] w-full overflow-hidden rounded-[7px] bg-[#0B0A09]">
+                                <img
+                                  src={activeBoard.featuredDishPhoto}
+                                  alt={activeBoard.featuredDishName || activeBoard.headline}
+                                  referrerPolicy="no-referrer"
+                                  decoding="async"
+                                  className="w-full h-full object-cover transition-transform duration-700 ease-out group-hover:scale-[1.03]"
+                                />
+                              </div>
+                            </div>
+                            <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs">
+                              <span className="inline-flex items-center gap-1.5 text-[#C8B99B] font-serif-sc">
+                                <span className="px-1.5 py-0.5 rounded-[3px] bg-[#7A5E2E] text-white text-[10px] font-bold">
+                                  主厨推荐
+                                </span>
+                                <span>{activeBoard.featuredDishName}</span>
+                              </span>
+                              <span className="font-mono-num tabular-nums font-bold text-[#D1AB66]">
+                                {activeBoard.priceNote}
+                              </span>
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="h-px bg-gradient-to-r from-transparent via-[#8C7240]/60 to-transparent" />
+
+                        {/* Life Note & Dark Banquet FOH Script Card */}
+                        <div className="relative z-10 space-y-3.5">
+                          <div className="flex items-start gap-2.5">
+                            <Quote className="w-4 h-4 text-[#D1AB66] shrink-0 mt-0.5" strokeWidth={1.75} />
+                            <p className="text-sm text-[#D6C7AA] leading-relaxed body-pretty">
+                              {activeBoard.lifeNote}
+                            </p>
+                          </div>
+
+                          <div className="rounded-[10px] border border-[#8C7240]/45 bg-[#12100D] px-4 py-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#7A5E2E] text-white text-[11px] font-serif-sc font-bold">
+                                <Megaphone className="w-3 h-3" strokeWidth={1.8} />
+                                前厅 3 秒口播
+                              </span>
+                              <span className="font-serif-sc text-[10px] tracking-[0.06em] text-[#A89774]">
+                                {activeBoard.storeName} · {getSignageSealText(activeBoard.tone)}
+                              </span>
+                            </div>
+                            <p className="text-xs sm:text-[13px] font-medium text-[#EFE6D5] leading-relaxed body-pretty">
+                              {activeBoard.fohScript}
+                            </p>
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[10px] text-[#8E7F62]">
+                            <span>{OFFICIAL_BRAND_SPEC.disclaimerZh} · {OFFICIAL_BRAND_SPEC.primarySlogan}</span>
+                            {!activeBoard.featuredDishPhoto && (
+                              <span className="font-mono-num tabular-nums text-xs font-bold text-[#D1AB66]">
+                                {activeBoard.priceNote}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  /* Xuan-Paper Museum Placard Outer Mount */
+                  <div className="p-4 sm:p-6 bg-gradient-to-b from-[#F5EFE3] via-xuan-warm to-[#EFE7D8]">
                   {/* Antique-Gold Outer & Inner Double-Border Museum Frame */}
                   <div className="relative rounded-[12px] border border-gold/55 bg-gradient-to-b from-xuan-sheen via-[#FAF6EC] to-[#F5EFE2] p-1.5 shadow-[0_14px_34px_-16px_rgba(43,31,25,0.22)]">
                     <div className="relative overflow-hidden rounded-[8px] border border-gold/30 p-5 sm:p-7 space-y-5">
@@ -507,7 +666,7 @@ export const ContentCollabView: React.FC<ContentCollabViewProps> = React.memo(({
 
                       {/* Ultra-subtle Xuan paper pattern watermark */}
                       <img
-                        src="/assets/patterns/keyfret-crest.png"
+                        src={resolveAssetUrl('/assets/patterns/keyfret-crest.png')}
                         alt=""
                         decoding="async"
                         className="pointer-events-none select-none absolute -right-6 -top-6 w-36 opacity-[0.06] mix-blend-multiply"
@@ -605,6 +764,7 @@ export const ContentCollabView: React.FC<ContentCollabViewProps> = React.memo(({
                     </div>
                   </div>
                 </div>
+                )}
               </div>
             ) : (
               <div className="p-12 text-center space-y-2">

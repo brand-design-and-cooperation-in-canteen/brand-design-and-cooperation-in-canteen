@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "tsx server.ts",
     "build": "vite build",
+    "build:pages": "tsx scripts/build-pages.mjs",
     "lint": "tsc --noEmit",
     "preview": "vite preview --port 3000",
     "start": "node server.ts"

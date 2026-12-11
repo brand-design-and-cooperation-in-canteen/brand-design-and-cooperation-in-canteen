@@ -258,14 +258,43 @@ function createPublicAssetLoader(rootDir: string) {
     const fullPath = safeResolveUnderDir(publicAssetsDir, relPosix);
     if (!fullPath) return null;
 
-    let stat: fs.Stats;
+    let stat: fs.Stats | null = null;
     try {
-      stat = fs.statSync(fullPath);
-      if (!stat.isFile()) {
-        if (negativeCache.size < MAX_NEGATIVE_STATIC_CACHE) negativeCache.add(pathname);
-        return null;
+      const candidate = fs.statSync(fullPath);
+      if (candidate.isFile()) {
+        stat = candidate;
       }
     } catch {
+      stat = null;
+    }
+
+    // Fallback: serve WebP-only assets stored under public/assets-webp/ via /assets/* URLs
+    if (!stat) {
+      const reqExt = path.extname(relPosix).toLowerCase();
+      if (reqExt === '.webp' || reqExt === '.jpg' || reqExt === '.jpeg' || reqExt === '.png') {
+        const relNoExt = relPosix.slice(0, relPosix.length - reqExt.length);
+        const webpOnlyPath = safeResolveUnderDir(publicWebpDir, `${relNoExt}.webp`);
+        if (webpOnlyPath) {
+          try {
+            const wStat = fs.statSync(webpOnlyPath);
+            if (wStat.isFile()) {
+              const raw = fs.readFileSync(webpOnlyPath);
+              const rawEtag = `W/"pwo-${raw.byteLength}-${Math.round(wStat.mtimeMs)}"`;
+              const entry: PreloadedPublicAsset = {
+                contentType: 'image/webp',
+                raw,
+                rawEtag,
+                webp: null,
+                webpEtag: null,
+              };
+              cache.set(pathname, entry);
+              return entry;
+            }
+          } catch {
+            // Fall through to negative cache
+          }
+        }
+      }
       if (negativeCache.size < MAX_NEGATIVE_STATIC_CACHE) negativeCache.add(pathname);
       return null;
     }
@@ -1383,6 +1412,7 @@ async function startServer() {
     const current = db.stores[idx];
     const body = req.body ?? {};
     const hours = clampText(body.hours, 80);
+    const phone = typeof body.phone === 'string' ? clampText(body.phone, 40) : undefined;
     const welcome = clampText(body.welcome, 160);
     const tagline = clampText(body.tagline, 120);
     const updated = {
@@ -1405,6 +1435,13 @@ async function startServer() {
       dineInOpen: typeof body.dineInOpen === 'boolean' ? body.dineInOpen : current.dineInOpen,
       pickupOpen: typeof body.pickupOpen === 'boolean' ? body.pickupOpen : current.pickupOpen,
     };
+    if (phone !== undefined) {
+      if (phone) {
+        updated.phone = phone;
+      } else {
+        delete updated.phone;
+      }
+    }
     const nextStores = replaceByIdAt(db.stores, idx, updated);
     persistDb({ ...db, stores: nextStores }, { storeUpsert: updated });
     res.json({ store: updated, revision: getDbRevision() });
@@ -1635,11 +1672,16 @@ async function startServer() {
     }
 
     const nextName = clampText(body.name, 60);
+    const nextPhoto =
+      typeof body.photo === 'string' && body.photo.startsWith('/assets/') && !body.photo.includes('..')
+        ? body.photo.slice(0, 160)
+        : existing.photo;
     const updated: AdminDish = {
       ...existing,
       price: nextPrice,
       priceVerified: nextPriceVerified,
       name: nextName || existing.name,
+      photo: nextPhoto,
       category: VALID_CATEGORIES.has(body.category) ? body.category : existing.category,
       available: typeof body.available === 'boolean' ? body.available : existing.available,
       desc: typeof body.desc === 'string' ? clampText(body.desc, 200) : existing.desc,

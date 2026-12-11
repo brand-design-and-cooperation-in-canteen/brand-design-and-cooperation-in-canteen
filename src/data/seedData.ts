@@ -1,4 +1,5 @@
 import { ALL_DISHES, STORES } from './rawStoresAndDishes.ts';
+import { OFFICIAL_STORE_PHONES } from './officialBrandSpec.ts';
 import { deriveThemeSpec } from '../lib/adminLogic.ts';
 import type {
   AdminDish,
@@ -162,6 +163,138 @@ const BILINGUAL_MAP: Record<string, { en: string; guide: string; foh: string; sp
     foh: '自贡非遗冷吃手艺，越嚼越香，堂食下酒也能带礼盒回家。',
     spicy: '自贡烈焰',
   },
+  糖醋脆皮鱼: {
+    en: 'Crispy Sea Bass with Taiyuanjing Aged Vinegar',
+    guide: 'Live 1.2–1.5 jin sea bass flash-fried golden and glazed in heritage Taiyuanjing sun-brewed vinegar.',
+    foh: '精选 1.2–1.5 斤活鲈鱼现炸酥脆，以国家地理标志中华老字号太源井古法晒醋调汁，酸甜酥香。',
+    spicy: '清鲜不辣',
+  },
+  盐商泡菜: {
+    en: 'Salt Merchant Heritage Pickles',
+    guide: 'Seasonal vegetables & Zigong young ginger fermented in thousand-year Shenhaijing well-salt brine.',
+    foh: '以自贡千年燊海井井盐古法腌制，久泡不生花，搭配本地嫩仔姜与时令鲜蔬，清口解辣。',
+    spicy: '微辛提鲜',
+  },
+  荣州红油口水鸡: {
+    en: 'Rongzhou Chili-Oil Poached Free-Range Chicken',
+    guide: '100+ day free-range chicken thighs tossed with Zigong preserved greens and aromatic Rongzhou chili oil.',
+    foh: '严选百日以上跑山鸡鸡腿肉，配自贡发酵菜圃与秘制荣州红油，肉质紧实、麻辣鲜香。',
+    spicy: '盐帮鲜辣',
+  },
+  仔姜跳水翘嘴鱼: {
+    en: 'Sanchahu Culter Fish in Young Ginger Broth',
+    guide: 'Daily-sourced Sanchahu Lake culter fish poached with tender young ginger and pickled chilies.',
+    foh: '三岔湖生态翘嘴鱼每日直采，以嫩仔姜与鲜椒跳水入味，鱼肉细嫩无腥。',
+    spicy: '盐帮鲜辣',
+  },
+  冷吃牛肉: {
+    en: 'Zigong Spiced Dry-Braised Beef',
+    guide: 'Tender beef strips slow-braised in Zigong spices, sesame, and roasted chili oil.',
+    foh: '自贡古法冷吃牛肉，干香有嚼劲，微麻回甘，开席下酒皆宜。',
+    spicy: '盐帮鲜辣',
+  },
+  石榴红烧肉: {
+    en: 'He Shi Liu Signature Pomegranate-Glazed Braised Pork',
+    guide: 'House namesake slow-braised pork belly with jewel-red caramel glaze, tender and never cloying.',
+    foh: '何世榴品牌同名招牌菜，色泽如红石榴般油亮，软糯入口即化，肥而不腻。',
+    spicy: '清鲜不辣',
+  },
+  传统坛子肉: {
+    en: 'Heritage Clay-Jar Slow-Braised Pork Banquet Pot',
+    guide: 'Banquet centerpiece slow-simmered in sealed earthenware jars for rich, melt-in-mouth depth.',
+    foh: '官方菜谱经典宴席重头菜，传统土陶坛文火慢煨，胶质醇厚、配米饭一绝。',
+    spicy: '清鲜不辣',
+  },
+  红烩汉寿甲鱼: {
+    en: 'Hanshou Ecological Soft-Shell Turtle (Braised / Pickled)',
+    guide: 'Choice of rich red-braised or house-fermented pickle broth; pairs famously with crisp youtiao crullers.',
+    foh: '臻选汉寿生态甲鱼，可选红烩或自制发酵泡菜味，强烈推荐单加油条蘸汤汁。',
+    spicy: '微辛提鲜',
+  },
+  炝锅黄鱼: {
+    en: 'Sizzling Chili-Oil Yellow Croaker (3 Styles)',
+    guide: 'East Sea yellow croaker prepared dry-braised, homestyle, or sizzling chili-oil style.',
+    foh: '东海大黄鱼可选干烧、家烧或炝锅三味，蒜瓣肉质极嫩，趁热夹最鲜。',
+    spicy: '盐帮鲜辣',
+  },
+  银牙和牛: {
+    en: 'Wagyu Beef Cubes with Crisp Bean Sprouts',
+    guide: 'Tender Wagyu seared with crisp silver sprouts in smoky chili, green peppercorn, or mushroom aroma.',
+    foh: '甄选和牛配鲜脆银芽，有糊辣、藤椒、菌香三种风味可选，口感丰富。',
+    spicy: '微辛提鲜',
+  },
+  珍珠脆鳝: {
+    en: 'Crispy Pearl-Glazed River Eel with Perilla',
+    guide: 'Crisp-fried river eel glazed in savory-sweet spice and finished with aromatic fresh perilla leaves.',
+    foh: '主厨力荐硬菜，外酥里嫩无土腥，搭配新鲜紫苏叶清香解腻。',
+    spicy: '微辛提鲜',
+  },
+  盐商五谷花胶: {
+    en: 'Salt Merchant Golden-Broth Fish Maw & Five Grains',
+    guide: 'Velvety golden stock simmered with thick collagen-rich fish maw and wholesome heritage grains.',
+    foh: '金汤醇厚不腻，厚身花胶与五谷同煨，长辈和女士都很喜欢的滋补官府菜。',
+    spicy: '清鲜不辣',
+  },
+  宫保牡丹虾: {
+    en: 'Kung Pao Peony Prawns (Optional Quinoa)',
+    guide: 'Plump butterflied prawns wok-tossed in classic sweet-tangy smoky Sichuan Kung Pao glaze.',
+    foh: '大虾开背成牡丹花形，糊辣荔枝口外酥里弹，也可换成藜麦脆香版本。',
+    spicy: '微辛提鲜',
+  },
+  百年传承: {
+    en: 'Centennial Heritage Pork & Bamboo Shoots',
+    guide: 'Time-honored Zigong recipe pairing tender pork slices with crisp bamboo shoots and twin chilies.',
+    foh: '何世榴传承百年的盐帮老手艺，五花肉片配鲜笋双椒，醇香极其下饭。',
+    spicy: '盐帮鲜辣',
+  },
+  麻婆豆腐: {
+    en: 'Sizzling Stone-Pot Mapo Tofu',
+    guide: 'Silken tofu simmered in bubbling Pixian bean paste, minced beef, and fragrant Sichuan peppercorn.',
+    foh: '石锅滚烫上桌，麻、辣、鲜、香、烫、酥、嫩七味俱全，拌饭首选。',
+    spicy: '盐帮鲜辣',
+  },
+  椒麻乳鸽: {
+    en: 'Sichuan Green-Peppercorn Marinated Squab',
+    guide: 'Tender chilled squab infused with bright green Sichuan peppercorn oil for a clean, floral tingle.',
+    foh: '开席冷盘招牌，皮脆肉嫩，青花椒椒麻清香不燥口。',
+    spicy: '微辛提鲜',
+  },
+  风声水起三文鱼: {
+    en: 'Prosperity Lo-Hei Salmon Sashimi Platter',
+    guide: 'Ceremonial chilled salmon sashimi tossed tableside with crisp shredded vegetables and citrus dressing.',
+    foh: '宴席寓意“风声水起”，上桌时大家一起捞起拌匀，鲜甜爽脆仪式感十足。',
+    spicy: '清鲜不辣',
+  },
+  红油蒜泥大剑鱿: {
+    en: 'Giant Sword Squid in Garlic & Chili Oil',
+    guide: 'Crisp poached sword squid ribbons dressed in fragrant garlic puree and house red chili oil.',
+    foh: '整份 288 元、也可点半份 168 元，大剑鱿脆弹入味，蒜泥红油特别开胃。',
+    spicy: '盐帮鲜辣',
+  },
+  盐帮鲜锅兔: {
+    en: 'Flagship Salt-Merchant Fresh-Wok Rabbit',
+    guide: 'Banquet edition of Zigong fresh-wok rabbit flash-cooked with young ginger and twin chilies.',
+    foh: '何世榴旗舰宴席版鲜锅兔，现杀嫩兔配嫩仔姜与二荆条猛火急炒，鲜辣回甘。',
+    spicy: '盐帮鲜辣',
+  },
+  巴蜀江湖毛血旺: {
+    en: 'Bashu Spicy Duck Blood & Tripe Pot',
+    guide: 'Hearty Sichuan classic with duck blood, crisp tripe, and seasonal delicacies in sizzling chili broth.',
+    foh: '毛肚鸭血配料扎实，滚油激出干辣椒与花椒香气，重口解馋必点。',
+    spicy: '自贡烈焰',
+  },
+  手做绿豆糕: {
+    en: 'Artisan Molded Mung Bean Pastry (8 pcs)',
+    guide: 'Hand-pressed floral mung bean cakes with delicate melt-in-mouth sweetness to cool spicy dishes.',
+    foh: '手工现压一盘 8 枚，细腻清甜不粘牙，最适合收尾解辣。',
+    spicy: '清鲜不辣',
+  },
+  老火靓汤: {
+    en: 'Daily Slow-Simmered Cantonese-Style Broth',
+    guide: 'Nourishing individual ceramic tureen simmered gently for hours; soothing before spicy courses.',
+    foh: '每日文火慢炖按位呈上，清润鲜甜，开席先喝一盅暖胃。',
+    spicy: '清鲜不辣',
+  },
 };
 
 function inferCategoryDefaults(category: DishCategory, name: string) {
@@ -209,6 +342,7 @@ export function createInitialSnapshot(): AdminSnapshot {
       tableLabel: s.tableLabel,
       city: s.city,
       address: extra.address,
+      ...(OFFICIAL_STORE_PHONES[s.id] ? { phone: OFFICIAL_STORE_PHONES[s.id] } : {}),
       hours: extra.hours,
       perCapita: extra.perCapita,
       privateRooms: extra.privateRooms,

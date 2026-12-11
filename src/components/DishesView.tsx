@@ -1,9 +1,10 @@
-import React, { useDeferredValue, useEffect, useMemo, useState } from 'react';
+import React, { lazy, Suspense, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import {
   Check,
   Coffee,
   Crown,
   Flame,
+  Image as ImageIcon,
   LayoutGrid,
   MessageSquareQuote,
   Plus,
@@ -14,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { CATEGORY_LABELS } from '../lib/adminLogic';
+import { resolveAssetUrl } from '../lib/assetUrl';
 import type {
   AdminDish,
   AdminOrder,
@@ -22,6 +24,10 @@ import type {
   StoreId,
   StoreProfile,
 } from '../types/admin';
+
+const MediaGalleryPickerModal = lazy(() =>
+  import('./MediaGalleryPickerModal').then((m) => ({ default: m.MediaGalleryPickerModal })),
+);
 
 const EMPTY_SALES_TRENDS: Record<string, DishSalesTrend> = {};
 
@@ -75,8 +81,10 @@ const PHOTO_PRESETS = [
   { label: '鲜锅兔', path: '/assets/dishes/hsl-63.jpg' },
   { label: '开水白菜', path: '/assets/dishes/hsl-01.jpg' },
   { label: '脆皮乳鸽', path: '/assets/dishes/hsl-02.jpg' },
-  { label: '脆皮兔卷', path: '/assets/dishes/hsl-08.jpg' },
-  { label: '火爆脆鳝', path: '/assets/dishes/hsl-85.jpg' },
+  { label: '宫保大虾球（新棚拍）', path: '/assets/dishes-studio/kung-pao-prawn-balls.webp' },
+  { label: '香辣酥炒龙虾（新棚拍）', path: '/assets/dishes-studio/spicy-crispy-stir-fried-lobster.webp' },
+  { label: '仔姜鲜椒牛肉丝（新棚拍）', path: '/assets/dishes-studio/ginger-chili-shredded-beef.webp' },
+  { label: '招牌红烧肉（新棚拍）', path: '/assets/dishes-studio/braised-pork-belly-clean.webp' },
   { label: '松茸鸡汤', path: '/assets/dishes/hsl-25.jpg' },
 ];
 
@@ -208,6 +216,7 @@ export const DishesView: React.FC<DishesViewProps> = React.memo(({
 
   useEffect(() => {
     const onEsc = () => {
+      setMediaPickerTarget(null);
       setShowAddModal(false);
       setConfirmSoldOutAll(false);
     };
@@ -216,6 +225,7 @@ export const DishesView: React.FC<DishesViewProps> = React.memo(({
   }, []);
 
   // Edit form fields
+  const [editPhoto, setEditPhoto] = useState('');
   const [editPrice, setEditPrice] = useState('');
   const [editPriceVerified, setEditPriceVerified] = useState(true);
   const [editSpicy, setEditSpicy] = useState<AdminDish['spicyLevel']>('盐帮鲜辣');
@@ -226,6 +236,7 @@ export const DishesView: React.FC<DishesViewProps> = React.memo(({
   const [saveMessage, setSaveMessage] = useState('');
   const [editError, setEditError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [mediaPickerTarget, setMediaPickerTarget] = useState<'edit' | 'create' | null>(null);
 
   // Create dish modal
   const [showAddModal, setShowAddModal] = useState(false);
@@ -352,6 +363,7 @@ export const DishesView: React.FC<DishesViewProps> = React.memo(({
 
   useEffect(() => {
     if (!selectedDish) return;
+    setEditPhoto(selectedDish.photo);
     setEditPrice(String(selectedDish.price));
     setEditPriceVerified(selectedDish.priceVerified);
     setEditSpicy(selectedDish.spicyLevel);
@@ -376,6 +388,7 @@ export const DishesView: React.FC<DishesViewProps> = React.memo(({
     try {
       setSaving(true);
       await onUpdateDish(selectedDish.id, {
+        photo: editPhoto || selectedDish.photo,
         price: parsed,
         priceVerified: editPriceVerified,
         spicyLevel: editSpicy,
@@ -469,7 +482,7 @@ export const DishesView: React.FC<DishesViewProps> = React.memo(({
       {/* Top Store Filter & Culinary Toolbar */}
       <div className="yb-card-elevated yb-paper-sheen relative px-4 py-3.5 overflow-hidden">
         <img
-          src="/assets/patterns/pomegranate-line.png"
+          src={resolveAssetUrl('/assets/patterns/pomegranate-line.png')}
           alt=""
           className="pointer-events-none select-none absolute -right-6 -top-8 w-40 opacity-[0.06] mix-blend-multiply"
         />
@@ -975,7 +988,7 @@ export const DishesView: React.FC<DishesViewProps> = React.memo(({
                   {/* Gallery Photography Showcase with Pure CSS Frosted Overlays */}
                   <div className="relative aspect-[4/3] w-full overflow-hidden rounded-[12px] craft-photo-frame bg-xuan-sand group">
                     <img
-                      src={selectedDish.photo}
+                      src={resolveAssetUrl(selectedDish.photo)}
                       alt={selectedDish.name}
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-cover transition-transform duration-500 ease-out group-hover:scale-105"
@@ -1051,14 +1064,22 @@ export const DishesView: React.FC<DishesViewProps> = React.memo(({
               ) : (
                 <form onSubmit={handleSaveDish} className="p-4 sm:p-5 space-y-4">
                   <div className="flex items-center gap-3.5">
-                    <div className="relative w-20 h-20 rounded-[10px] overflow-hidden shrink-0 craft-photo-frame bg-xuan-sand">
+                    <button
+                      type="button"
+                      onClick={() => setMediaPickerTarget('edit')}
+                      title="点击从官方 83 张高清图库更换配图"
+                      className="group relative w-20 h-20 rounded-[10px] overflow-hidden shrink-0 craft-photo-frame bg-xuan-sand text-left"
+                    >
                       <img
-                        src={selectedDish.photo}
+                        src={resolveAssetUrl(editPhoto || selectedDish.photo)}
                         alt={selectedDish.name}
                         referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover"
+                        className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
                       />
-                    </div>
+                      <span className="absolute inset-x-0 bottom-0 py-0.5 text-center text-[10px] font-serif-sc font-bold bg-lacquer/80 text-gold-soft">
+                        官方图库换图
+                      </span>
+                    </button>
                     <div className="flex-1 space-y-1.5">
                       <div className="flex items-center justify-between">
                         <label
@@ -1334,22 +1355,35 @@ export const DishesView: React.FC<DishesViewProps> = React.memo(({
                   </label>
                   <div className="flex items-center gap-2">
                     <img
-                      src={newPhoto}
+                      src={resolveAssetUrl(newPhoto)}
                       alt=""
                       className="w-9 h-9 rounded-[8px] object-cover craft-photo-frame bg-xuan-sand shrink-0"
                     />
                     <select
                       id="new-dish-photo"
-                      value={newPhoto}
-                      onChange={(e) => setNewPhoto(e.target.value)}
+                      value={PHOTO_PRESETS.some((p) => p.path === newPhoto) ? newPhoto : '__custom__'}
+                      onChange={(e) => {
+                        if (e.target.value !== '__custom__') setNewPhoto(e.target.value);
+                      }}
                       className="w-full px-3 py-2 text-base sm:text-xs bg-xuan-paper border border-xuan-hairline rounded-[10px] text-lacquer focus:outline-none focus:border-gold focus:ring-2 focus:ring-gold/20 transition"
                     >
+                      {!PHOTO_PRESETS.some((p) => p.path === newPhoto) && (
+                        <option value="__custom__">已选官方图库配图</option>
+                      )}
                       {PHOTO_PRESETS.map((p) => (
                         <option key={p.path} value={p.path}>
                           {p.label}
                         </option>
                       ))}
                     </select>
+                    <button
+                      type="button"
+                      onClick={() => setMediaPickerTarget('create')}
+                      className="craft-press shrink-0 inline-flex items-center gap-1 px-2.5 py-2 text-[11px] font-serif-sc font-bold text-ink-soft bg-xuan-sand hover:border-gold border border-xuan-hairline rounded-[10px] transition whitespace-nowrap"
+                    >
+                      <ImageIcon className="w-3.5 h-3.5 text-gold-deep" strokeWidth={1.8} />
+                      83图库
+                    </button>
                   </div>
                 </div>
               </div>
@@ -1396,6 +1430,25 @@ export const DishesView: React.FC<DishesViewProps> = React.memo(({
             </form>
           </div>
         </div>
+      )}
+      {mediaPickerTarget && (
+        <Suspense fallback={null}>
+          <MediaGalleryPickerModal
+            currentUrl={mediaPickerTarget === 'edit' ? editPhoto || selectedDish?.photo || '' : newPhoto}
+            onSelect={(asset) => {
+              if (mediaPickerTarget === 'edit') {
+                setEditPhoto(asset.url);
+              } else {
+                setNewPhoto(asset.url);
+                if (!newName.trim()) {
+                  setNewName(asset.zhName);
+                }
+              }
+              setMediaPickerTarget(null);
+            }}
+            onClose={() => setMediaPickerTarget(null)}
+          />
+        </Suspense>
       )}
     </div>
   );
