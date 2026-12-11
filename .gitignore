@@ -1,0 +1,21 @@
+# 依赖与构建产物
+node_modules/
+dist/
+pages-dist/
+public/assets/
+
+# 密钥与本地环境变量（仅保留 .env.example）
+.env
+.env.*
+!.env.example
+
+# 运行时数据（仅忽略增量/临时文件；已追踪的 .data/heshiliu-db.json 不做 git rm）
+.data/*.ndjson
+.data/*.tmp
+.dsh/
+
+# 系统与日志杂项
+.DS_Store
+Thumbs.db
+*.log
+npm-debug.log*

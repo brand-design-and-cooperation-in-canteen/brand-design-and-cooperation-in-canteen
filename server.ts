@@ -19,6 +19,7 @@ import {
   estimateOrderCriticalPathMinutes,
   generateSignageFromSpeech,
   restoreDishAvailabilityBatch,
+  validateBrandThemeWcag,
 } from './src/lib/adminLogic.ts';
 import {
   addYuanExact,
@@ -2280,6 +2281,12 @@ async function startServer() {
     const seedColorName = clampText(req.body?.seedColorName, 40) || '自定义品牌色';
     try {
       const themeSpec = deriveThemeSpec(seedColor, seedColorName);
+      // WCAG AA 门禁：对比度不达 4.5:1 时以 400 拦截，不落库
+      const check = validateBrandThemeWcag(themeSpec);
+      if (!check.ok) {
+        res.status(400).json({ error: check.reason });
+        return;
+      }
       persistDb({ ...db, themeSpec }, { themeSpec });
       res.json({ themeSpec, revision: getDbRevision() });
     } catch (err) {

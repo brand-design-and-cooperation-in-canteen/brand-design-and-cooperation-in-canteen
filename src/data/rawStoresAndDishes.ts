@@ -21,6 +21,8 @@ export interface RawDish {
   price: number;
   tag: string;
   desc: string;
+  /** 如实核价标记：true=官方 27 页 PDF 已核准价或拾六井品牌价目，false=早期占位估算价（见下方装配规则） */
+  priceVerified?: boolean;
 }
 
 export const STORES: RawStoreInfo[] = [
@@ -109,6 +111,8 @@ type DishTuple = [
   price: number,
   tag?: string,
   desc?: string,
+  /** 元组第 9 项：可选显式核价标记，缺省时由装配规则推导（见 ALL_DISHES） */
+  priceVerified?: boolean,
 ];
 
 const RAW_DISH_TUPLES: DishTuple[] = [
@@ -780,8 +784,25 @@ const RAW_DISH_TUPLES: DishTuple[] = [
   ['zigong-shiliujing-92', 'zigong-shiliujing', 'cold_dessert', '小煎面筋肉', '/assets/dishes/hsl-92.jpg', 58],
 ];
 
+/**
+ * 如实核价规则（对照 docs/OFFICIAL_BRAND_MENU_SPEC.md 27 页官方 PDF）：
+ * - 标 true：① desc 明确引用「官方菜谱 P…」页码与价目的菜品（官方 PDF 已核准）；
+ *             ② 拾六井子品牌（wenjiang-shiliujing / zigong-shiliujing）的品牌价目菜品。
+ * - 标 false：其余未在 27 页官方 PDF 中出现、属早期占位估算价的菜品（多为仅 6 元组、无官方页码引用的条目）。
+ * 元组第 9 项若显式给出 priceVerified，则以该显式标记为准，覆盖推导结果。
+ */
+function derivePriceVerified(
+  storeId: StoreId,
+  desc: string | undefined,
+  explicit?: boolean,
+): boolean {
+  if (typeof explicit === 'boolean') return explicit;
+  if (storeId === 'wenjiang-shiliujing' || storeId === 'zigong-shiliujing') return true;
+  return desc?.includes('官方菜谱 P') ?? false;
+}
+
 export const ALL_DISHES: RawDish[] = RAW_DISH_TUPLES.map(
-  ([id, storeId, category, name, photo, price, tag, desc]) => ({
+  ([id, storeId, category, name, photo, price, tag, desc, priceVerified]) => ({
     id,
     storeId,
     category,
@@ -790,5 +811,6 @@ export const ALL_DISHES: RawDish[] = RAW_DISH_TUPLES.map(
     price,
     tag: tag ?? CATEGORY_COPY[category].tag,
     desc: desc ?? CATEGORY_COPY[category].desc,
+    priceVerified: derivePriceVerified(storeId, desc, priceVerified),
   }),
 );
