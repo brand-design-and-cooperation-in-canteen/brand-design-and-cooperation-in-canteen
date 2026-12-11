@@ -115,6 +115,115 @@ function buildAdminDemo() {
   console.log('[build-pages] Admin Console static demo assembled -> pages-dist/admin/');
 }
 
+function rewriteCustomerAssetsRecursive(dir, assetPrefix) {
+  if (!fs.existsSync(dir)) return;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const fullPath = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      rewriteCustomerAssetsRecursive(fullPath, assetPrefix);
+    } else if (entry.isFile() && /\.(ts|tsx|css)$/i.test(entry.name)) {
+      const orig = fs.readFileSync(fullPath, 'utf8');
+      const next = orig
+        .replace(/(["'`])\/assets\//g, `$1${assetPrefix}`)
+        .replace(/url\(\s*(['"]?)\/assets\//g, `url($1${assetPrefix}`);
+      if (next !== orig) {
+        fs.writeFileSync(fullPath, next, 'utf8');
+      }
+    }
+  }
+}
+
+/**
+ * Adapts the extracted temporary copy of heshiliu-customer-app.zip for static GitHub Pages subpath hosting
+ * (without ever modifying the source zip in Git):
+ * 1. Rewrites root-relative `/assets/...` references to `${customerBase}assets/...` (0 broken images).
+ * 2. Enables hash + subpath routing (`#/order`, `#/editor`, `#/promo`) so Customer Terminal,
+ *    Content Editor (AdminStudio), and Promo Landing Page are all directly accessible & refresh-safe.
+ * 3. Rewrites AdminStudio top-bar links (`href="/"` / `href="/order"`) to hash links (`#/promo` / `#/order`).
+ */
+function patchCustomerAppForSubpath(tmpDir, customerBase) {
+  const srcDir = path.join(tmpDir, 'src');
+  rewriteCustomerAssetsRecursive(srcDir, `${customerBase}assets/`);
+
+  // Graceful fallback for PromoLandingPage's missing ink-wave.png decorative watermark
+  const inkWavePath = path.join(tmpDir, 'public', 'assets', 'ink-wave.png');
+  const inkSplashPath = path.join(tmpDir, 'public', 'assets', 'ink-splash.png');
+  if (!fs.existsSync(inkWavePath) && fs.existsSync(inkSplashPath)) {
+    fs.copyFileSync(inkSplashPath, inkWavePath);
+  }
+
+  const appTsxPath = path.join(srcDir, 'App.tsx');
+  if (fs.existsSync(appTsxPath)) {
+    let appSrc = fs.readFileSync(appTsxPath, 'utf8');
+    const routeHelpers = `function readLogicalRoutePath(): string {
+  if (typeof window === "undefined") return "/"
+  const rawHash = window.location.hash.replace(/^#/, "").trim()
+  if (rawHash) {
+    return rawHash.startsWith("/") ? rawHash : "/" + rawHash
+  }
+  const base = (import.meta.env.BASE_URL || "/").replace(/\\/+$/, "")
+  let pathname = window.location.pathname || "/"
+  if (base && pathname.toLowerCase().startsWith(base.toLowerCase())) {
+    pathname = pathname.slice(base.length) || "/"
+  }
+  return pathname
+}
+
+function resolveRoute(pathname: string): AppRoute {
+  const p = pathname.toLowerCase().replace(/\\/+$/, "") || "/"
+  if (p === "/admin" || p === "/editor" || p.startsWith("/admin/") || p.startsWith("/editor/")) {
+    return "admin"
+  }
+  if (p === "/order" || p === "/app" || p === "/customer" || p.startsWith("/order/")) {
+    return "order"
+  }
+  return "promo"
+}`;
+
+    appSrc = appSrc.replace(
+      /function resolveRoute\(pathname: string\): AppRoute \{[\s\S]*?\n\}/,
+      routeHelpers,
+    );
+    appSrc = appSrc.replace(
+      /typeof window === "undefined" \? "promo" : resolveRoute\(window\.location\.pathname\)/,
+      'typeof window === "undefined" ? "promo" : resolveRoute(readLogicalRoutePath())',
+    );
+    appSrc = appSrc.replace(
+      /const onPopState = \(\) => setRoute\(resolveRoute\(window\.location\.pathname\)\)\s*window\.addEventListener\("popstate", onPopState\)\s*return \(\) => window\.removeEventListener\("popstate", onPopState\)/,
+      `const onRouteChange = () => setRoute(resolveRoute(readLogicalRoutePath()))
+    window.addEventListener("popstate", onRouteChange)
+    window.addEventListener("hashchange", onRouteChange)
+    return () => {
+      window.removeEventListener("popstate", onRouteChange)
+      window.removeEventListener("hashchange", onRouteChange)
+    }`,
+    );
+    appSrc = appSrc.replace(
+      /const navigateTo = \(targetPath: string\) => \{[\s\S]*?\n  \}/,
+      `const navigateTo = (targetPath: string) => {
+    const normalized = targetPath.startsWith("/") ? targetPath : "/" + targetPath
+    const nextHash = "#" + normalized
+    if (window.location.hash !== nextHash) {
+      window.location.hash = nextHash
+    }
+    setRoute(resolveRoute(normalized))
+  }`,
+    );
+    fs.writeFileSync(appTsxPath, appSrc, 'utf8');
+  }
+
+  const studioPath = path.join(srcDir, 'components', 'admin', 'AdminStudio.tsx');
+  if (fs.existsSync(studioPath)) {
+    const orig = fs.readFileSync(studioPath, 'utf8');
+    const next = orig
+      .replace(/href="\/order"/g, 'href="#/order"')
+      .replace(/href="\/"/g, 'href="#/promo"');
+    if (next !== orig) {
+      fs.writeFileSync(studioPath, next, 'utf8');
+    }
+  }
+}
+
 function buildCustomerApp() {
   const customerZip = path.join(REPO_ROOT, '何世榴顾客端UI与项目交付', 'heshiliu-customer-app.zip');
   const customerOut = path.join(PAGES_DIST, 'customer');
@@ -134,6 +243,7 @@ function buildCustomerApp() {
     extractZipSafe(customerZip, tmpDir);
 
     const customerBase = `${BASE_PREFIX}/customer/`;
+    patchCustomerAppForSubpath(tmpDir, customerBase);
     execSync('npm ci --no-audit --no-fund', { cwd: tmpDir, stdio: 'inherit' });
     execSync(`npx vite build --base=${customerBase}`, { cwd: tmpDir, stdio: 'inherit' });
     copyRecursive(path.join(tmpDir, 'dist'), customerOut);
