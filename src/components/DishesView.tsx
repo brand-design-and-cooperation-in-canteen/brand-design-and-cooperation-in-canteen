@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { CATEGORY_LABELS } from '../lib/adminLogic';
+import { resolveAssetUrl } from '../lib/assetUrl';
 import type {
   AdminDish,
   AdminOrder,
@@ -481,7 +482,7 @@ export const DishesView: React.FC<DishesViewProps> = React.memo(({
       {/* Top Store Filter & Culinary Toolbar */}
       <div className="yb-card-elevated yb-paper-sheen relative px-4 py-3.5 overflow-hidden">
         <img
-          src="/assets/patterns/pomegranate-line.png"
+          src={resolveAssetUrl('/assets/patterns/pomegranate-line.png')}
           alt=""
           className="pointer-events-none select-none absolute -right-6 -top-8 w-40 opacity-[0.06] mix-blend-multiply"
         />
@@ -987,7 +988,7 @@ export const DishesView: React.FC<DishesViewProps> = React.memo(({
                   {/* Gallery Photography Showcase with Pure CSS Frosted Overlays */}
                   <div className="relative aspect-[4/3] w-full overflow-hidden rounded-[12px] craft-photo-frame bg-xuan-sand group">
                     <img
-                      src={selectedDish.photo}
+                      src={resolveAssetUrl(selectedDish.photo)}
                       alt={selectedDish.name}
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-cover transition-transform duration-500 ease-out group-hover:scale-105"
@@ -1070,7 +1071,7 @@ export const DishesView: React.FC<DishesViewProps> = React.memo(({
                       className="group relative w-20 h-20 rounded-[10px] overflow-hidden shrink-0 craft-photo-frame bg-xuan-sand text-left"
                     >
                       <img
-                        src={editPhoto || selectedDish.photo}
+                        src={resolveAssetUrl(editPhoto || selectedDish.photo)}
                         alt={selectedDish.name}
                         referrerPolicy="no-referrer"
                         className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
@@ -1354,7 +1355,7 @@ export const DishesView: React.FC<DishesViewProps> = React.memo(({
                   </label>
                   <div className="flex items-center gap-2">
                     <img
-                      src={newPhoto}
+                      src={resolveAssetUrl(newPhoto)}
                       alt=""
                       className="w-9 h-9 rounded-[8px] object-cover craft-photo-frame bg-xuan-sand shrink-0"
                     />

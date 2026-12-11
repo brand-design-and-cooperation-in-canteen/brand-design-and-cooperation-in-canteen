@@ -20,6 +20,7 @@ import {
   type StaffDispatchImpactPrediction,
   type StoreHeatmapRow,
 } from '../lib/adminLogic';
+import { resolveAssetUrl } from '../lib/assetUrl';
 import type { AdminDish, AdminOrder, StaffDispatchRecord, StoreId } from '../types/admin';
 
 const EMPTY_DISHES: AdminDish[] = [];
@@ -112,7 +113,7 @@ export const EmergencyCenterModal: React.FC<EmergencyCenterModalProps> = React.m
         {/* Top Obsidian-Lacquer & Antique-Gold Command Masthead */}
         <div className="relative px-5 py-4 bg-gradient-to-r from-[#1A1715] via-[#241D18] to-[#1A1715] text-[#FAF7F2] flex items-center justify-between gap-3 overflow-hidden">
           <img
-            src="/assets/patterns/keyfret-crest.png"
+            src={resolveAssetUrl('/assets/patterns/keyfret-crest.png')}
             alt=""
             aria-hidden="true"
             decoding="async"

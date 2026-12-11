@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { OFFICIAL_BRAND_SPEC } from '../data/officialBrandSpec';
 import { COLLAB_STAGES, getNextCollabStage } from '../lib/adminLogic';
+import { resolveAssetUrl } from '../lib/assetUrl';
 import type {
   CollabStage,
   CollabTask,
@@ -208,13 +209,13 @@ export const ContentCollabView: React.FC<ContentCollabViewProps> = React.memo(({
       {/* Unified Editorial Header */}
       <div className="yb-card-elevated yb-paper-sheen relative overflow-hidden px-5 py-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <img
-          src="/assets/cloud-arch-left.png"
+          src={resolveAssetUrl('/assets/cloud-arch-left.png')}
           alt=""
           decoding="async"
           className="pointer-events-none select-none absolute -left-3 -top-2 w-28 opacity-[0.14] mix-blend-multiply"
         />
         <img
-          src="/assets/cloud-arch-right.png"
+          src={resolveAssetUrl('/assets/cloud-arch-right.png')}
           alt=""
           decoding="async"
           className="pointer-events-none select-none absolute -right-3 -top-2 w-28 opacity-[0.14] mix-blend-multiply"
@@ -665,7 +666,7 @@ export const ContentCollabView: React.FC<ContentCollabViewProps> = React.memo(({
 
                       {/* Ultra-subtle Xuan paper pattern watermark */}
                       <img
-                        src="/assets/patterns/keyfret-crest.png"
+                        src={resolveAssetUrl('/assets/patterns/keyfret-crest.png')}
                         alt=""
                         decoding="async"
                         className="pointer-events-none select-none absolute -right-6 -top-6 w-36 opacity-[0.06] mix-blend-multiply"
