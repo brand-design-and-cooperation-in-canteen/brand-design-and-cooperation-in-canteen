@@ -368,7 +368,8 @@ export function createInitialSnapshot(): AdminSnapshot {
       name: d.name,
       photo: d.photo,
       price: d.price,
-      priceVerified: true,
+      // 如实核价：使用 rawStoresAndDishes 装配出的标记，不再无条件写死 true
+      priceVerified: d.priceVerified ?? false,
       available: !soldOutSeedIds.has(d.id),
       tag: d.tag,
       desc: d.desc,

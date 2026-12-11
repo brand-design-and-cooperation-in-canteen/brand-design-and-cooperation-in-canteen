@@ -153,8 +153,23 @@ function patchCustomerAppForSubpath(tmpDir, customerBase) {
   }
 
   const appTsxPath = path.join(srcDir, 'App.tsx');
-  if (fs.existsSync(appTsxPath)) {
+  if (!fs.existsSync(appTsxPath)) {
+    throw new Error(
+      `[build-pages] patchCustomerAppForSubpath: App.tsx not found under ${srcDir} — upstream customer zip layout changed, refusing to silently skip the subpath routing patch.`,
+    );
+  }
+  {
     let appSrc = fs.readFileSync(appTsxPath, 'utf8');
+    // 实际命中断言：每处补丁须替换前后字符串不同（命中数 ≥1），未命中即阻断，防止上游 zip 改版后补丁静默失效
+    const replaceMustHit = (src, pattern, replacement, label) => {
+      const next = src.replace(pattern, replacement);
+      if (next === src) {
+        throw new Error(
+          `[build-pages] patchCustomerAppForSubpath: App.tsx subpath patch "${label}" matched nothing — upstream zip may have changed; refusing to silently degrade to broken routing.`,
+        );
+      }
+      return next;
+    };
     const routeHelpers = `function readLogicalRoutePath(): string {
   if (typeof window === "undefined") return "/"
   const rawHash = window.location.hash.replace(/^#/, "").trim()
@@ -180,15 +195,20 @@ function resolveRoute(pathname: string): AppRoute {
   return "promo"
 }`;
 
-    appSrc = appSrc.replace(
+    appSrc = replaceMustHit(
+      appSrc,
       /function resolveRoute\(pathname: string\): AppRoute \{[\s\S]*?\n\}/,
       routeHelpers,
+      'resolveRoute/readLogicalRoutePath helper injection',
     );
-    appSrc = appSrc.replace(
+    appSrc = replaceMustHit(
+      appSrc,
       /typeof window === "undefined" \? "promo" : resolveRoute\(window\.location\.pathname\)/,
       'typeof window === "undefined" ? "promo" : resolveRoute(readLogicalRoutePath())',
+      'initial route resolution via readLogicalRoutePath()',
     );
-    appSrc = appSrc.replace(
+    appSrc = replaceMustHit(
+      appSrc,
       /const onPopState = \(\) => setRoute\(resolveRoute\(window\.location\.pathname\)\)\s*window\.addEventListener\("popstate", onPopState\)\s*return \(\) => window\.removeEventListener\("popstate", onPopState\)/,
       `const onRouteChange = () => setRoute(resolveRoute(readLogicalRoutePath()))
     window.addEventListener("popstate", onRouteChange)
@@ -197,8 +217,10 @@ function resolveRoute(pathname: string): AppRoute {
       window.removeEventListener("popstate", onRouteChange)
       window.removeEventListener("hashchange", onRouteChange)
     }`,
+      'popstate -> popstate+hashchange listener',
     );
-    appSrc = appSrc.replace(
+    appSrc = replaceMustHit(
+      appSrc,
       /const navigateTo = \(targetPath: string\) => \{[\s\S]*?\n  \}/,
       `const navigateTo = (targetPath: string) => {
     const normalized = targetPath.startsWith("/") ? targetPath : "/" + targetPath
@@ -208,33 +230,46 @@ function resolveRoute(pathname: string): AppRoute {
     }
     setRoute(resolveRoute(normalized))
   }`,
+      'navigateTo hash navigation',
     );
     fs.writeFileSync(appTsxPath, appSrc, 'utf8');
   }
 
   const studioPath = path.join(srcDir, 'components', 'admin', 'AdminStudio.tsx');
-  if (fs.existsSync(studioPath)) {
+  if (!fs.existsSync(studioPath)) {
+    throw new Error(
+      `[build-pages] patchCustomerAppForSubpath: AdminStudio.tsx not found at ${studioPath} — upstream customer zip layout changed, refusing to silently skip the href patch.`,
+    );
+  }
+  {
     const orig = fs.readFileSync(studioPath, 'utf8');
     const next = orig
       .replace(/href="\/order"/g, 'href="#/order"')
       .replace(/href="\/"/g, 'href="#/promo"');
-    if (next !== orig) {
-      fs.writeFileSync(studioPath, next, 'utf8');
+    // 实际命中断言：两处 href 补丁至少须命中一处（替换前后整体字符串不同），否则阻断
+    if (next === orig) {
+      throw new Error(
+        '[build-pages] patchCustomerAppForSubpath: AdminStudio.tsx href patch matched nothing (neither href="/order" nor href="/") — upstream zip may have changed; refusing to silently degrade to broken top-bar links.',
+      );
     }
+    fs.writeFileSync(studioPath, next, 'utf8');
   }
 }
 
 function buildCustomerApp() {
   const customerZip = path.join(REPO_ROOT, '何世榴顾客端UI与项目交付', 'heshiliu-customer-app.zip');
   const customerOut = path.join(PAGES_DIST, 'customer');
-  if (!fs.existsSync(customerZip)) {
-    console.warn('[build-pages] Customer app zip not found, skipping ./customer/ build.');
-    return false;
-  }
 
   if (process.env.SKIP_CUSTOMER_BUILD === 'true') {
     console.log('[build-pages] SKIP_CUSTOMER_BUILD=true, skipping ./customer/ build.');
     return false;
+  }
+
+  if (!fs.existsSync(customerZip)) {
+    // 非 SKIP 模式下顾客端缺失即构建失败：显式抛出阻断，严禁 console.warn 静默降级放出 404 门户
+    throw new Error(
+      `[build-pages] Customer app zip not found (expected at ${customerZip}) and SKIP_CUSTOMER_BUILD is not 'true' — refusing to publish a portal with a dead ./customer/ route (404).`,
+    );
   }
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hsl-customer-pages-'));
@@ -250,8 +285,9 @@ function buildCustomerApp() {
     console.log('[build-pages] Customer App assembled -> pages-dist/customer/');
     return true;
   } catch (err) {
-    console.warn('[build-pages] Customer App build failed (non-fatal, portal & admin remain intact):', err);
-    return false;
+    // 构建失败必须显式阻断（非零退出）：严禁仅 console.warn 静默降级，否则门户会放出 404 的 ./customer/
+    console.error('[build-pages] Customer App build failed (fatal unless SKIP_CUSTOMER_BUILD=true):', err);
+    throw err;
   } finally {
     try {
       fs.rmSync(tmpDir, { recursive: true, force: true });

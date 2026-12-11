@@ -1,0 +1,19 @@
+# 代码归属（Code Owners）：改动对应目录须由负责人审阅后方可合入，见 docs/VERSION_ISOLATION_PLAN.md
+# 通配兜底：仓库其余全部路径（含根目录运营后台 server.ts、src/、scripts/、docs/、pages-portal/）归运营后台组
+* @meat-daemon-404
+
+# 根目录运营后台（门店运营后台 heshiliu-admin-console）
+/server.ts @meat-daemon-404
+/src/ @meat-daemon-404
+/scripts/ @meat-daemon-404
+/docs/ @meat-daemon-404
+/pages-portal/ @meat-daemon-404
+
+# 何世榴顾客端 UI 与项目交付（顾客端前端 & UI 设计交付，协作组目录，审阅归属 @meat-daemon-404）
+/何世榴顾客端UI与项目交付/ @meat-daemon-404
+
+# AI 宣传视频剪辑助手（盐火 AI 视频剪辑助手，协作组目录，审阅归属 @meat-daemon-404）
+/AI宣传视频剪辑助手/ @meat-daemon-404
+
+# 品牌设计文档与菜品图册（协作组目录，路径含空格，转义写法）
+/public\ assets/ @meat-daemon-404

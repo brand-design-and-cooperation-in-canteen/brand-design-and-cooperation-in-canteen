@@ -12,6 +12,7 @@ import {
   buildVoiceAlertMessage,
   buildVoicePreviewText,
   canTransitionOrderStatus,
+  clampOverloadThresholdPct,
   computeAiStockingPlan,
   computeContrastRatio,
   computeCookingProgress,
@@ -64,6 +65,7 @@ import {
   STORE_SNOOZE_DURATION_MS,
   unsnoozeStoreAlert,
   updateDishPriceIsolated,
+  validateBrandThemeWcag,
   VI_PRESETS,
   VOICE_PRESETS,
 } from './adminLogic';
@@ -346,6 +348,41 @@ test('FOH/BOH collaboration stage progression and VI WCAG contrast calculation',
   assert.equal(spec.seedColor, '#6D2D17');
   assert.ok(spec.contrastOnSurface >= 7.0, `Expected high contrast on paper, got ${spec.contrastOnSurface}`);
   assert.ok(computeContrastRatio('#272016', '#F7F3EB') >= 12);
+
+  // 封底酱褐 #432B27（PDF P1 实测）须达 WCAG AAA：对宣纸底与主底对比度均 ≥ 7.0
+  const coverSpec = deriveThemeSpec('#432B27', '封底酱褐');
+  assert.equal(coverSpec.seedColor, '#432B27');
+  assert.ok(
+    coverSpec.contrastOnSurface >= 7.0,
+    `封底酱褐 #432B27 contrastOnSurface ${coverSpec.contrastOnSurface} < 7.0 (WCAG AAA)`,
+  );
+  assert.ok(
+    coverSpec.contrastOnPrimary >= 7.0,
+    `封底酱褐 #432B27 contrastOnPrimary ${coverSpec.contrastOnPrimary} < 7.0 (WCAG AAA)`,
+  );
+});
+
+test('validateBrandThemeWcag passes AA-safe brand colors and blocks bright yellow #F5E6A8 with Chinese reason', () => {
+  // 亮黄种子色对宣纸/主底对比度远低于 4.5:1，门禁须拦截并给出中文原因（含具体数值与 4.5:1 AA 门槛）
+  const blocked = validateBrandThemeWcag(deriveThemeSpec('#F5E6A8', '亮黄'));
+  assert.equal(blocked.ok, false);
+  assert.ok(blocked.reason && blocked.reason.length > 0, '拦截时应返回中文 reason');
+  assert.match(blocked.reason ?? '', /WCAG AA/);
+  assert.match(blocked.reason ?? '', /4\.5:1/);
+  assert.match(blocked.reason ?? '', /contrastOnSurface=/);
+
+  // 封底酱褐（AAA）与盐商古铜（亮底 AA 安全色）应放行
+  assert.equal(validateBrandThemeWcag(deriveThemeSpec('#432B27', '封底酱褐')).ok, true);
+  assert.equal(validateBrandThemeWcag(deriveThemeSpec('#7A5E2E', '盐商古铜')).ok, true);
+});
+
+test('clampOverloadThresholdPct clamps to [70, 140] and falls back to 85 for non-finite input', () => {
+  assert.equal(clampOverloadThresholdPct(50), 70);
+  assert.equal(clampOverloadThresholdPct(70), 70);
+  assert.equal(clampOverloadThresholdPct(85), 85);
+  assert.equal(clampOverloadThresholdPct(140), 140);
+  assert.equal(clampOverloadThresholdPct(150), 140);
+  assert.equal(clampOverloadThresholdPct(Number.NaN), 85);
 });
 
 test('order status distribution computes per-store status counts and kitchen dish quantities', () => {
@@ -3162,6 +3199,11 @@ test('Official PDF brand VI presets pass WCAG AA on Xuan paper & white, and flag
   assert.equal(byId['zigong-yan-pdf-14']?.price, 128);
   // Shi Liu Jing sub-brand retains independent casual pricing
   assert.equal(byId['wenjiang-shiliujing-63']?.price, 88);
+  // 如实核价标记：官方 PDF 页码菜品与拾六井品牌价目为 true，早期占位估算价为 false
+  assert.equal(byId['zigong-yan-pdf-05']?.priceVerified, true); // 红烩汉寿甲鱼 · 官方菜谱 P10
+  assert.equal(byId['zigong-yan-05']?.priceVerified, true); // 传统坛子肉 · 官方菜谱 P25
+  assert.equal(byId['wenjiang-shiliujing-63']?.priceVerified, true); // 拾六井品牌价目
+  assert.equal(byId['zigong-yan-01']?.priceVerified, false); // 开水白菜 · 早期占位估算价（无官方页码引用）
 });
 
 

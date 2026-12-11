@@ -2054,6 +2054,36 @@ export function deriveThemeSpec(
   };
 }
 
+/**
+ * WCAG AA 对比度门禁：品牌种子色对宣纸底（#F7F3EB）与主底（#FFFDF8）的对比度
+ * 须双双 ≥ 4.5:1 才可保存为品牌主题。不达标时返回清晰中文原因（含具体数值与 4.5:1 AA 门槛），
+ * 供服务端 PUT /api/v1/theme-spec 以 400 拦截，避免亮黄等低对比色污染全站可读性。
+ */
+export function validateBrandThemeWcag(
+  spec: BrandThemeSpec,
+): { ok: boolean; reason?: string } {
+  const onSurface = spec.contrastOnSurface;
+  const onPrimary = spec.contrastOnPrimary;
+  const failures: string[] = [];
+  if (!Number.isFinite(onSurface) || onSurface < 4.5) {
+    failures.push(
+      `种子色 ${spec.seedColor} 对宣纸底对比度 contrastOnSurface=${Number.isFinite(onSurface) ? onSurface.toFixed(2) : String(onSurface)}:1`,
+    );
+  }
+  if (!Number.isFinite(onPrimary) || onPrimary < 4.5) {
+    failures.push(
+      `种子色 ${spec.seedColor} 对主底对比度 contrastOnPrimary=${Number.isFinite(onPrimary) ? onPrimary.toFixed(2) : String(onPrimary)}:1`,
+    );
+  }
+  if (failures.length > 0) {
+    return {
+      ok: false,
+      reason: `品牌主题对比度未达 WCAG AA 门槛（4.5:1）：${failures.join('；')}，均须 ≥ 4.5:1（建议改用封底酱褐 #432B27 或盐商古铜 #7A5E2E 等已核准安全色）。`,
+    };
+  }
+  return { ok: true };
+}
+
 // ============================================================================
 // Snapshot Delta Patch Application (with O(N) Eviction Support)
 // ============================================================================

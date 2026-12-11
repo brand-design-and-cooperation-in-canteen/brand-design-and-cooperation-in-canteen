@@ -145,7 +145,7 @@ const Sparkline: React.FC<{
           .join(' L ')} L ${points[points.length - 1].x.toFixed(1)},${height - 2} Z`
       : '';
   const last = points[points.length - 1];
-  const stroke = !hasSales ? '#C9BCAA' : positive ? '#B53226' : '#2E7D5B';
+  const stroke = positive ? '#B53226' : '#2E7D5B';
   const gradId = positive ? SPARKLINE_POS_GRAD_ID : SPARKLINE_NEG_GRAD_ID;
 
   return (
@@ -166,17 +166,16 @@ const Sparkline: React.FC<{
         strokeWidth="1"
         strokeDasharray="2 2"
       />
-      {hasSales && areaPath && <path d={areaPath} fill={`url(#${gradId})`} />}
+      {areaPath && <path d={areaPath} fill={`url(#${gradId})`} />}
       <polyline
         fill="none"
         stroke={stroke}
-        strokeWidth={hasSales ? '1.8' : '1.3'}
-        strokeDasharray={hasSales ? undefined : '3 2.5'}
+        strokeWidth="1.8"
         strokeLinecap="round"
         strokeLinejoin="round"
         points={polyline}
       />
-      {last && hasSales && (
+      {last && (
         <>
           <circle cx={last.x} cy={last.y} r="4.2" fill={stroke} fillOpacity="0.18" />
           <circle cx={last.x} cy={last.y} r="2.2" fill={stroke} />
