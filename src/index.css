@@ -108,8 +108,6 @@
 
   /* Pure CSS Frosted Glass Tokens (Zero SVG feDisplacementMap) */
   --yb-glass-blur: 18px;
-  --yb-glass-tint: 78;
-  --yb-glass-brightness: 96;
   --yb-glass-saturate: 135;
 
   /* Multi-Layered Tactile Elevation */

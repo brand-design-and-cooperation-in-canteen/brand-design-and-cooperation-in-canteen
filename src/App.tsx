@@ -1789,6 +1789,7 @@ export function App() {
       '6': 'stores',
     };
     const onKeyDown = (e: KeyboardEvent) => {
+      // Cmd/Ctrl+K always toggles CommandPalette; Escape always closes topmost modal
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setCommandPaletteOpen((v) => !v);
@@ -1806,6 +1807,16 @@ export function App() {
         }
         return;
       }
+      // Guard: never hijack Alt+E, Alt+0..5, or single-key shortcuts while user is typing
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+      if (isTyping) return;
+
       if (
         e.altKey &&
         !e.ctrlKey &&
@@ -1831,14 +1842,7 @@ export function App() {
         }
         return;
       }
-      const target = e.target as HTMLElement | null;
-      const isTyping =
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT' ||
-          target.isContentEditable);
-      if (isTyping || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (commandPaletteOpen || emergencyModalOpen || storeSheetOpen) return;
 
       if (TAB_KEYS[e.key]) {
