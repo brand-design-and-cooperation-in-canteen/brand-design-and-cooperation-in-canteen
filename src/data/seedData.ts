@@ -1,4 +1,5 @@
 import { ALL_DISHES, STORES } from './rawStoresAndDishes.ts';
+import { OFFICIAL_STORE_PHONES } from './officialBrandSpec.ts';
 import { deriveThemeSpec } from '../lib/adminLogic.ts';
 import type {
   AdminDish,
@@ -162,6 +163,36 @@ const BILINGUAL_MAP: Record<string, { en: string; guide: string; foh: string; sp
     foh: '自贡非遗冷吃手艺，越嚼越香，堂食下酒也能带礼盒回家。',
     spicy: '自贡烈焰',
   },
+  糖醋脆皮鱼: {
+    en: 'Crispy Sea Bass with Taiyuanjing Aged Vinegar',
+    guide: 'Live 1.2–1.5 jin sea bass flash-fried golden and glazed in heritage Taiyuanjing sun-brewed vinegar.',
+    foh: '精选 1.2–1.5 斤活鲈鱼现炸酥脆，以国家地理标志中华老字号太源井古法晒醋调汁，酸甜酥香。',
+    spicy: '清鲜不辣',
+  },
+  盐商泡菜: {
+    en: 'Salt Merchant Heritage Pickles',
+    guide: 'Seasonal vegetables & Zigong young ginger fermented in thousand-year Shenhaijing well-salt brine.',
+    foh: '以自贡千年燊海井井盐古法腌制，久泡不生花，搭配本地嫩仔姜与时令鲜蔬，清口解辣。',
+    spicy: '微辛提鲜',
+  },
+  荣州红油口水鸡: {
+    en: 'Rongzhou Chili-Oil Poached Free-Range Chicken',
+    guide: '100+ day free-range chicken thighs tossed with Zigong preserved greens and aromatic Rongzhou chili oil.',
+    foh: '严选百日以上跑山鸡鸡腿肉，配自贡发酵菜圃与秘制荣州红油，肉质紧实、麻辣鲜香。',
+    spicy: '盐帮鲜辣',
+  },
+  仔姜跳水翘嘴鱼: {
+    en: 'Sanchahu Culter Fish in Young Ginger Broth',
+    guide: 'Daily-sourced Sanchahu Lake culter fish poached with tender young ginger and pickled chilies.',
+    foh: '三岔湖生态翘嘴鱼每日直采，以嫩仔姜与鲜椒跳水入味，鱼肉细嫩无腥。',
+    spicy: '盐帮鲜辣',
+  },
+  冷吃牛肉: {
+    en: 'Zigong Spiced Dry-Braised Beef',
+    guide: 'Tender beef strips slow-braised in Zigong spices, sesame, and roasted chili oil.',
+    foh: '自贡古法冷吃牛肉，干香有嚼劲，微麻回甘，开席下酒皆宜。',
+    spicy: '盐帮鲜辣',
+  },
 };
 
 function inferCategoryDefaults(category: DishCategory, name: string) {
@@ -209,6 +240,7 @@ export function createInitialSnapshot(): AdminSnapshot {
       tableLabel: s.tableLabel,
       city: s.city,
       address: extra.address,
+      ...(OFFICIAL_STORE_PHONES[s.id] ? { phone: OFFICIAL_STORE_PHONES[s.id] } : {}),
       hours: extra.hours,
       perCapita: extra.perCapita,
       privateRooms: extra.privateRooms,

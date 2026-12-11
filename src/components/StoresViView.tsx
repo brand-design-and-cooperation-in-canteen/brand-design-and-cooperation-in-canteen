@@ -1,18 +1,23 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Award,
   Building2,
   Check,
   Clock,
+  Copy,
   Download,
   Flame,
   MapPin,
   Palette,
+  Phone,
   ShieldCheck,
   Sparkles,
   Store,
 } from 'lucide-react';
+import { OFFICIAL_BRAND_SPEC, OFFICIAL_STORE_PHONES } from '../data/officialBrandSpec';
 import { VI_PRESETS } from '../lib/adminLogic';
 import type { BrandThemeSpec, StoreId, StoreProfile } from '../types/admin';
+import { HeShiLiuSeal } from './HeShiLiuSeal';
 
 interface StoresViViewProps {
   stores: StoreProfile[];
@@ -42,10 +47,12 @@ export const StoresViView: React.FC<StoresViViewProps> = React.memo(({
   const [subTab, setSubTab] = useState<'stores' | 'vi'>('stores');
   const [editingStoreId, setEditingStoreId] = useState<StoreId | null>(null);
   const [hoursDraft, setHoursDraft] = useState('');
+  const [phoneDraft, setPhoneDraft] = useState('');
   const [welcomeDraft, setWelcomeDraft] = useState('');
   const [perCapitaDraft, setPerCapitaDraft] = useState('');
   const [kitchenCapacityDraft, setKitchenCapacityDraft] = useState('');
   const [exportMsg, setExportMsg] = useState('');
+  const [copiedHex, setCopiedHex] = useState<string | null>(null);
 
   const storeStats = useMemo(() => {
     const dineInOpenCount = stores.filter((s) => s.dineInOpen).length;
@@ -73,6 +80,7 @@ export const StoresViView: React.FC<StoresViViewProps> = React.memo(({
   const handleStartEditStore = (store: StoreProfile) => {
     setEditingStoreId(store.id);
     setHoursDraft(store.hours);
+    setPhoneDraft(store.phone ?? OFFICIAL_STORE_PHONES[store.id] ?? '');
     setWelcomeDraft(store.welcome);
     setPerCapitaDraft(String(store.perCapita));
     setKitchenCapacityDraft(String(store.kitchenCapacity));
@@ -82,11 +90,22 @@ export const StoresViView: React.FC<StoresViViewProps> = React.memo(({
     const parsedCap = Number(kitchenCapacityDraft);
     await onUpdateStore(storeId, {
       hours: hoursDraft,
+      phone: phoneDraft.trim(),
       welcome: welcomeDraft,
       perCapita: Number(perCapitaDraft) || undefined,
       kitchenCapacity: Number.isFinite(parsedCap) && parsedCap > 0 ? Math.round(parsedCap) : undefined,
     });
     setEditingStoreId(null);
+  };
+
+  const handleCopyHex = async (hex: string) => {
+    try {
+      await navigator.clipboard?.writeText(hex);
+      setCopiedHex(hex);
+      window.setTimeout(() => setCopiedHex((curr) => (curr === hex ? null : curr)), 1600);
+    } catch {
+      setCopiedHex(null);
+    }
   };
 
   const handleExportClick = async () => {
@@ -192,6 +211,7 @@ export const StoresViView: React.FC<StoresViViewProps> = React.memo(({
 
       {/* Executive-Grade WCAG Color & Brand VI Token Showcase Panel */}
       {subTab === 'vi' && (
+      <div className="space-y-6">
       <section className="yb-card-elevated overflow-hidden">
         {/* Obsidian-Lacquer Telemetry Bar */}
         <div className="yb-card-lacquer rounded-none border-0 border-b border-gold/35 px-5 py-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
@@ -388,6 +408,197 @@ export const StoresViView: React.FC<StoresViViewProps> = React.memo(({
           </div>
         </div>
       </section>
+
+      {/* Official Print Menu Black-Gold VI & Brand Heritage Specimen (sourced from 何世榴.pdf P1–P27) */}
+      <section className="yb-card-elevated overflow-hidden border-[#8C7240]/45">
+        <div className="bg-[#010101] text-[#FAF7F2] px-5 py-4 border-b border-[#8C7240]/40 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <HeShiLiuSeal className="w-8 h-8 shrink-0" color="#EB1D25" />
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="font-serif-sc text-base font-bold tracking-[0.06em] text-[#D1AB66]">
+                  官方黑金精装 VI 与品牌档案
+                </h2>
+                <span className="px-2 py-0.5 rounded-sm bg-[#7A5E2E] text-white text-[10px] font-serif-sc tracking-[0.06em]">
+                  {OFFICIAL_BRAND_SPEC.cuisineTag}
+                </span>
+              </div>
+              <p className="mt-0.5 text-[11px] text-[#A89774]">
+                同步自官方 27 页黑金精装菜谱（何世榴.pdf）实测色板、印章规范、品牌故事与荣誉背书
+              </p>
+            </div>
+          </div>
+          <span className="font-serif-sc text-xs tracking-[0.08em] text-[#D1AB66]">
+            {OFFICIAL_BRAND_SPEC.primarySlogan}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-12">
+          {/* Left: Authentic P2 Black-Gold Brand Specimen Card */}
+          <div className="lg:col-span-5 bg-[#010101] p-6 sm:p-7 flex flex-col justify-between gap-5 relative overflow-hidden border-b lg:border-b-0 lg:border-r border-[#8C7240]/30">
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -bottom-10 -right-10 w-44 h-44 rounded-full border border-[#D1AB66]/15"
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -bottom-4 -right-4 w-28 h-28 rounded-full border border-[#D1AB66]/20"
+            />
+
+            <div className="relative z-10 text-center space-y-2.5">
+              <div className="flex justify-center">
+                <HeShiLiuSeal className="w-12 h-12" color="#EB1D25" />
+              </div>
+              <div>
+                <div className="font-serif-sc text-2xl font-bold tracking-[0.2em] text-[#D1AB66]">
+                  {OFFICIAL_BRAND_SPEC.brandZh}
+                </div>
+                <div className="mt-0.5 font-serif-sc text-[11px] tracking-[0.28em] uppercase text-[#C4A874]">
+                  {OFFICIAL_BRAND_SPEC.brandEn}
+                </div>
+              </div>
+              <div className="mx-auto w-20 h-px bg-gradient-to-r from-transparent via-[#8C7240] to-transparent" />
+              <p className="font-serif-sc text-xs tracking-[0.12em] text-[#D1AB66]">
+                {OFFICIAL_BRAND_SPEC.primarySlogan}
+              </p>
+            </div>
+
+            <div className="relative z-10 space-y-3 text-xs leading-relaxed text-[#B6A584]">
+              <p>{OFFICIAL_BRAND_SPEC.originStory}</p>
+              <div className="pt-2 border-t border-[#8C7240]/25">
+                <div className="font-serif-sc text-xs font-bold tracking-[0.1em] text-[#D1AB66] mb-1">
+                  {OFFICIAL_BRAND_SPEC.secondarySlogan}
+                </div>
+                <p className="text-[11px] text-[#A89774]">{OFFICIAL_BRAND_SPEC.hospitalityPoem}</p>
+              </div>
+            </div>
+
+            <div className="relative z-10 pt-3 border-t border-[#8C7240]/30 grid grid-cols-1 sm:grid-cols-3 gap-2 text-center">
+              {[
+                { label: '温江店', phone: OFFICIAL_STORE_PHONES['wenjiang-yazhouwan'] },
+                { label: '院子店', phone: OFFICIAL_STORE_PHONES['wenjiang-yuanzi'] },
+                { label: '自贡店', phone: OFFICIAL_STORE_PHONES['zigong-yan'] },
+              ].map((item) => (
+                <div key={item.label} className="rounded-[6px] bg-white/[0.04] border border-[#8C7240]/30 px-2 py-2">
+                  <div className="font-serif-sc text-[11px] text-[#D1AB66]">{item.label}</div>
+                  <div className="mt-0.5 font-mono-num tabular-nums text-[10px] text-[#D6C7AA] whitespace-nowrap">
+                    {item.phone}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Right: Sampled Official Palette + Honors + Culinary Provenance */}
+          <div className="lg:col-span-7 p-5 space-y-5 bg-xuan-paper">
+            <div>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <span className="inline-flex items-center gap-1.5 text-xs font-serif-sc font-bold text-lacquer">
+                  <Palette className="w-3.5 h-3.5 text-gold" strokeWidth={1.85} />
+                  精装菜单实测色板（点击复制或一键应用）
+                </span>
+                <span className="text-[11px] text-ink-muted">
+                  封面酱褐 + 黑金内页 + 朱红海棠印章
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2.5">
+                {OFFICIAL_BRAND_SPEC.blackGoldPalette.map((swatch) => (
+                  <div
+                    key={swatch.id}
+                    className="rounded-[10px] bg-xuan border border-xuan-border p-2.5 flex flex-col justify-between gap-2"
+                  >
+                    <div className="flex items-start gap-2.5">
+                      <span
+                        aria-hidden="true"
+                        className="w-8 h-8 rounded-[6px] shrink-0 craft-photo-frame"
+                        style={{ backgroundColor: swatch.hex }}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="font-serif-sc text-xs font-bold text-lacquer truncate">
+                            {swatch.name}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleCopyHex(swatch.hex)}
+                            title={`复制 ${swatch.hex}`}
+                            className="inline-flex items-center gap-0.5 font-mono-num tabular-nums text-[10px] text-ink-muted hover:text-lacquer transition-colors"
+                          >
+                            <span>{copiedHex === swatch.hex ? '已复制' : swatch.hex}</span>
+                            <Copy className="w-2.5 h-2.5" strokeWidth={1.8} />
+                          </button>
+                        </div>
+                        <p className="mt-0.5 text-[11px] text-ink-variant leading-snug">
+                          {swatch.usage}
+                        </p>
+                      </div>
+                    </div>
+                    {swatch.applyHex && swatch.applyName && (
+                      <button
+                        type="button"
+                        onClick={() => handleApplyTheme(swatch.applyHex!, swatch.applyName!)}
+                        className="craft-press w-full py-1 rounded-[6px] bg-xuan-paper hover:bg-xuan-sand border border-xuan-hairline text-[11px] font-serif-sc font-bold text-gold-deep hover:text-lacquer transition-colors"
+                      >
+                        应用「{swatch.applyName}」主色
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Official Honors */}
+            <div className="yb-card-xuan p-3.5 space-y-2.5">
+              <div className="flex items-center gap-1.5 text-xs font-serif-sc font-bold text-lacquer">
+                <Award className="w-3.5 h-3.5 text-gold" strokeWidth={1.85} />
+                官方荣誉与权威背书（PDF P2 核验）
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {OFFICIAL_BRAND_SPEC.honors.map((honor) => (
+                  <span
+                    key={honor}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-xuan-paper border border-gold/35 text-[11px] font-medium text-ink-strong"
+                  >
+                    <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-gold shrink-0" />
+                    {honor}
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            {/* Provenance Highlights */}
+            <div className="space-y-2">
+              <div className="text-xs font-serif-sc font-bold text-lacquer">
+                核心非遗与地理标志食材背书
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                {OFFICIAL_BRAND_SPEC.provenanceNotes.map((item) => (
+                  <div
+                    key={item.id}
+                    className="rounded-[8px] bg-xuan border border-xuan-border p-2.5 space-y-1"
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="font-serif-sc text-xs font-bold text-lacquer truncate">
+                        {item.dishName}
+                      </span>
+                      <span className="font-mono-num tabular-nums text-[10px] font-bold text-gold-deep shrink-0">
+                        {item.priceLabel}
+                      </span>
+                    </div>
+                    <div className="inline-block px-1.5 py-0.5 rounded bg-[#432B27] text-[#F3DFAF] text-[10px] font-medium">
+                      {item.sourceBadge}
+                    </div>
+                    <p className="text-[11px] text-ink-variant leading-relaxed">
+                      {item.summary}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+      </div>
       )}
 
       {/* 5 Direct Stores Architectural Gallery */}
@@ -538,6 +749,18 @@ export const StoresViView: React.FC<StoresViViewProps> = React.memo(({
                         </div>
                         <div>
                           <label className="block text-[11px] font-medium text-ink-variant mb-1">
+                            订座电话
+                          </label>
+                          <input
+                            type="text"
+                            value={phoneDraft}
+                            onChange={(e) => setPhoneDraft(e.target.value)}
+                            placeholder="如 028-65484646"
+                            className="w-full px-2.5 py-1.5 font-mono-num tabular-nums text-base sm:text-xs bg-xuan border border-xuan-hairline focus:border-gold rounded-[var(--radius-control)] transition-colors"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-medium text-ink-variant mb-1">
                             开席迎宾礼遇
                           </label>
                           <input
@@ -583,6 +806,20 @@ export const StoresViView: React.FC<StoresViViewProps> = React.memo(({
                           />
                           <span className="font-mono-num tabular-nums">{store.hours}</span>
                         </div>
+                        {(store.phone ?? OFFICIAL_STORE_PHONES[store.id]) && (
+                          <div className="flex items-start gap-2">
+                            <Phone
+                              className="w-3.5 h-3.5 text-gold shrink-0 mt-0.5"
+                              strokeWidth={1.75}
+                            />
+                            <a
+                              href={`tel:${store.phone ?? OFFICIAL_STORE_PHONES[store.id]}`}
+                              className="font-mono-num tabular-nums font-medium text-lacquer hover:text-[var(--brand-primary)] transition-colors"
+                            >
+                              订座：{store.phone ?? OFFICIAL_STORE_PHONES[store.id]}
+                            </a>
+                          </div>
+                        )}
                         <div className="flex items-start gap-2">
                           <MapPin
                             className="w-3.5 h-3.5 text-gold shrink-0 mt-0.5"

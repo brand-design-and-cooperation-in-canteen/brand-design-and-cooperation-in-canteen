@@ -1197,15 +1197,20 @@ export function App() {
       ? '全部门店'
       : snapshot?.stores.find((s) => s.id === storeFilter)?.shortName ?? '全部门店';
 
-  // Hydrate deferred dishes catalog on thin bootstrap
+  const hasSnapshot = snapshot !== null;
+  const hasDishes = (snapshot?.dishes.length ?? 0) > 0;
+
+  // Hydrate deferred dishes catalog on thin bootstrap (StrictMode-safe & SSE-safe)
   useEffect(() => {
-    if (!snapshot || dishesLoadedRef.current) return;
+    if (!hasSnapshot || hasDishes || dishesLoadedRef.current) return;
     let cancelled = false;
+    let completed = false;
     dishesLoadedRef.current = true;
     adminApi
       .getDishesCatalog()
       .then((res) => {
         if (cancelled || !Array.isArray(res.dishes)) return;
+        completed = true;
         setSnapshot((prev) => {
           if (!prev) return prev;
           const next = { ...prev, dishes: res.dishes };
@@ -1219,8 +1224,11 @@ export function App() {
       });
     return () => {
       cancelled = true;
+      if (!completed) {
+        dishesLoadedRef.current = false;
+      }
     };
-  }, [snapshot]);
+  }, [hasSnapshot, hasDishes]);
 
   const handleRequestFullOverviewBundle = useCallback(() => {
     adminApi
@@ -1904,7 +1912,7 @@ export function App() {
           className="absolute top-0 inset-x-0 h-[2px] bg-gradient-to-r from-lacquer via-gold to-lacquer opacity-85"
         />
 
-        <div className="max-w-[1440px] mx-auto w-full h-full px-4 lg:px-8 flex items-center justify-between gap-2 lg:gap-4">
+        <div className="max-w-[1440px] mx-auto w-full h-full px-4 xl:px-8 flex items-center justify-between gap-2 xl:gap-4">
           {/* Left: Calligraphy Logo + Editorial Store Selector + SSE Live Telemetry Pill */}
           <div className="flex items-center gap-2 lg:gap-2.5 min-w-0">
             <button
@@ -1984,7 +1992,7 @@ export function App() {
           {/* Center: Sliding Obsidian-Lacquer Capsule Navigation (Tablet & Desktop) */}
           <nav
             aria-label="主导航"
-            className="hidden md:grid relative grid-cols-6 items-center p-1 rounded-full bg-[#E9E0CF]/88 border border-[#D8CBB3] shadow-[inset_0_1px_2px_rgba(26,23,21,0.08)] w-[396px] lg:w-[444px] xl:w-[504px] shrink-0"
+            className="hidden md:grid relative grid-cols-6 items-center p-1 rounded-full bg-[#E9E0CF]/88 border border-[#D8CBB3] shadow-[inset_0_1px_2px_rgba(26,23,21,0.08)] w-[396px] xl:w-[504px] shrink-0"
           >
             <div className="pointer-events-none absolute inset-1 z-0">
               <div
@@ -2027,7 +2035,7 @@ export function App() {
               type="button"
               onClick={() => setCommandPaletteOpen(true)}
               title="全局命令面板 (Cmd/Ctrl+K)"
-              className="craft-press hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs bg-xuan-paper border border-xuan-hairline text-ink-variant hover:text-ink hover:border-gold transition whitespace-nowrap"
+              className="craft-press hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs bg-xuan-paper border border-xuan-hairline text-ink-variant hover:text-ink hover:border-gold transition whitespace-nowrap"
             >
               <span className="font-mono-num text-[11px]">⌘K</span>
             </button>

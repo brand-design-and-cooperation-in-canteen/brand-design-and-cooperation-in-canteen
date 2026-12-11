@@ -1383,6 +1383,7 @@ async function startServer() {
     const current = db.stores[idx];
     const body = req.body ?? {};
     const hours = clampText(body.hours, 80);
+    const phone = typeof body.phone === 'string' ? clampText(body.phone, 40) : undefined;
     const welcome = clampText(body.welcome, 160);
     const tagline = clampText(body.tagline, 120);
     const updated = {
@@ -1405,6 +1406,13 @@ async function startServer() {
       dineInOpen: typeof body.dineInOpen === 'boolean' ? body.dineInOpen : current.dineInOpen,
       pickupOpen: typeof body.pickupOpen === 'boolean' ? body.pickupOpen : current.pickupOpen,
     };
+    if (phone !== undefined) {
+      if (phone) {
+        updated.phone = phone;
+      } else {
+        delete updated.phone;
+      }
+    }
     const nextStores = replaceByIdAt(db.stores, idx, updated);
     persistDb({ ...db, stores: nextStores }, { storeUpsert: updated });
     res.json({ store: updated, revision: getDbRevision() });

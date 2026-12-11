@@ -262,6 +262,8 @@ export const COLLAB_STAGES: {
 
 export const VI_PRESETS = [
   { name: '灶火朱砂', hex: '#B53226', desc: '何世榴顾客端默认主色 · 行动点与盐帮锅气赤色' },
+  { name: '封底酱褐', hex: '#432B27', desc: '官方精装菜谱封面主底色（PDF P1 实测 · WCAG AAA）' },
+  { name: '盐商古铜', hex: '#7A5E2E', desc: '官方黑金宴席匾额古铜金（亮底 AA 安全衍生色）' },
   { name: '枣木红褐', hex: '#6D2D17', desc: 'MD3 品牌礼宴基调（自贡宴 / 亚洲湾店）' },
   { name: '竹韵青石', hex: '#2E5A44', desc: '温江何世榴·院子川西庭院竹影基调' },
   { name: '井盐烟火', hex: '#A63A14', desc: '温江 / 自贡拾六井高频鲜炒暖烈色' },

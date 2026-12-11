@@ -64,6 +64,7 @@ import {
   STORE_SNOOZE_DURATION_MS,
   unsnoozeStoreAlert,
   updateDishPriceIsolated,
+  VI_PRESETS,
   VOICE_PRESETS,
 } from './adminLogic';
 import {
@@ -72,6 +73,7 @@ import {
   computeNiceAxisTicks,
 } from './chartMath';
 import type { AdminDish, AdminOrder, AdminSnapshot, MemberRecord, StoreId, StoreProfile } from '../types/admin';
+import { createInitialSnapshot } from '../data/seedData';
 import {
   buildYanhuExportPayload,
   flushDbNow,
@@ -3114,6 +3116,27 @@ test('Phase 2 Asia/Shanghai (+08:00) canonical timestamp & hour parsing parity a
   assert.equal(trend.peakTimeLabel, '18:00');
   assert.equal(trend.points.find((p) => p.time === '18:00')?.total, 1);
   assert.equal(trend.points.find((p) => p.time === '11:00')?.total, 0);
+});
+
+test('Official PDF brand VI presets pass WCAG AA on Xuan paper & white, and flagship store phones are seeded', () => {
+  assert.ok(VI_PRESETS.some((p) => p.hex === '#432B27' && p.name === '封底酱褐'));
+  assert.ok(VI_PRESETS.some((p) => p.hex === '#7A5E2E' && p.name === '盐商古铜'));
+  for (const preset of VI_PRESETS) {
+    const spec = deriveThemeSpec(preset.hex, preset.name);
+    assert.ok(
+      spec.contrastOnSurface >= 4.5,
+      `${preset.name} (${preset.hex}) contrastOnSurface ${spec.contrastOnSurface} < 4.5`,
+    );
+    assert.ok(
+      spec.contrastOnPrimary >= 4.5,
+      `${preset.name} (${preset.hex}) contrastOnPrimary ${spec.contrastOnPrimary} < 4.5`,
+    );
+  }
+  const snap = createInitialSnapshot();
+  const phoneById = Object.fromEntries(snap.stores.map((s) => [s.id, s.phone]));
+  assert.equal(phoneById['zigong-yan'], '0813-2208898');
+  assert.equal(phoneById['wenjiang-yazhouwan'], '028-65484646');
+  assert.equal(phoneById['wenjiang-yuanzi'], '028-82782033');
 });
 
 
