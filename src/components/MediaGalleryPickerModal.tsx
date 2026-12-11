@@ -6,6 +6,7 @@ import {
   type MediaAssetCategory,
   type MediaAssetItem,
 } from '../data/mediaCatalog';
+import { resolveAssetUrl } from '../lib/assetUrl';
 
 interface MediaGalleryPickerModalProps {
   currentUrl: string;
@@ -129,7 +130,7 @@ export const MediaGalleryPickerModal: React.FC<MediaGalleryPickerModalProps> = (
           ) : (
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3.5">
               {filtered.map((item) => {
-                const selected = item.url === currentUrl;
+                const selected = item.url === currentUrl || resolveAssetUrl(item.url) === currentUrl;
                 return (
                   <button
                     key={item.id}
@@ -143,7 +144,7 @@ export const MediaGalleryPickerModal: React.FC<MediaGalleryPickerModalProps> = (
                   >
                     <div className="relative aspect-[4/3] w-full overflow-hidden bg-lacquer/90">
                       <img
-                        src={item.url}
+                        src={resolveAssetUrl(item.url)}
                         alt={item.zhName}
                         loading="lazy"
                         decoding="async"

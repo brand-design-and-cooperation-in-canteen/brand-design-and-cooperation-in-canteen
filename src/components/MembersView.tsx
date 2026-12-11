@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { computeMemberTier } from '../lib/adminLogic';
+import { resolveAssetUrl } from '../lib/assetUrl';
 import type { MemberRecord, SaltPlanId, StoreId, StoreProfile } from '../types/admin';
 
 const TOPUP_PRESETS = [
@@ -269,13 +270,13 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
       {/* Unified He Shi Liu Editorial Banner Header */}
       <div className="yb-card-elevated yb-paper-sheen relative overflow-hidden px-5 py-4 flex items-center justify-between gap-3">
         <img
-          src="/assets/cloud-arch-left.png"
+          src={resolveAssetUrl('/assets/cloud-arch-left.png')}
           alt=""
           decoding="async"
           className="pointer-events-none select-none absolute -left-3 -top-2 w-28 opacity-[0.14] mix-blend-multiply"
         />
         <img
-          src="/assets/cloud-arch-right.png"
+          src={resolveAssetUrl('/assets/cloud-arch-right.png')}
           alt=""
           decoding="async"
           className="pointer-events-none select-none absolute -right-3 -top-2 w-28 opacity-[0.14] mix-blend-multiply"
@@ -310,7 +311,7 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
         {/* Hero Obsidian-Lacquer Vault Anchor */}
         <div className="yb-card-lacquer yb-shimmer-accent yb-stagger-item relative overflow-hidden px-4 py-3.5">
           <img
-            src="/assets/patterns/pomegranate-line.png"
+            src={resolveAssetUrl('/assets/patterns/pomegranate-line.png')}
             alt=""
             decoding="async"
             className="pointer-events-none select-none absolute -right-3 -bottom-3 w-20 opacity-[0.11] invert"
@@ -574,7 +575,7 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
                         className="pointer-events-none absolute inset-2 rounded-[10px] border border-gold-soft/16"
                       />
                       <img
-                        src="/assets/patterns/pomegranate-line.png"
+                        src={resolveAssetUrl('/assets/patterns/pomegranate-line.png')}
                         alt=""
                         decoding="async"
                         className="pointer-events-none select-none absolute -right-4 -bottom-5 w-32 opacity-[0.11] invert"

@@ -28,6 +28,7 @@ import {
   toggleManualDishSelection,
 } from '../lib/manualOrderDraft';
 import { fromCents, toCents } from '../lib/money';
+import { resolveAssetUrl } from '../lib/assetUrl';
 import type {
   AdminDish,
   AdminOrder,
@@ -535,12 +536,12 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
       {/* Culinary Dispatch Masthead Header */}
       <header className="yb-card-elevated yb-paper-sheen relative overflow-hidden px-5 py-4 flex flex-col gap-3.5 sm:flex-row sm:items-center sm:justify-between">
         <img
-          src="/assets/cloud-arch-left.png"
+          src={resolveAssetUrl('/assets/cloud-arch-left.png')}
           alt=""
           className="pointer-events-none select-none absolute -left-3 -top-2 w-28 opacity-[0.11] mix-blend-multiply"
         />
         <img
-          src="/assets/cloud-arch-right.png"
+          src={resolveAssetUrl('/assets/cloud-arch-right.png')}
           alt=""
           className="pointer-events-none select-none absolute -right-3 -top-2 w-28 opacity-[0.11] mix-blend-multiply"
         />

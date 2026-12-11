@@ -61,6 +61,7 @@ import type {
   VoicePresetId,
 } from './lib/adminLogic';
 import { adminApi } from './lib/api';
+import { IS_STATIC_DEMO, resolveAssetUrl } from './lib/assetUrl';
 import { showAppNotice } from './lib/toastStore';
 import { OverviewView } from './components/OverviewView';
 import { ToastBanner } from './components/ToastBanner';
@@ -359,7 +360,9 @@ export function App() {
 
   const [loading, setLoading] = useState(() => !initialBootstrap);
   const [loadError, setLoadError] = useState('');
-  const [sseStatus, setSseStatus] = useState<'connecting' | 'live' | 'reconnecting'>('connecting');
+  const [sseStatus, setSseStatus] = useState<'connecting' | 'live' | 'reconnecting'>(
+    IS_STATIC_DEMO ? 'live' : 'connecting',
+  );
   const [activeTab, setActiveTab] = useState<NavTab>('overview');
   const [storeFilter, setStoreFilter] = useState<StoreId | 'all'>('all');
   const storeFilterRef = useRef<StoreId | 'all'>('all');
@@ -581,6 +584,10 @@ export function App() {
 
   // Live SSE synchronization across multi-client terminals (rAF-coalesced delta-patch first, deadband clock sync)
   useEffect(() => {
+    if (IS_STATIC_DEMO) {
+      setSseStatus('live');
+      return;
+    }
     if (typeof EventSource === 'undefined') return;
     const es = new EventSource('/api/v1/events');
 
@@ -1922,7 +1929,7 @@ export function App() {
               className="flex items-center shrink-0 group py-1"
             >
               <img
-                src="/assets/heshiliu-gold-horizontal.png"
+                src={resolveAssetUrl('/assets/heshiliu-gold-horizontal.png')}
                 alt="何世榴"
                 width={699}
                 height={208}
@@ -1955,11 +1962,13 @@ export function App() {
                     : '实时数据通道连接中'
               }
               title={
-                sseStatus === 'live'
-                  ? 'SSE 实时同步已连接'
-                  : sseStatus === 'reconnecting'
-                    ? 'SSE 连接中断，正在自动重连'
-                    : '正在建立 SSE 实时同步通道'
+                IS_STATIC_DEMO
+                  ? 'GitHub Pages 静态交互演示版（改动保存于当前浏览器本地）'
+                  : sseStatus === 'live'
+                    ? 'SSE 实时同步已连接'
+                    : sseStatus === 'reconnecting'
+                      ? 'SSE 连接中断，正在自动重连'
+                      : '正在建立 SSE 实时同步通道'
               }
               className={`hidden md:inline-flex items-center gap-1.5 px-2 xl:px-2.5 py-1 rounded-full border text-[11px] font-serif-sc shrink-0 transition ${
                 sseStatus === 'live'
@@ -1980,11 +1989,13 @@ export function App() {
                 }`}
               />
               <span className="hidden xl:inline font-bold tracking-[0.02em]">
-                {sseStatus === 'live'
-                  ? '实时同步'
-                  : sseStatus === 'reconnecting'
-                    ? '重连中'
-                    : '连接中'}
+                {IS_STATIC_DEMO
+                  ? '静态演示版'
+                  : sseStatus === 'live'
+                    ? '实时同步'
+                    : sseStatus === 'reconnecting'
+                      ? '重连中'
+                      : '连接中'}
               </span>
             </div>
           </div>

@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { OFFICIAL_BRAND_SPEC, OFFICIAL_STORE_PHONES } from '../data/officialBrandSpec';
 import { VI_PRESETS } from '../lib/adminLogic';
+import { resolveAssetUrl } from '../lib/assetUrl';
 import type { BrandThemeSpec, StoreId, StoreProfile } from '../types/admin';
 import { HeShiLiuSeal } from './HeShiLiuSeal';
 
@@ -152,13 +153,13 @@ export const StoresViView: React.FC<StoresViViewProps> = React.memo(({
       {/* Unified Editorial Header */}
       <div className="yb-card-elevated yb-paper-sheen relative overflow-hidden px-5 py-4 flex items-center justify-between gap-3">
         <img
-          src="/assets/cloud-arch-left.png"
+          src={resolveAssetUrl('/assets/cloud-arch-left.png')}
           alt=""
           decoding="async"
           className="pointer-events-none select-none absolute -left-3 -top-2 w-28 opacity-[0.14] mix-blend-multiply"
         />
         <img
-          src="/assets/cloud-arch-right.png"
+          src={resolveAssetUrl('/assets/cloud-arch-right.png')}
           alt=""
           decoding="async"
           className="pointer-events-none select-none absolute -right-3 -top-2 w-28 opacity-[0.14] mix-blend-multiply"
