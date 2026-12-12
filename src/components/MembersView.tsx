@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useDeferredValue, useMemo, useState } from 'react';
 import {
   Award,
   Coins,
@@ -74,6 +74,7 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
   onAssignPlan,
 }) => {
   const [query, setQuery] = useState('');
+  const deferredQuery = useDeferredValue(query);
   const [planFilter, setPlanFilter] = useState<'all' | 'active' | 'none'>('all');
   const [selectedId, setSelectedId] = useState<string | null>(members[0]?.id ?? null);
   const [actionTab, setActionTab] = useState<'recharge' | 'coupon' | 'points'>('recharge');
@@ -154,7 +155,7 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
   }, [scopedMembers]);
 
   const filteredMembers = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = deferredQuery.trim().toLowerCase();
     return scopedMembers.filter((m) => {
       if (planFilter === 'active' && !m.activePlan) return false;
       if (planFilter === 'none' && m.activePlan) return false;
@@ -165,7 +166,7 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
         m.cardNo.toLowerCase().includes(q)
       );
     });
-  }, [scopedMembers, planFilter, query]);
+  }, [scopedMembers, planFilter, deferredQuery]);
 
   const selectedMember =
     filteredMembers.find((m) => m.id === selectedId) ?? filteredMembers[0] ?? null;

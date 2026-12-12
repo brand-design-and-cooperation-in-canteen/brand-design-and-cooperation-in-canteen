@@ -37,6 +37,7 @@ export const MediaGalleryPickerModal: React.FC<MediaGalleryPickerModalProps> = (
 }) => {
   const [category, setCategory] = useState<'all' | MediaAssetCategory>('dish_studio');
   const [query, setQuery] = useState('');
+  const [visibleCount, setVisibleCount] = useState(24);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -128,15 +129,16 @@ export const MediaGalleryPickerModal: React.FC<MediaGalleryPickerModalProps> = (
               未找到匹配的官方素材，请换个关键词试试
             </div>
           ) : (
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3.5">
-              {filtered.map((item) => {
+            <>
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3.5">
+              {filtered.slice(0, visibleCount).map((item) => {
                 const selected = item.url === currentUrl || resolveAssetUrl(item.url) === currentUrl;
                 return (
                   <button
                     key={item.id}
                     type="button"
                     onClick={() => onSelect(item)}
-                    className={`group text-left rounded-[12px] overflow-hidden border transition-all bg-xuan-paper ${
+                    className={`group text-left rounded-[12px] overflow-hidden border transition-transform duration-150 bg-xuan-paper ${
                       selected
                         ? 'border-[var(--brand-primary)] ring-2 ring-[var(--brand-primary)]/25 shadow-md'
                         : 'border-xuan-border hover:border-gold hover:shadow-sm'
@@ -173,6 +175,18 @@ export const MediaGalleryPickerModal: React.FC<MediaGalleryPickerModalProps> = (
                 );
               })}
             </div>
+            {filtered.length > visibleCount && (
+              <div className="mt-4 text-center">
+                <button
+                  type="button"
+                  onClick={() => setVisibleCount((n) => n + 24)}
+                  className="craft-press px-5 py-2 rounded-full text-xs font-serif-sc font-bold bg-xuan-paper border border-xuan-hairline text-ink-variant hover:text-ink hover:border-gold"
+                >
+                  加载更多素材（已展示 {visibleCount}/{filtered.length}）
+                </button>
+              </div>
+            )}
+            </>
           )}
         </div>
       </div>
