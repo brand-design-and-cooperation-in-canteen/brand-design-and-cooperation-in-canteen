@@ -8,8 +8,6 @@
   const state = {
     session: (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random()).replace(/-/g, "").slice(0, 16),
     uploaded: new Map(),
-    job: null,
-    timer: 0,
     busy: false
   };
 
@@ -18,6 +16,7 @@
     watermark: document.querySelector("#renderWatermark"),
     subtitles: document.querySelector("#renderSubtitles"),
     button: document.querySelector("#renderBtn"),
+    batch: document.querySelector("#batchRender"),
     progress: document.querySelector("#renderProgress"),
     progressText: document.querySelector("#renderProgressText"),
     log: document.querySelector("#renderLog"),
@@ -57,6 +56,7 @@
       ? `${clips.length} 个片段 · 成片约 ${total.toFixed(1)} 秒`
       : "时间线为空：请先在剪辑台生成粗剪";
     els.button.disabled = !clips.length || state.busy;
+    els.batch.disabled = els.button.disabled;
   }
 
   document.addEventListener("yh:timeline-change", updateMeta);
@@ -85,14 +85,27 @@
     return data;
   }
 
-  async function startRender() {
+  const channels = [
+    ["抖音", "9:16", "到店尝尝，评论区说说你的感受"],
+    ["小红书", "4:5", "收藏这家店，下次一起去"],
+    ["视频号", "9:16", "转给想一起吃饭的人"],
+    ["门店电视", "16:9", "欢迎入席"],
+    ["菜单详情页", "1:1", "喜欢这道菜？加入点单"]
+  ];
+
+  async function startRender(batch) {
+    if (state.busy) return;
     const bridge = editor();
     if (!bridge) return toast("剪辑台尚未就绪");
     const clips = bridge.getTimeline();
     if (!clips.length) return toast("请先生成时间线");
+    if (clips.length > 32) return toast("时间线超过 32 段，请先精简");
+    const promotion = window.YH.promo.snapshot();
+    if (promotion.enabled && (!promotion.title || !promotion.store || !promotion.action))
+      return toast("请补全宣传菜名、门店和行动提示");
 
     state.busy = true;
-    els.button.disabled = true;
+    els.button.disabled = els.batch.disabled = true;
     els.button.textContent = "渲染中…";
     els.progress.style.width = "0%";
     els.progressText.textContent = "准备素材…";
@@ -100,6 +113,20 @@
     els.log.innerHTML = "";
 
     try {
+      const track = document.querySelector("#musicFile").files[0];
+      const music = track ? {asset: "music" + window.YH.utils.uid(),
+        gain: Number(document.querySelector("#musicGain").value),
+        duck: document.querySelector("#musicDuck").checked} : null;
+      const title = bridge.getProjectTitle();
+      const plans = batch ? channels : [[title, els.ratio.value, promotion.action]];
+      const payload = {
+        session: state.session, music,
+        motionPush: document.querySelector("#motionPush").checked,
+        watermark: els.watermark.value.trim(),
+        cleanSpeech: document.querySelector("#speechClean").checked,
+        clips: clips.map(clip => ({ asset: clip.assetId, start: clip.start, end: clip.end, focus: clip.focus })),
+        subtitles: els.subtitles.checked ? bridge.getSubtitles() : []
+      };
       const assets = bridge.getAssets();
       const byId = new Map(assets.map(asset => [asset.id, asset]));
       const needed = [...new Set(clips.map(clip => clip.assetId))];
@@ -109,82 +136,72 @@
         await upload(assetId, asset.file, asset.name);
       }
 
-      const payload = {
-        session: state.session,
-        ratio: els.ratio.value,
-        watermark: els.watermark.value.trim(),
-        cleanSpeech: document.querySelector("#speechClean").checked,
-        clips: clips.map(clip => ({ asset: clip.assetId, start: clip.start, end: clip.end })),
-        subtitles: els.subtitles.checked ? bridge.getSubtitles() : [],
-        title: bridge.getProjectTitle()
-      };
-
-      log(`提交渲染：${payload.clips.length} 段 · ${payload.ratio} · ${payload.subtitles.length} 条字幕`);
-      const response = await fetch("/api/render", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload)
-      });
-      const job = await response.json();
-      if (!response.ok) throw new Error(job.error || "渲染任务创建失败");
-      state.job = job;
-      log("渲染任务已创建：" + job.id);
-      poll();
+      if (music) {
+        const audio = await upload(music.asset, track, track.name);
+        if (!audio.hasAudio) throw new Error("配乐文件没有音轨");
+      }
+      let completed = 0;
+      for (const [name, ratio, action] of plans) {
+        try {
+          await renderOne({...payload, ratio, title: name,
+            promotion: promotion.enabled ? {...promotion, action} : null});
+          completed++;
+        } catch (error) {
+          log(`${name} 失败：${error.message}`);
+          if (!batch) throw error;
+        }
+      }
+      els.progressText.textContent = batch ? `完成 ${completed}/${plans.length} 版` : "渲染完成";
+      toast(els.progressText.textContent);
     } catch (error) {
       els.progressText.textContent = "渲染失败";
       log("失败：" + error.message);
       toast(error.message);
-      finish();
+    } finally {
+      els.button.textContent = "▶ 渲染成片 MP4";
+      state.busy = false;
+      updateMeta();
     }
   }
 
-  function poll() {
-    clearTimeout(state.timer);
-    state.timer = setTimeout(async () => {
-      try {
-        const response = await fetch(`/api/render/${state.job.id}`);
-        const job = await response.json();
-        if (!response.ok) throw new Error(job.error || "任务查询失败");
-        state.job = job;
-        els.progress.style.width = `${job.progress}%`;
-        els.progressText.textContent = job.status === "error"
-          ? "渲染失败"
-          : job.status === "done" ? "渲染完成" : `渲染中 ${job.progress}%`;
-        if (job.status === "done") {
-          log(`完成：${(job.bytes / 1024 / 1024).toFixed(1)}MB · ${job.duration} 秒`);
-          els.result.innerHTML = `
-            <div class="render-done">
-              <div><b>成片已生成</b><small>${job.duration} 秒 · ${(job.bytes / 1024 / 1024).toFixed(1)}MB</small></div>
-              <a class="button primary" href="${job.downloadUrl}" download>下载 MP4</a>
-              <a class="button ghost" href="${job.downloadUrl}" target="_blank" rel="noopener">在线预览</a>
-            </div>`;
-          finish();
-          toast("成片已生成，可下载");
-          return;
-        }
-        if (job.status === "error") {
-          log("失败：" + job.message);
-          els.progressText.textContent = "渲染失败：" + job.message;
-          toast("渲染失败：" + job.message);
-          finish();
-          return;
-        }
-        poll();
-      } catch (error) {
-        log("轮询失败：" + error.message);
-        els.progressText.textContent = "任务查询失败，可重试";
-        finish();
-      }
-    }, 700);
+  async function renderOne(payload) {
+    log(`提交渲染：${payload.title} · ${payload.ratio} · ${payload.clips.length} 段`);
+    const response = await fetch("/api/render", {
+      method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(payload)
+    });
+    let job = await response.json();
+    if (!response.ok) throw new Error(job.error || "任务创建失败");
+    while (job.status === "queued" || job.status === "running") {
+      els.progress.style.width = `${job.progress}%`;
+      els.progressText.textContent = `${payload.title} · ${job.progress}%`;
+      await new Promise(resolve => setTimeout(resolve, 700));
+      const result = await fetch(`/api/render/${job.id}`);
+      job = await result.json();
+      if (!result.ok) throw new Error(job.error || "任务查询失败");
+    }
+    if (job.status !== "done") throw new Error(job.message || "渲染失败");
+    els.progress.style.width = "100%";
+    const row = document.createElement("div");
+    row.className = "render-done";
+    const title = document.createElement("b");
+    title.textContent = `${payload.title} · ${payload.ratio} · ${job.duration} 秒`;
+    const link = document.createElement("a");
+    link.className = "button primary";
+    link.textContent = "下载 MP4";
+    link.href = job.downloadUrl;
+    link.download = `${payload.title}.mp4`;
+    const preview = document.createElement("a");
+    preview.className = "button ghost";
+    preview.href = job.downloadUrl;
+    preview.textContent = "在线预览";
+    preview.target = "_blank";
+    preview.rel = "noopener";
+    row.append(title, link, preview);
+    els.result.append(row);
   }
 
-  function finish() {
-    state.busy = false;
-    els.button.textContent = "▶ 渲染成片 MP4";
-    updateMeta();
-  }
-
-  els.button.addEventListener("click", startRender);
+  els.button.onclick = () => startRender(false);
+  els.batch.onclick = () => startRender(true);
   document.addEventListener("yh:timeline-change", () => {
     const brand = window.YH?.brand?.brand;
     if (brand && els.watermark && !els.watermark.value) els.watermark.value = brand.slogan || brand.name || "";

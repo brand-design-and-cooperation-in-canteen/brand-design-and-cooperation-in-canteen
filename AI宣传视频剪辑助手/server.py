@@ -75,6 +75,10 @@ class Handler(SafeHandler):
                     return self.send_json(200, offline_speech.transcribe_file(source, model))
             if path == "/api/analyze":
                 return self.post_analyze()
+            if path == "/api/interview":
+                body = self.read_json()
+                result = analyze_mod.interview_excerpts(body.get("text"), cloud=body.get("cloud") is True)
+                return self.send_json(200, result)
             if path == "/api/script":
                 return self.post_script()
             if path == "/api/menu":
