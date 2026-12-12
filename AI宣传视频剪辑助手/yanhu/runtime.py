@@ -36,9 +36,10 @@ def qwen_custom_voice(tools: Path) -> tuple[Path, Path, bool] | None:
     python = Path(interpreter or sys.executable)
     if not python.is_file() or (not interpreter and not importlib.util.find_spec("qwen_tts")):
         return None
-    if not all((root / name).is_file() for name in (
-        "model.safetensors", "speech_tokenizer/model.safetensors", "tokenizer_config.json",
-    )):
+    if not (root / "tokenizer_config.json").is_file():
+        return None
+    if not all((p / "model.safetensors").is_file() or (p / "model.safetensors.index.json").is_file()
+               for p in (root, root / "speech_tokenizer")):
         return None
     try:
         info = json.loads((root / "config.json").read_text(encoding="utf-8"))

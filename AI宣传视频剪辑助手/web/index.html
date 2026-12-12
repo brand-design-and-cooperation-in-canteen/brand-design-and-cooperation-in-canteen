@@ -74,6 +74,8 @@
               <label>旁白音量<input id="adSpeechLevel" type="range" min="0" max="150" value="100"></label>
               <div class="ad-tools"><button class="button ghost" id="adVoiceBtn">导入旁白</button><input type="file" id="adVoice" accept="audio/*" hidden><button class="button dark" id="adRecord">录制旁白</button><button class="button ghost" id="adClearVoice" hidden>移除旁白</button><small id="adVoiceInfo">15 秒内</small></div>
               <section id="adMonitor" hidden aria-label="人声复听">
+                <div class="ad-tools"><label>片尾 <select id="adTiming"><option value="auto">跟随口播</option><option value="fixed">固定分镜</option><option value="keep">保留留白</option><option value="mute">静音门店版</option></select></label><output id="adTail" aria-live="polite"></output></div>
+                <div class="ad-tools"><button class="button ghost" id="adTailPlay">复听片尾</button><button class="button ghost" id="adGreetingBtn">补入现场招呼</button><input id="adGreeting" type="file" accept="audio/*" hidden><button class="button ghost" id="adRemoveGreeting" hidden>移除招呼</button></div>
                 <div class="ad-tools"><label>成片人声 <select id="adTake"><option value="raw">原声</option><option value="clean">轻降噪</option></select></label><output id="adLevels"></output></div>
                 <canvas id="adWave" width="1200" height="144" aria-label="旁白波形，拖选复听范围"></canvas>
                 <div class="ad-tools"><input id="adStart" type="range" min="0" max="13" step="0.01" value="0" aria-label="两秒复听起点"><output id="adRange"></output><button class="button ghost" id="adMark">标记杂音</button></div>
@@ -90,8 +92,9 @@
                 </div>
                 <input id="adStyle" aria-label="语气指令" hidden maxlength="100" value="像跟朋友聊起一家熟悉的小店，语气温暖自然。">
                 <textarea id="adParagraph" aria-label="整段旁白" maxlength="96" rows="4" placeholder="写下 15 秒内能说完的一段话"></textarea>
+                <div class="ad-tools"><button class="button ghost" id="adInvite">补写到店邀请</button><small id="adDraftState" role="status"></small></div>
                 <div id="adScript" hidden></div>
-                <div class="ad-tools"><button class="button primary" id="adSpeak" disabled>生成并试听</button><small id="adEngine"></small></div>
+                <div class="ad-tools"><button class="button primary" id="adSpeak" disabled>生成并试听</button><button class="button ghost" id="adResample" hidden>重新采样</button><small id="adEngine"></small></div>
               </details>
             </fieldset>
             <div class="ad-tools" id="adRecording" hidden><strong id="adTimer"></strong><button class="button primary" id="adStop">结束录音</button><button class="button ghost" id="adDiscard">放弃录音</button></div>

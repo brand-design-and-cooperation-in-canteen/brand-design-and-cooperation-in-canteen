@@ -12,7 +12,7 @@
   const layer = incoming.getContext("2d");
   const names = {table: "桌边上菜", door: "木门与光影", kitchen: "筷尖特写", store: "温江门头", pork: "红烧肉", garden: "院落入口"};
   const scripts = {
-    origin: "何世榴刚开店时，三十平米的小店里只摆了三张桌子。十三年过去了，她开了三家店。这个周末，来温江尝尝自贡菜吧。",
+    origin: "何世榴最早那家店，三十平米，摆了三张桌子。十三年，开到了三家店。这个周末，带爸妈来温江，吃顿自贡菜吧。",
     gather: "小时候，每次吃红烧肉，妈妈总把第一块夹到我碗里。今天我请妈妈来何世榴吃饭，这第一块，换我夹给她。"
   };
   const reels = {
@@ -245,6 +245,7 @@
 
   async function mix(musicOnly = false) {
     const audio = new OfflineAudioContext(1, duration * rate, rate);
+    if (activeTake && timing.value === "mute") return audio.startRendering();
     const take = voice;
     const level = Number($("#adVolume").value) / 100;
     const speechLevel = Number($("#adSpeechLevel").value) / 100;
@@ -257,6 +258,12 @@
       gain.connect(audio.destination);
       narration.connect(gain);
       narration.start();
+      if (activeTake.greeting) {
+        const greeting = audio.createBufferSource();
+        greeting.buffer = activeTake.greeting;
+        greeting.connect(gain);
+        greeting.start(activeTake.greetingAt);
+      }
     }
     const mixed = await audio.startRendering();
     const data = mixed.getChannelData(0);
@@ -327,7 +334,7 @@
     length.disabled = scene.transition === "cut";
     seek(scene.start + .55);
   };
-  $("#adSettings").onfocusin = stop;
+  $("#adSettings").onfocusin = () => { if (!speechJob) stop(); };
   $("#adSettings").oninput = event => {
     if (scenes[index].quote && ["adTitle", "adLine"].includes(event.target.id)) {
       delete scenes[index].quote;
@@ -443,17 +450,76 @@
   const provider = $("#adProvider"), style = $("#adStyle"), engineInfo = $("#adEngine");
   const localSpeakers = [...speaker.options];
   let engines = {};
-  const audition = window.YH.audition({stop, mix, rate, duration, select: buffer => { voice = buffer; }});
-  let recording, activeTake, previousTake;
+  const timing = $("#adTiming"), tail = $("#adTail");
+  const audition = window.YH.audition({stop, mix, rate, duration, select: buffer => {
+    voice = buffer;
+    syncTiming();
+  }});
+  let recording, activeTake, previousTake, speechJob;
+  function syncTiming() {
+    if (!scenes) return;
+    const muted = timing.value === "mute";
+    const end = voice ? audition.lastActive(voice) : 0;
+    const greeting = activeTake?.greeting;
+    const finalSound = greeting ? activeTake.greetingAt + audition.lastActive(greeting) : end;
+    const gap = duration - finalSound;
+    const fixed = reels[activePreset].map(row => row[0]);
+    const follow = end > 0 && timing.value === "auto" && activeTake?.script?.mode !== "shots";
+    const closing = Math.min(12.7, Math.max(8, finalSound - 1.8));
+    const invitation = greeting ? Math.min(closing - 1.2, Math.max(6.5, end)) : closing * .78;
+    const starts = follow ? [0, invitation * .31, invitation * .65, invitation, closing] : fixed;
+    scenes.forEach((scene, i) => { scene.start = Math.round(starts[i] * 10) / 10; });
+    $("#adScript").querySelectorAll("label").forEach((label, i) => { label.firstChild.textContent = `${scenes[i].start} s`; });
+    tail.dataset.warning = String(gap > 2 && !muted && timing.value !== "keep");
+    tail.textContent = muted ? "导出静音版" : `人声至 ${finalSound.toFixed(2)} 秒 · 余 ${gap.toFixed(2)} 秒 · 落版 ${scenes[4].start} 秒`;
+    $("#adGreetingBtn").hidden = muted || !!greeting || !voice || voice.duration > 14.4;
+    $("#adRemoveGreeting").hidden = !greeting;
+    cachedFilm = null;
+    thumbnails();
+    seek(time);
+  }
+  timing.onchange = () => { stop(); activeTake.timing = timing.value; syncTiming(); };
+  $("#adTailPlay").onclick = () => { stop(); seek(Math.max(0, scenes[3].start - .7)); play.onclick(); };
+  $("#adGreetingBtn").onclick = () => $("#adGreeting").click();
+  $("#adGreeting").onchange = async event => {
+    const file = event.target.files[0], item = activeTake;
+    event.target.value = "";
+    if (!file || !item) return;
+    try {
+      if (file.size > 16 * 1024 * 1024) throw new Error("现场招呼文件上限 16 MB");
+      const audio = new OfflineAudioContext(1, rate, rate);
+      const clip = await audio.decodeAudioData(await file.arrayBuffer());
+      if (activeTake !== item || exporting) return;
+      const earliest = voice.duration + .12;
+      if (earliest + clip.duration > duration) throw new Error(`招呼过长，最多可补 ${(duration - earliest).toFixed(1)} 秒`);
+      item.greetingAt = Math.max(earliest, duration - .5 - clip.duration);
+      item.greeting = clip;
+      status.textContent = `招呼从 ${item.greetingAt.toFixed(1)} 秒开始`;
+      syncTiming();
+    } catch (error) { status.textContent = error.message; }
+  };
+  $("#adRemoveGreeting").onclick = () => { delete activeTake.greeting; syncTiming(); };
+  $("#adInvite").onclick = () => {
+    const place = $("#adLocation").value.split(/[·、，]/)[0].trim() || "店里";
+    const text = paragraph.value.trim();
+    if (/周末|带爸妈|带家人|约上|来尝|来吃/.test(text)) return status.textContent = "稿中已有邀请，请直接修改结尾";
+    const next = text + (text && !/[。！？]$/.test(text) ? "。" : "") + `这个周末，带家人来${place}，吃顿自贡菜吧。`;
+    if (next.length > paragraph.maxLength) return status.textContent = "请精简前文，给邀请留些时间";
+    paragraph.value = next;
+    invalidateVoice();
+    paragraph.focus();
+  };
   function scriptState() {
     return {text: paragraph.value, lines: scenes.map(s => s.words), mode: reading.value,
       speaker: speaker.value, speed: speed.value, engine: provider.value, style: style.value};
   }
   function showTake(item) {
     activeTake = item;
+    timing.value = item?.timing || "auto";
     audition.show(item);
     clearVoice.hidden = !item;
     voiceInfo.textContent = item ? `${item.label} · ${voice.duration.toFixed(1)}s` : "15 秒内";
+    $("#adDraftState").textContent = item?.script ? "已生成" : previousTake?.script ? "稿件已修改，待生成" : "";
     $("#adHistory").hidden = !previousTake;
     if (previousTake) {
       const copy = state => state.mode === "flow" ? state.text : state.lines.join(" / ");
@@ -463,6 +529,7 @@
     }
   }
   function invalidateVoice() {
+    if (speechJob) cancelSpeech();
     if (activeTake?.script) previousTake = activeTake;
     showTake(activeTake?.script ? null : activeTake);
   }
@@ -523,6 +590,7 @@
     const local = provider.value === "kokoro";
     reading.hidden = speed.hidden = !local;
     style.hidden = !engine?.style;
+    $("#adResample").hidden = provider.value !== "qwen";
     if (local) {
       speaker.replaceChildren(...localSpeakers);
       speaker.value = activePreset === "gather" ? "31" : "68";
@@ -546,31 +614,67 @@
   speaker.onchange = speed.onchange = paragraph.oninput = invalidateVoice;
   function syncReading() {
     paragraph.hidden = reading.value !== "flow";
+    $("#adInvite").hidden = paragraph.hidden;
     $("#adScript").hidden = !paragraph.hidden;
   }
   reading.onchange = () => { syncReading(); invalidateVoice(); };
-  speak.onclick = async () => {
+  function cancelSpeech() {
+    const job = speechJob;
+    if (!job) return;
+    speechJob = null;
+    revision++;
+    job.controller.abort();
+    busy(false);
+    status.textContent = "已取消配音";
+    if (job.engine === "qwen") {
+      fetch("/api/studio/voice/cancel", {method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({jobId: job.id})}).catch(() => {});
+    }
+  }
+  async function generateVoice(regenerate) {
+    if (speechJob || recording || exporting) return;
     const engine = provider.value;
     if (engine === "api" && !confirm("将本段朗读稿发给已配置的语音 API 合成？")) return;
     stop();
     const id = revision;
+    const job = {engine, id: crypto.randomUUID?.() || window.YH.utils.uid() + window.YH.utils.uid(), controller: new AbortController()};
+    speechJob = job;
     busy(true);
-    $("#adCancel").hidden = true;
+    if (reading.value === "flow") {
+      $("#adSettings").disabled = false;
+      for (const input of $("#adSettings").querySelectorAll("input,select,button,textarea")) {
+        if (input === paragraph || input.disabled) continue;
+        input.disabled = true;
+        input.dataset.voiceBusy = "1";
+      }
+    }
+    $("#adCancel").textContent = "取消配音";
     const continuous = reading.value === "flow";
     const script = continuous ? {text: paragraph.value} : {lines: scenes.map(s => s.words)};
-    const voiceRequest = {engine, preset: activePreset, raw: true, speed: Number(speed.value), ...script,
+    const voiceRequest = {engine, jobId: job.id, regenerate, preset: activePreset, raw: true, speed: Number(speed.value), ...script,
       speaker: engine === "kokoro" ? Number(speaker.value) : speaker.value};
     if (!style.hidden) voiceRequest.style = style.value;
     status.textContent = engine === "qwen" ? "正在本机加载 Qwen 并生成旁白，可能需要几分钟…" : "正在生成旁白…";
     try {
-      const response = await fetch("/api/studio/voice", {method: "POST", headers: {"Content-Type": "application/json"},
+      const response = await fetch("/api/studio/voice", {method: "POST", signal: job.controller.signal, headers: {"Content-Type": "application/json"},
         body: JSON.stringify(voiceRequest)});
       if (!response.ok) throw new Error((await response.json()).error || "配音失败");
-      await loadVoice(await response.blob(), speaker.selectedOptions[0].text, id, true);
+      const info = JSON.parse(response.headers.get("X-Voice-Info") || "{}");
+      const blob = await response.blob();
+      if (speechJob !== job || id !== revision) return;
+      const details = info.device === "cuda:0" ? `GPU · 峰值 ${info.peakMiB} MiB` :
+        info.reason === "low-memory" ? "CPU · 空闲显存不足" : "CPU";
+      const label = speaker.selectedOptions[0].text + (info.device ? ` · ${info.cached ? "缓存" : details}` : "");
+      await loadVoice(blob, label, id, true);
       if (id === revision) { seek(0); await play.onclick(); }
-    } catch (error) { status.textContent = error.message; }
-    finally { busy(false); }
-  };
+    } catch (error) {
+      if (speechJob === job) status.textContent = error.message;
+    } finally {
+      if (speechJob === job) { speechJob = null; busy(false); }
+    }
+  }
+  speak.onclick = () => generateVoice(false);
+  $("#adResample").onclick = () => generateVoice(true);
 
   record.disabled = !(navigator.mediaDevices?.getUserMedia && window.MediaRecorder);
   record.onclick = async () => {
@@ -651,12 +755,19 @@
     }, "image/jpeg", .86));
   }
   function busy(value) {
+    if (!value) {
+      for (const input of $("#adSettings").querySelectorAll("[data-voice-busy]")) {
+        input.disabled = false;
+        delete input.dataset.voiceBusy;
+      }
+    }
     for (const control of [preset, play, timeline, $("#adSettings"), $("#adExport"), $("#adInsert"),
       $("#adCover"), $("#newProjectBtn"), $("#promoAd"), ...strip.children]) control.disabled = value;
     $("#adCancel").hidden = !value;
+    $("#adCancel").textContent = "取消";
   }
   function filmKey() {
-    return JSON.stringify([activePreset, $("#adLocation").value, $("#adCredit").value, $("#adVolume").value,
+    return JSON.stringify([activePreset, timing.value, $("#adLocation").value, $("#adCredit").value, $("#adVolume").value,
       $("#adSpeechLevel").value, scenes.map(s => [s.key, s.title, s.line, s.motion, s.x, s.y, s.transition, s.length])]);
   }
   function deliver(blob, insert) {
@@ -689,6 +800,12 @@
     busy(true);
     try {
       const audio = await mix();
+      const gap = duration - audition.lastActive(audio);
+      if (voice && timing.value !== "mute" && timing.value !== "keep" && gap > 2 &&
+          !confirm(`片尾约 ${gap.toFixed(1)} 秒低电平，保留留白继续导出？`)) {
+        status.textContent = "可补入现场招呼或调整旁白后再导出";
+        return;
+      }
       const pcm = new Int16Array(audio.length);
       audio.getChannelData(0).forEach((v, i) => pcm[i] = Math.round(Math.max(-1, Math.min(v, 1)) * 32767));
       const parts = [pcm];
@@ -719,7 +836,7 @@
   }
   $("#adExport").onclick = () => exportFilm(false);
   $("#adInsert").onclick = () => exportFilm(true);
-  $("#adCancel").onclick = () => exporting?.abort();
+  $("#adCancel").onclick = () => speechJob ? cancelSpeech() : exporting?.abort();
   $("#adCover").onclick = async () => {
     window.YH.founder.recheck();
     stop();

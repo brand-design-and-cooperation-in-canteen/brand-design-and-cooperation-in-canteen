@@ -21,7 +21,9 @@ from . import config, llm, media, runtime
 
 _engine = None
 _slot = threading.Lock()
-_takes: dict[bytes, bytes] = {}
+_takes: dict[bytes, tuple[bytes, dict]] = {}
+_jobs: dict[str, Path] = {}
+_jobs_lock = threading.Lock()
 _rate = 24000
 _api_model = os.getenv("YANHU_SPEECH_MODEL", "").strip()
 _api_voice = os.getenv("YANHU_SPEECH_VOICE", "").strip()
@@ -79,7 +81,16 @@ def _remote_voice(text: str, output: Path) -> None:
     output.write_bytes(data)
 
 
-def _external(payload: dict, engine: str, text: str) -> bytes:
+def cancel(job_id: str) -> bool:
+    with _jobs_lock:
+        path = _jobs.get(job_id) if isinstance(job_id, str) else None
+        if not path:
+            return False
+        path.touch()
+        return True
+
+
+def _external(payload: dict, engine: str, text: str, metrics: dict) -> bytes:
     spec = capabilities().get(engine)
     speaker = payload.get("speaker")
     style = payload.get("style", "")
@@ -99,22 +110,43 @@ def _external(payload: dict, engine: str, text: str) -> bytes:
                 raise media.MediaError("请检查 Qwen 模型目录和独立环境")
             root, python, _ = runtime_info
             job = json.dumps({"text": text, "style": style, "speaker": speaker}).encode()
-            files = ("config.json", "model.safetensors", "speech_tokenizer/model.safetensors", "generation_config.json")
-            version = [(root / f).stat().st_mtime_ns for f in files if (root / f).is_file()]
+            files = [f for folder in (root, root / "speech_tokenizer") for f in folder.iterdir()
+                     if f.suffix in {".json", ".safetensors", ".txt"}]
+            version = [(str(f), f.stat().st_mtime_ns) for f in sorted(files)]
             key = hashlib.sha256(job + json.dumps(version).encode()).digest()
-            if key in _takes:
-                return _takes[key]
+            if key in _takes and payload.get("regenerate") is not True:
+                data, info = _takes.pop(key)
+                _takes[key] = (data, info)
+                metrics.update(info, cached=True)
+                return data
+            job_id = payload.get("jobId", "")
+            if not isinstance(job_id, str) or len(job_id) > 64:
+                raise media.MediaError("无效的配音任务编号")
+            cancelled = path.with_suffix(".cancel")
+            if job_id:
+                with _jobs_lock:
+                    _jobs[job_id] = cancelled
             try:
                 subprocess.run([str(python), "-B", "-X", "utf8", str(Path(__file__).with_name("qwen_voice.py")),
                                 str(root), str(path)], input=job, capture_output=True, check=True, timeout=420)
             except subprocess.TimeoutExpired as exc:
                 raise media.MediaError("Qwen 配音超时，请缩短文案或换用轻量音色") from exc
             except subprocess.CalledProcessError as exc:
+                if cancelled.exists():
+                    raise media.MediaError("已取消配音") from exc
+                if b"1455" in exc.stderr:
+                    raise media.MediaError("Windows 可用虚拟内存不足，请使用分片模型或换用 Kokoro") from exc
                 if b"out of memory" in exc.stderr.lower() or b"MemoryError" in exc.stderr:
                     raise media.MediaError("内存不足，请释放内存或换用 Kokoro") from exc
                 raise media.MediaError(f"Qwen 推理进程退出（{exc.returncode}），请检查独立环境和模型文件") from exc
             except OSError as exc:
                 raise media.MediaError("Qwen 推理失败，请检查独立环境、模型和可用内存") from exc
+            finally:
+                with _jobs_lock:
+                    _jobs.pop(job_id, None)
+            if cancelled.exists():
+                raise media.MediaError("已取消配音")
+            metrics.update(json.loads(path.with_suffix(".json").read_text(encoding="utf-8")))
             with wave.open(str(path), "rb") as result:
                 if result.getparams()[:3] != (1, 2, _rate):
                     raise media.MediaError("Qwen 输出格式不匹配")
@@ -124,9 +156,10 @@ def _external(payload: dict, engine: str, text: str) -> bytes:
     if len(data) > 30 * _rate:
         raise media.MediaError("口播超过 15 秒，请精简后重试")
     if engine == "qwen":
+        _takes.pop(key, None)
         if len(_takes) == 2:
             _takes.pop(next(iter(_takes)))
-        _takes[key] = data
+        _takes[key] = (data, metrics.copy())
     return data
 
 
@@ -243,7 +276,7 @@ def _clean(samples: list[float]) -> bytes:
     return pcm.tobytes()
 
 
-def synthesize(payload: dict) -> bytes:
+def synthesize(payload: dict, metrics: dict | None = None) -> bytes:
     global _engine
     engine = payload.get("engine", "kokoro")
     if engine not in ("kokoro", "qwen", "api"):
@@ -284,7 +317,7 @@ def synthesize(payload: dict) -> bytes:
             limit = boundaries[i + 1] - boundaries[i] - .2
             text = spoken_text(text)
             if engine != "kokoro":
-                pcm = _external(payload, engine, text)
+                pcm = _external(payload, engine, text, metrics if metrics is not None else {})
                 break
             audio = _engine.generate(text, sid=speaker, speed=speed)
             samples = audio.samples

@@ -514,6 +514,10 @@ h1 { margin: 7px 0 0; font-family: STKaiti, KaiTi, serif; font-size: clamp(23px,
 #adScript:not([hidden]) { margin-block: 12px; display: grid; gap: 6px; }
 #adScript label { display: grid; grid-template-columns: 52px minmax(0,1fr); align-items: center; }
 #adMonitor { grid-column: 1/-1; min-width: 0; padding: 12px 0; border-block: 1px solid var(--line); color: var(--ink-soft); font-size: 13px; }
+#adMonitor > .ad-tools + .ad-tools { margin-top: 8px; }
+#adTail { flex: 1 1 180px; line-height: 1.6; }
+#adTail[data-warning=true] { color: var(--red-dark); font-weight: 600; }
+#adDubbing #adParagraph + .ad-tools { margin-bottom: 12px; }
 #adWave { display: block; width: 100%; height: 82px; margin: 10px 0; cursor: crosshair; touch-action: none; background: #232b2a; }
 #adStart { flex: 1; min-width: 68px; }
 #adRange, #adLevels { font-variant-numeric: tabular-nums; font-size: 12px; }

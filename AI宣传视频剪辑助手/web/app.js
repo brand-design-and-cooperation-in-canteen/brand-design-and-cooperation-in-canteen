@@ -296,12 +296,17 @@
     const select = document.createElement("button");
     select.className = "button dark";
     select.textContent = "选作采访";
+    select.disabled = (cue.parts || [cue]).some(c => window.YH.director.speakerOf(c) === "提问者");
     select.onclick = () => {
       const text = cue.text.trim();
       if (!text || text.length > 60 || cue.end - cue.start > 14 || cue.end - cue.start < .1 ||
           cue.start < 0 || !(asset.duration >= cue.end)) return toast("请选择 14 秒、60 字以内的有效原声");
       els.previewVideo.pause();
-      const parts = (cue.parts || [cue]).map(({start, end, text}) => ({start, end, text: text.trim()}));
+      const parts = (cue.parts || [cue]).map(c => ({start: c.start, end: c.end, text: c.text.trim(),
+        speaker: window.YH.director.speakerOf(c)}));
+      if (parts.some(c => c.speaker === "提问者")) return toast("请先核对说话人");
+      if ((parts.some(c => c.speaker === "待核对") || /没|不|并非|其实|更正|说错|只有|才是|应该是/.test(text)) &&
+          !confirm("请复听完整问答，核对说话人、否定词和更正内容。确认这是主理人的完整表达？")) return;
       window.YH.founder.selectInterview({assetId: asset.id, name: asset.name, start: cue.start, end: cue.end, text, parts});
     };
     return [context, select];
@@ -361,7 +366,18 @@
       add.className = "button ghost";
       add.textContent = "加入粗剪";
       add.onclick = () => addSpeech(asset, segment);
-      row.append(time, input, listen, ...interviewActions(asset, segment), add);
+      const role = document.createElement("select");
+      role.setAttribute("aria-label", `说话人 ${time.textContent}`);
+      role.replaceChildren(new Option(`推测 · ${window.YH.director.speakerOf({...segment, speakerRole: ""})}`, ""),
+        ...["提问者", "回答者", "待核对"].map(value => new Option(value, value)));
+      role.value = segment.speakerRole || "";
+      role.onchange = () => {
+        window.YH.founder.sourceChanged(asset.id, segment);
+        segment.speakerRole = role.value;
+        asset.offlineTranscript = transcript;
+        showSpeechLines();
+      };
+      row.append(time, role, input, listen, ...interviewActions(asset, segment), add);
       lines.append(row);
     }
   }

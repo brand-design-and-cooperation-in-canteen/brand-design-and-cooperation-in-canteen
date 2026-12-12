@@ -4,6 +4,19 @@ window.YH.audition = function ({stop, mix, select, rate, duration}) {
   const take = $("#adTake"), listen = $("#adListen"), loop = $("#adLoop"), slider = $("#adStart");
   let current, player, audio, token = 0, anchor;
 
+  function lastActive(buffer) {
+    const data = buffer.getChannelData(0);
+    const block = Math.round(rate * .02);
+    const floor = 10 ** (-44 / 10);
+    for (let i = Math.floor((data.length - 1) / block) * block; i >= 0; i -= block) {
+      const end = Math.min(i + block, data.length);
+      let energy = 0;
+      for (let n = i; n < end; n++) energy += data[n] ** 2;
+      if (energy > floor * (end - i)) return end / rate;
+    }
+    return 0;
+  }
+
   async function prepare(decoded) {
     const count = Math.min(decoded.length, duration * rate);
     const raw = new AudioBuffer({length: count, sampleRate: rate, numberOfChannels: 1});
@@ -57,6 +70,7 @@ window.YH.audition = function ({stop, mix, select, rate, duration}) {
       context.fillRect(x, (height - h) / 2, 2, h);
     }
     context.fillStyle = "#ffb968";
+    context.fillRect(Math.min(width - 3, lastActive(current[take.value]) * scale), 0, 3, height);
     for (const mark of marks) context.fillRect(mark.start * scale, 0, (mark.end - mark.start) * scale, 6);
     slider.max = Math.max(0, raw.duration - .1);
     slider.value = start;
@@ -142,5 +156,5 @@ window.YH.audition = function ({stop, mix, select, rate, duration}) {
     markers();
     draw();
   }
-  return {show, prepare, halt};
+  return {show, prepare, halt, lastActive};
 };
