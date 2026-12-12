@@ -377,7 +377,7 @@ export const ContentCollabView: React.FC<ContentCollabViewProps> = React.memo(({
                         key={idx}
                         type="button"
                         onClick={() => setSpokenInput(sample)}
-                        className="craft-press group text-left text-xs text-[#594D40] hover:text-lacquer bg-xuan/85 hover:bg-[#F3EBD9] border border-xuan-border hover:border-gold/60 rounded-[8px] px-3 py-2 flex items-start justify-between gap-2 transition-colors"
+                        className="craft-press group text-left text-xs text-[#594D40] hover:text-lacquer bg-xuan/80 hover:bg-[#F3EBD9] border border-xuan-border hover:border-gold/50 rounded-[8px] px-3 py-2 flex items-start justify-between gap-2 transition-colors"
                       >
                         <span className="leading-relaxed">{sample}</span>
                         <ArrowRight
@@ -392,7 +392,7 @@ export const ContentCollabView: React.FC<ContentCollabViewProps> = React.memo(({
                 {signageError && (
                   <p
                     role="alert"
-                    className="px-3 py-2 rounded-[8px] bg-[#FDECEB] border border-vermilion/30 text-xs text-[var(--status-danger)] font-medium"
+                    className="px-3 py-2 rounded-[8px] bg-[#FDECEB] border border-vermilion/25 text-xs text-[var(--status-danger)] font-medium"
                   >
                     {signageError}
                   </p>
@@ -474,7 +474,7 @@ export const ContentCollabView: React.FC<ContentCollabViewProps> = React.memo(({
             {activeBoard ? (
               <div>
                 {/* Obsidian-Lacquer Live Telemetry Header */}
-                <div className="yb-card-lacquer rounded-none border-0 border-b border-gold/35 px-5 py-3.5 flex flex-wrap items-center justify-between gap-2">
+                <div className="yb-card-lacquer rounded-none border-0 border-b border-gold/25 px-5 py-3.5 flex flex-wrap items-center justify-between gap-2">
                   <div className="inline-flex items-center gap-2 text-xs text-[#E5DBCC]">
                     <Monitor className="w-3.5 h-3.5 text-gold-soft" strokeWidth={1.8} />
                     <span className="font-serif-sc tracking-[0.04em]">
@@ -486,7 +486,7 @@ export const ContentCollabView: React.FC<ContentCollabViewProps> = React.memo(({
                     <div
                       role="group"
                       aria-label="水牌版式风格"
-                      className="inline-flex items-center gap-0.5 rounded-full bg-black/45 border border-gold-soft/30 p-0.5 text-[11px]"
+                      className="inline-flex items-center gap-0.5 rounded-full bg-black/50 border border-gold-soft/25 p-0.5 text-[11px]"
                     >
                       <button
                         type="button"
@@ -494,8 +494,8 @@ export const ContentCollabView: React.FC<ContentCollabViewProps> = React.memo(({
                         onClick={() => setPlacardTheme('xuan')}
                         className={`px-2.5 py-0.5 rounded-full font-serif-sc transition-colors ${
                           placardTheme === 'xuan'
-                            ? 'bg-[#F7F3EB] text-lacquer font-bold shadow-xs'
-                            : 'bg-transparent text-[#B6A896] hover:text-white'
+                            ? 'bg-xuan text-lacquer font-bold shadow-xs'
+                            : 'bg-transparent text-on-lacquer-faint hover:text-white'
                         }`}
                       >
                         宣纸雅集
@@ -506,8 +506,8 @@ export const ContentCollabView: React.FC<ContentCollabViewProps> = React.memo(({
                         onClick={() => setPlacardTheme('black-gold')}
                         className={`px-2.5 py-0.5 rounded-full font-serif-sc transition-colors ${
                           placardTheme === 'black-gold'
-                            ? 'bg-[#D1AB66] text-[#010101] font-bold shadow-xs'
-                            : 'bg-transparent text-[#B6A896] hover:text-white'
+                            ? 'bg-gold-soft text-lacquer-deep font-bold shadow-xs'
+                            : 'bg-transparent text-on-lacquer-faint hover:text-white'
                         }`}
                       >
                         黑金精装
@@ -516,8 +516,8 @@ export const ContentCollabView: React.FC<ContentCollabViewProps> = React.memo(({
                     <span
                       className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium ${
                         activeBoard.activeOnScreen
-                          ? 'bg-jade/20 text-[#9FE2C0] border border-jade/45'
-                          : 'bg-white/10 text-on-lacquer-faint border border-white/15'
+                          ? 'bg-jade/25 text-jade-bright border border-jade/50'
+                          : 'bg-white/10 text-on-lacquer-faint border border-white/10'
                       }`}
                     >
                       {activeBoard.activeOnScreen && (
@@ -525,7 +525,7 @@ export const ContentCollabView: React.FC<ContentCollabViewProps> = React.memo(({
                       )}
                       {activeBoard.activeOnScreen ? '正在门店屏幕展示' : '暂未投放'}
                     </span>
-                    <span className="yb-badge-ai !text-gold-soft !border-gold-soft/35 !bg-gold-soft/10">
+                    <span className="yb-badge-ai !text-gold-soft !border-gold-soft/25 !bg-gold-soft/10">
                       AI 辅助排版 · 人工核验后投放
                     </span>
                   </div>
@@ -534,28 +534,28 @@ export const ContentCollabView: React.FC<ContentCollabViewProps> = React.memo(({
                 {placardTheme === 'black-gold' ? (
                   /* Official He Shi Liu Print Menu Black-Gold Banquet Placard (PDF P2–P27 style) */
                   <div className="p-4 sm:p-6 bg-[#0B0A09]">
-                    <div className="relative rounded-[12px] border border-[#8C7240]/60 bg-[#010101] p-1.5 shadow-[0_18px_40px_-14px_rgba(0,0,0,0.75)]">
-                      <div className="relative overflow-hidden rounded-[8px] border border-[#8C7240]/30 p-5 sm:p-7 space-y-5 text-[#FAF7F2]">
+                    <div className="relative rounded-[12px] border border-gold-deep/50 bg-lacquer-deep p-1.5 shadow-[0_18px_40px_-14px_rgba(0,0,0,0.75)]">
+                      <div className="relative overflow-hidden rounded-[8px] border border-gold-deep/25 p-5 sm:p-7 space-y-5 text-on-lacquer">
                         {/* Antique-Gold Corner L-Brackets */}
-                        <span aria-hidden="true" className="pointer-events-none absolute top-2.5 left-2.5 w-3.5 h-3.5 border-t-2 border-l-2 border-[#D1AB66]/75" />
-                        <span aria-hidden="true" className="pointer-events-none absolute top-2.5 right-2.5 w-3.5 h-3.5 border-t-2 border-r-2 border-[#D1AB66]/75" />
-                        <span aria-hidden="true" className="pointer-events-none absolute bottom-2.5 left-2.5 w-3.5 h-3.5 border-b-2 border-l-2 border-[#D1AB66]/75" />
-                        <span aria-hidden="true" className="pointer-events-none absolute bottom-2.5 right-2.5 w-3.5 h-3.5 border-b-2 border-r-2 border-[#D1AB66]/75" />
+                        <span aria-hidden="true" className="pointer-events-none absolute top-2.5 left-2.5 w-3.5 h-3.5 border-t-2 border-l-2 border-gold-soft/80" />
+                        <span aria-hidden="true" className="pointer-events-none absolute top-2.5 right-2.5 w-3.5 h-3.5 border-t-2 border-r-2 border-gold-soft/80" />
+                        <span aria-hidden="true" className="pointer-events-none absolute bottom-2.5 left-2.5 w-3.5 h-3.5 border-b-2 border-l-2 border-gold-soft/80" />
+                        <span aria-hidden="true" className="pointer-events-none absolute bottom-2.5 right-2.5 w-3.5 h-3.5 border-b-2 border-r-2 border-gold-soft/80" />
 
                         {/* Official PDF Category Header: ChefHat + Serif EN + Solid Bronze Tag + Crimson Seal */}
                         <div className="relative z-10 flex items-center justify-between gap-3">
                           <div className="flex flex-wrap items-center gap-2">
-                            <ChefHat className="w-4 h-4 text-[#D1AB66] shrink-0" strokeWidth={1.7} />
-                            <span className="font-serif-sc text-xs tracking-[0.06em] text-[#D1AB66]">
+                            <ChefHat className="w-4 h-4 text-gold-soft shrink-0" strokeWidth={1.7} />
+                            <span className="font-serif-sc text-xs tracking-[0.06em] text-gold-soft">
                               {getSignageEnglishCategory(activeBoard.tone)}
                             </span>
-                            <span className="px-2 py-0.5 rounded-[3px] bg-[#7A5E2E] text-white font-serif-sc text-[11px] font-bold tracking-[0.06em]">
+                            <span className="px-2 py-0.5 rounded-[3px] bg-gold-deep text-white font-serif-sc text-[11px] font-bold tracking-[0.06em]">
                               {activeBoard.tone}
                             </span>
                           </div>
                           <div className="inline-flex items-center gap-1.5 shrink-0">
                             <HeShiLiuSeal className="w-7 h-7" color="#EB1D25" />
-                            <span className="font-serif-sc text-xs font-bold tracking-[0.14em] text-[#D1AB66]">
+                            <span className="font-serif-sc text-xs font-bold tracking-[0.14em] text-gold-soft">
                               {OFFICIAL_BRAND_SPEC.brandZh}
                             </span>
                           </div>
@@ -564,14 +564,14 @@ export const ContentCollabView: React.FC<ContentCollabViewProps> = React.memo(({
                         {/* Foil-Gold Headline & Editorial Subhead */}
                         <div className="relative z-10 space-y-2.5">
                           <div className="flex items-baseline justify-between gap-3">
-                            <h2 className="font-serif-sc text-[26px] sm:text-[32px] font-bold tracking-[0.06em] text-[#D1AB66] headline-balance">
+                            <h2 className="font-serif-sc text-[26px] sm:text-[32px] font-bold tracking-[0.06em] text-gold-soft headline-balance">
                               {activeBoard.headline}
                             </h2>
-                            <span className="hidden sm:inline font-serif-sc text-xs tracking-[0.18em] text-[#8C7240] shrink-0">
+                            <span className="hidden sm:inline font-serif-sc text-xs tracking-[0.18em] text-gold-deep shrink-0">
                               {OFFICIAL_BRAND_SPEC.editorialSloganZh}
                             </span>
                           </div>
-                          <div className="h-px max-w-48 bg-gradient-to-r from-[#D1AB66] via-[#8C7240]/70 to-transparent" />
+                          <div className="h-px max-w-48 bg-gradient-to-r from-gold-soft via-gold-deep/80 to-transparent" />
                           <p className="text-[14px] text-[#C8B99B] leading-relaxed body-pretty">
                             {activeBoard.subhead}
                           </p>
@@ -580,10 +580,10 @@ export const ContentCollabView: React.FC<ContentCollabViewProps> = React.memo(({
                         {/* Dark-Stone Framed Dish Photography */}
                         {activeBoard.featuredDishPhoto && (
                           <div className="relative z-10 space-y-2.5">
-                            <div className="group rounded-[10px] bg-[#12100E] p-2 border border-[#8C7240]/35">
+                            <div className="group rounded-[10px] bg-[#12100E] p-2 border border-gold-deep/25">
                               <div className="aspect-[16/10] w-full overflow-hidden rounded-[7px] bg-[#0B0A09]">
                                 <img
-                                  src={activeBoard.featuredDishPhoto}
+                                  src={resolveAssetUrl(activeBoard.featuredDishPhoto)}
                                   alt={activeBoard.featuredDishName || activeBoard.headline}
                                   referrerPolicy="no-referrer"
                                   decoding="async"
@@ -593,36 +593,36 @@ export const ContentCollabView: React.FC<ContentCollabViewProps> = React.memo(({
                             </div>
                             <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs">
                               <span className="inline-flex items-center gap-1.5 text-[#C8B99B] font-serif-sc">
-                                <span className="px-1.5 py-0.5 rounded-[3px] bg-[#7A5E2E] text-white text-[10px] font-bold">
+                                <span className="px-1.5 py-0.5 rounded-[3px] bg-gold-deep text-white text-[10px] font-bold">
                                   主厨推荐
                                 </span>
                                 <span>{activeBoard.featuredDishName}</span>
                               </span>
-                              <span className="font-mono-num tabular-nums font-bold text-[#D1AB66]">
+                              <span className="font-mono-num tabular-nums font-bold text-gold-soft">
                                 {activeBoard.priceNote}
                               </span>
                             </div>
                           </div>
                         )}
 
-                        <div className="h-px bg-gradient-to-r from-transparent via-[#8C7240]/60 to-transparent" />
+                        <div className="h-px bg-gradient-to-r from-transparent via-gold-deep/50 to-transparent" />
 
                         {/* Life Note & Dark Banquet FOH Script Card */}
                         <div className="relative z-10 space-y-3.5">
                           <div className="flex items-start gap-2.5">
-                            <Quote className="w-4 h-4 text-[#D1AB66] shrink-0 mt-0.5" strokeWidth={1.75} />
+                            <Quote className="w-4 h-4 text-gold-soft shrink-0 mt-0.5" strokeWidth={1.75} />
                             <p className="text-sm text-[#D6C7AA] leading-relaxed body-pretty">
                               {activeBoard.lifeNote}
                             </p>
                           </div>
 
-                          <div className="rounded-[10px] border border-[#8C7240]/45 bg-[#12100D] px-4 py-3">
+                          <div className="rounded-[10px] border border-gold-deep/50 bg-[#12100D] px-4 py-3">
                             <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
-                              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#7A5E2E] text-white text-[11px] font-serif-sc font-bold">
+                              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-gold-deep text-white text-[11px] font-serif-sc font-bold">
                                 <Megaphone className="w-3 h-3" strokeWidth={1.8} />
                                 前厅 3 秒口播
                               </span>
-                              <span className="font-serif-sc text-[10px] tracking-[0.06em] text-[#A89774]">
+                              <span className="font-serif-sc text-[10px] tracking-[0.06em] text-on-lacquer-faint">
                                 {activeBoard.storeName} · {getSignageSealText(activeBoard.tone)}
                               </span>
                             </div>
@@ -634,7 +634,7 @@ export const ContentCollabView: React.FC<ContentCollabViewProps> = React.memo(({
                           <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[10px] text-[#8E7F62]">
                             <span>{OFFICIAL_BRAND_SPEC.disclaimerZh} · {OFFICIAL_BRAND_SPEC.primarySlogan}</span>
                             {!activeBoard.featuredDishPhoto && (
-                              <span className="font-mono-num tabular-nums text-xs font-bold text-[#D1AB66]">
+                              <span className="font-mono-num tabular-nums text-xs font-bold text-gold-soft">
                                 {activeBoard.priceNote}
                               </span>
                             )}
@@ -647,24 +647,24 @@ export const ContentCollabView: React.FC<ContentCollabViewProps> = React.memo(({
                   /* Xuan-Paper Museum Placard Outer Mount */
                   <div className="p-4 sm:p-6 bg-gradient-to-b from-[#F5EFE3] via-xuan-warm to-[#EFE7D8]">
                   {/* Antique-Gold Outer & Inner Double-Border Museum Frame */}
-                  <div className="relative rounded-[12px] border border-gold/55 bg-gradient-to-b from-xuan-sheen via-[#FAF6EC] to-[#F5EFE2] p-1.5 shadow-[0_14px_34px_-16px_rgba(43,31,25,0.22)]">
-                    <div className="relative overflow-hidden rounded-[8px] border border-gold/30 p-5 sm:p-7 space-y-5">
+                  <div className="relative rounded-[12px] border border-gold/50 bg-gradient-to-b from-xuan-sheen via-[#FAF6EC] to-[#F5EFE2] p-1.5 shadow-[0_14px_34px_-16px_rgba(43,31,25,0.22)]">
+                    <div className="relative overflow-hidden rounded-[8px] border border-gold/25 p-5 sm:p-7 space-y-5">
                       {/* Antique-Gold Corner L-Brackets */}
                       <span
                         aria-hidden="true"
-                        className="pointer-events-none absolute top-2.5 left-2.5 w-3.5 h-3.5 border-t-2 border-l-2 border-gold/70"
+                        className="pointer-events-none absolute top-2.5 left-2.5 w-3.5 h-3.5 border-t-2 border-l-2 border-gold/80"
                       />
                       <span
                         aria-hidden="true"
-                        className="pointer-events-none absolute top-2.5 right-2.5 w-3.5 h-3.5 border-t-2 border-r-2 border-gold/70"
+                        className="pointer-events-none absolute top-2.5 right-2.5 w-3.5 h-3.5 border-t-2 border-r-2 border-gold/80"
                       />
                       <span
                         aria-hidden="true"
-                        className="pointer-events-none absolute bottom-2.5 left-2.5 w-3.5 h-3.5 border-b-2 border-l-2 border-gold/70"
+                        className="pointer-events-none absolute bottom-2.5 left-2.5 w-3.5 h-3.5 border-b-2 border-l-2 border-gold/80"
                       />
                       <span
                         aria-hidden="true"
-                        className="pointer-events-none absolute bottom-2.5 right-2.5 w-3.5 h-3.5 border-b-2 border-r-2 border-gold/70"
+                        className="pointer-events-none absolute bottom-2.5 right-2.5 w-3.5 h-3.5 border-b-2 border-r-2 border-gold/80"
                       />
 
                       {/* Ultra-subtle Xuan paper pattern watermark */}
@@ -708,7 +708,7 @@ export const ContentCollabView: React.FC<ContentCollabViewProps> = React.memo(({
                           <div className="group rounded-[10px] bg-xuan-paper p-2 border border-[#E2D6C0] shadow-xs">
                             <div className="aspect-[16/10] w-full overflow-hidden rounded-[7px] craft-photo-frame bg-xuan-sand">
                               <img
-                                src={activeBoard.featuredDishPhoto}
+                                src={resolveAssetUrl(activeBoard.featuredDishPhoto)}
                                 alt={activeBoard.featuredDishName || activeBoard.headline}
                                 referrerPolicy="no-referrer"
                                 decoding="async"
@@ -743,7 +743,7 @@ export const ContentCollabView: React.FC<ContentCollabViewProps> = React.memo(({
                         </div>
 
                         {/* Crisp FOH 3-Second Script Card */}
-                        <div className="rounded-[10px] border border-gold/38 bg-gradient-to-r from-[#F6EFE0] via-[#FAF6EC] to-xuan-paper px-4 py-3 shadow-2xs">
+                        <div className="rounded-[10px] border border-gold/50 bg-gradient-to-r from-[#F6EFE0] via-[#FAF6EC] to-xuan-paper px-4 py-3 shadow-2xs">
                           <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
                             <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-lacquer text-gold-soft text-[11px] font-serif-sc font-bold">
                               <Megaphone className="w-3 h-3" strokeWidth={1.8} />
@@ -797,7 +797,7 @@ export const ContentCollabView: React.FC<ContentCollabViewProps> = React.memo(({
                       className={`w-8 h-8 rounded-full shrink-0 flex items-center justify-center font-mono-num tabular-nums text-xs font-bold shadow-xs ${
                         isPublished
                           ? 'bg-jade text-on-lacquer'
-                          : 'bg-lacquer text-gold-soft ring-1 ring-gold/45'
+                          : 'bg-lacquer text-gold-soft ring-1 ring-gold/50'
                       }`}
                     >
                       {stage.index}
@@ -820,7 +820,7 @@ export const ContentCollabView: React.FC<ContentCollabViewProps> = React.memo(({
                         aria-hidden="true"
                         className="hidden xl:flex items-center absolute -right-2.5 top-1/2 -translate-y-1/2 text-gold/80"
                       >
-                        <span className="w-3 h-[1.5px] bg-gradient-to-r from-gold/40 to-gold" />
+                        <span className="w-3 h-[1.5px] bg-gradient-to-r from-gold/50 to-gold" />
                         <ArrowRight className="w-3.5 h-3.5 -ml-1" strokeWidth={1.8} />
                       </div>
                     )}
@@ -849,7 +849,7 @@ export const ContentCollabView: React.FC<ContentCollabViewProps> = React.memo(({
                         <span
                           className={`inline-flex items-center justify-center px-1.5 py-0.5 rounded-[5px] font-mono-num tabular-nums text-[10px] font-bold ${
                             isPublished
-                              ? 'bg-jade-soft text-jade-deep border border-jade/30'
+                              ? 'bg-jade-soft text-jade-deep border border-jade/25'
                               : 'bg-lacquer text-gold-soft'
                           }`}
                         >
@@ -873,7 +873,7 @@ export const ContentCollabView: React.FC<ContentCollabViewProps> = React.memo(({
                       当前阶段无待办事项
                     </div>
                   ) : (
-                    <div className="p-3 space-y-3 bg-xuan-warm/45">
+                    <div className="p-3 space-y-3 bg-xuan-warm/50">
                       {stageTasks.map((task) => {
                         const nextStage = getNextCollabStage(task.stage);
                         const nextMeta = nextStage
@@ -886,7 +886,7 @@ export const ContentCollabView: React.FC<ContentCollabViewProps> = React.memo(({
                           >
                             <div className="flex items-start gap-3">
                               <img
-                                src={task.photo}
+                                src={resolveAssetUrl(task.photo)}
                                 alt={task.dishName}
                                 referrerPolicy="no-referrer"
                                 width={52}
@@ -909,7 +909,7 @@ export const ContentCollabView: React.FC<ContentCollabViewProps> = React.memo(({
                             </div>
 
                             <div className="space-y-1.5 text-xs">
-                              <div className="pl-2.5 border-l-2 border-gold/60">
+                              <div className="pl-2.5 border-l-2 border-gold/50">
                                 <div className="text-[10px] font-medium text-[#8A6630]">卖相约定</div>
                                 <p className="text-[#3C332B] body-pretty">{task.visualBrief}</p>
                               </div>
@@ -917,7 +917,7 @@ export const ContentCollabView: React.FC<ContentCollabViewProps> = React.memo(({
                                 <div className="text-[10px] font-medium text-ink-muted">后厨试菜</div>
                                 <p className="text-ink-variant body-pretty">{task.bohNotes}</p>
                               </div>
-                              <div className="pl-2.5 border-l-2 border-jade/45">
+                              <div className="pl-2.5 border-l-2 border-jade/50">
                                 <div className="text-[10px] font-medium text-jade">前厅说菜</div>
                                 <p className="text-ink-variant body-pretty">{task.fohScript}</p>
                               </div>
@@ -962,12 +962,12 @@ export const ContentCollabView: React.FC<ContentCollabViewProps> = React.memo(({
           role="dialog"
           aria-modal="true"
           aria-labelledby="new-task-title"
-          className="yb-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-lacquer-deep/55 backdrop-blur-sm p-4"
+          className="yb-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-lacquer-deep/50 backdrop-blur-sm p-4"
         >
           <div className="yb-card-elevated yb-modal-enter w-full max-w-lg rounded-[var(--radius-dialog)] overflow-hidden shadow-2xl">
-            <div className="yb-card-lacquer rounded-none border-0 border-b border-gold/35 px-6 py-4 flex items-center justify-between">
+            <div className="yb-card-lacquer rounded-none border-0 border-b border-gold/25 px-6 py-4 flex items-center justify-between">
               <div className="flex items-center gap-2.5">
-                <span className="w-7 h-7 rounded-full bg-gold-soft/14 border border-gold-soft/35 flex items-center justify-center text-gold-soft">
+                <span className="w-7 h-7 rounded-full bg-gold-soft/14 border border-gold-soft/25 flex items-center justify-center text-gold-soft">
                   <ChefHat className="w-3.5 h-3.5" strokeWidth={1.85} />
                 </span>
                 <div>
@@ -1101,7 +1101,7 @@ export const ContentCollabView: React.FC<ContentCollabViewProps> = React.memo(({
               {taskError && (
                 <p
                   role="alert"
-                  className="px-3 py-2 rounded-[8px] bg-[#FDECEB] border border-vermilion/30 text-xs text-[var(--status-danger)] font-medium"
+                  className="px-3 py-2 rounded-[8px] bg-[#FDECEB] border border-vermilion/25 text-xs text-[var(--status-danger)] font-medium"
                 >
                   {taskError}
                 </p>

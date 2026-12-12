@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   ArrowRight,
   ChevronRight,
@@ -77,9 +77,9 @@ interface OverviewViewProps {
 }
 
 const STATUS_BADGE: Record<OrderStatus, string> = {
-  待接单: 'bg-vermilion-blush text-vermilion border border-vermilion/30 font-bold',
-  炒制中: 'bg-xuan-warm text-gold-deep border border-gold/40 font-bold',
-  待取餐: 'bg-jade-soft text-jade-deep border border-jade/30 font-bold',
+  待接单: 'bg-vermilion-blush text-vermilion border border-vermilion/25 font-bold',
+  炒制中: 'bg-xuan-warm text-gold-deep border border-gold/50 font-bold',
+  待取餐: 'bg-jade-soft text-jade-deep border border-jade/25 font-bold',
   已完成: 'bg-xuan-sand text-ink-variant border border-xuan-hairline',
   已取消: 'bg-xuan text-ink-ghost border border-xuan-border line-through',
 };
@@ -207,6 +207,13 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
       .slice(0, 7);
   }, [orders, storeFilter]);
 
+  const handleMetricChange = useCallback(
+    (m: 'portions' | 'orders') => {
+      onChangeTrendMetric?.(m);
+    },
+    [onChangeTrendMetric],
+  );
+
   const handleQuickAdvance = async (order: AdminOrder) => {
     const next = getNextOrderStatus(order.status);
     if (!next) return;
@@ -263,7 +270,7 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
             onClick={onToggleVoiceAlert}
             className={`craft-press inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-serif-sc font-bold border transition-colors ${
               voiceAlertEnabled
-                ? 'bg-lacquer text-gold-soft border-gold/40'
+                ? 'bg-lacquer text-gold-soft border-gold/50'
                 : 'bg-xuan-sand text-ink-variant border-xuan-hairline hover:text-ink'
             }`}
           >
@@ -283,7 +290,7 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
           </button>
 
           {voicePopoverOpen && (
-            <div className="absolute right-0 top-11 z-30 w-72 rounded-[12px] bg-xuan-paper border border-gold/45 shadow-xl p-3.5 space-y-2.5 text-xs">
+            <div className="absolute right-0 top-11 z-30 w-72 rounded-[12px] bg-xuan-paper border border-gold/50 shadow-xl p-3.5 space-y-2.5 text-xs">
               <div className="flex items-center justify-between border-b border-xuan-sand pb-1.5">
                 <span className="font-serif-sc font-bold text-ink">预警阈值与播报设置</span>
                 <button
@@ -375,7 +382,7 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
                 active
                   ? 'bg-lacquer text-on-lacquer border-gold shadow-md'
                   : isOverload
-                    ? 'bg-vermilion-soft border-vermilion/45 text-ink hover:border-vermilion'
+                    ? 'bg-vermilion-soft border-vermilion/50 text-ink hover:border-vermilion'
                     : 'bg-xuan-paper border-xuan-border text-ink hover:border-gold'
               }`}
             >
@@ -393,12 +400,12 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
                   {row.loadPct}%
                 </span>
               </div>
-              <div className="mt-1.5 h-1.5 w-full rounded-full bg-xuan-sand/60 overflow-hidden">
+              <div className="mt-1.5 h-1.5 w-full rounded-full bg-xuan-sand/50 overflow-hidden">
                 <div
-                  className={`h-full rounded-full ${
+                  className={`h-full w-full rounded-full origin-left transition-transform duration-300 ${
                     isOverload ? 'bg-vermilion' : row.loadPct >= 65 ? 'bg-gold' : 'bg-jade'
                   }`}
-                  style={{ width: `${Math.min(100, row.loadPct)}%` }}
+                  style={{ transform: `scaleX(${Math.min(1, Math.max(0, row.loadPct / 100))})` }}
                 />
               </div>
               <div
@@ -422,7 +429,7 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
             comparison={comparison}
             trend={trend}
             metric={trendMetric}
-            onMetricChange={(m) => onChangeTrendMetric?.(m)}
+            onMetricChange={handleMetricChange}
             selectedHour={selectedHour}
             onSelectHour={setSelectedHour}
           />
@@ -459,7 +466,7 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
                 return (
                   <div
                     key={order.id}
-                    className="px-3.5 py-2 flex items-center justify-between gap-2 hover:bg-xuan-warm/60 transition-colors"
+                    className="px-3.5 py-2 flex items-center justify-between gap-2 hover:bg-xuan-warm/50 transition-colors"
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5">

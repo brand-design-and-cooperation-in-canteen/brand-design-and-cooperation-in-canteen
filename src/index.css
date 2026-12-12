@@ -1,5 +1,6 @@
 @import "tailwindcss" source(none);
-@source ".";
+@source "./App.tsx";
+@source "./components";
 @source "../index.html";
 
 /* ==========================================================================
@@ -232,38 +233,23 @@
 
 /* Shared Luxury Surfaces & Component Layer (overridable by Tailwind utilities) */
 @layer components {
-  /* Pure CSS Frosted Glass — Light Xuan Paper (no SVG displacement filter) */
+  /* Warm High-Opacity Xuan Paper Chrome (zero backdrop-filter blur on sticky bars) */
   .yb-frost-light {
-    background: rgba(251, 247, 239, 0.8);
-    -webkit-backdrop-filter: blur(var(--yb-glass-blur)) saturate(calc(var(--yb-glass-saturate) * 1%));
-    backdrop-filter: blur(var(--yb-glass-blur)) saturate(calc(var(--yb-glass-saturate) * 1%));
-    border: 1px solid rgba(214, 200, 176, 0.72);
+    background: rgba(251, 247, 239, 0.95);
+    border: 1px solid rgba(214, 200, 176, 0.78);
     box-shadow:
-      inset 0 1px 0 0 rgba(255, 253, 248, 0.78),
-      0 10px 28px -14px rgba(26, 23, 21, 0.16);
+      inset 0 1px 0 0 rgba(255, 253, 248, 0.85),
+      0 8px 22px -14px rgba(26, 23, 21, 0.14);
   }
 
   /* Pure CSS Frosted Glass — Smoked Obsidian Lacquer */
   .yb-frost-dark {
-    background: rgba(22, 18, 15, 0.84);
-    -webkit-backdrop-filter: blur(var(--yb-glass-blur)) saturate(130%) brightness(92%);
-    backdrop-filter: blur(var(--yb-glass-blur)) saturate(130%) brightness(92%);
+    background: rgba(22, 18, 15, 0.86);
     border: 1px solid rgba(226, 194, 133, 0.26);
     box-shadow:
       inset 0 1px 0 0 rgba(255, 244, 220, 0.14),
       0 14px 34px -12px rgba(0, 0, 0, 0.54);
     color: var(--on-dark);
-  }
-
-  /* Pure CSS Frosted Glass — Antique Champagne Gold */
-  .yb-frost-gold {
-    background: linear-gradient(135deg, rgba(226, 194, 133, 0.2) 0%, rgba(182, 139, 76, 0.12) 100%);
-    -webkit-backdrop-filter: blur(14px) saturate(135%);
-    backdrop-filter: blur(14px) saturate(135%);
-    border: 1px solid rgba(182, 139, 76, 0.38);
-    box-shadow:
-      inset 0 1px 0 0 rgba(255, 248, 232, 0.45),
-      0 8px 22px -12px rgba(43, 31, 25, 0.18);
   }
 
   /* Primary Elevated Xuan-Paper Card */
@@ -430,95 +416,6 @@
      collapse 21 repeated gradient triples into 21 static declarations.
      ---------------------------------------------------------------------- */
 
-  /* Section header band (used on every panel/card header) */
-  .yb-band-header {
-    background-image: linear-gradient(90deg, #FAF6EE 0%, #FDFBF6 50%, #FAF6EE 100%);
-  }
-
-  /* Obsidian-lacquer header band (modals / sheets) */
-  .yb-band-lacquer {
-    background-image: linear-gradient(90deg, #1A1715 0%, #241D18 50%, #1A1715 100%);
-  }
-
-  /* Lacquer CTA / formula summary bar */
-  .yb-band-lacquer-soft {
-    background-image: linear-gradient(90deg, #1A1715 0%, #28211C 100%);
-  }
-
-  /* Top 2px obsidian & antique-gold lacquer trim */
-  .yb-band-trim {
-    background-image: linear-gradient(90deg, #1A1715 0%, #B68B4C 50%, #1A1715 100%);
-  }
-
-  /* Sliding nav capsule / dock pill (obsidian lacquer) */
-  .yb-capsule-lacquer {
-    background-image: linear-gradient(180deg, #29231E 0%, #161311 100%);
-  }
-
-  /* Store heat cell surfaces (idle / moderate / busy / overload) */
-  .yb-heat-idle {
-    background-image: linear-gradient(180deg, #FAFDFB 0%, #F0F7F3 100%);
-  }
-
-  .yb-heat-moderate {
-    background-image: linear-gradient(180deg, #FDFCF9 0%, #F8F2E7 100%);
-  }
-
-  .yb-heat-busy {
-    background-image: linear-gradient(180deg, #FFFCF5 0%, #FDF6E8 100%);
-  }
-
-  .yb-heat-overload {
-    background-image: linear-gradient(180deg, #FFF6F5 0%, #FDF2F0 100%);
-  }
-
-  /* Store heat top accent bars */
-  .yb-accent-idle {
-    background-image: linear-gradient(90deg, #2E7D5B 0%, #56A884 100%);
-  }
-
-  .yb-accent-moderate {
-    background-image: linear-gradient(90deg, #B68B4C 0%, #D9BC84 100%);
-  }
-
-  .yb-accent-busy {
-    background-image: linear-gradient(90deg, #C58A2A 0%, #E2C285 100%);
-  }
-
-  .yb-accent-overload {
-    background-image: linear-gradient(90deg, #C83E30 0%, #B53226 50%, #E0685A 100%);
-  }
-
-  /* Store heat load bars */
-  .yb-bar-idle {
-    background-image: linear-gradient(90deg, #3D966F 0%, #2E7D5B 100%);
-  }
-
-  .yb-bar-moderate {
-    background-image: linear-gradient(90deg, #C9A66B 0%, #B68B4C 100%);
-  }
-
-  .yb-bar-busy {
-    background-image: linear-gradient(90deg, #C58A2A 0%, #B45309 100%);
-  }
-
-  .yb-bar-overload {
-    background-image: linear-gradient(90deg, #C83E30 0%, #B53226 100%);
-  }
-
-  /* Vertical antique-gold hairline divider (masthead) */
-  .yb-divider-gold-v {
-    background-image: linear-gradient(180deg, transparent 0%, rgba(201, 168, 106, 0.7) 50%, transparent 100%);
-  }
-
-  /* Chart crosshair gradients */
-  .yb-crosshair-gold {
-    background-image: linear-gradient(180deg, rgba(182, 139, 76, 0.15) 0%, rgba(182, 139, 76, 0.8) 50%, rgba(182, 139, 76, 0.15) 100%);
-  }
-
-  .yb-crosshair-vermilion {
-    background-image: linear-gradient(180deg, rgba(182, 139, 76, 0.15) 0%, rgba(181, 50, 38, 0.7) 50%, rgba(182, 139, 76, 0.2) 100%);
-  }
 }
 
 /* Editorial Antique-Gold Hairline Rules */
@@ -618,7 +515,6 @@
   background-color: currentColor;
   pointer-events: none;
   animation: ybPulseRing 12s cubic-bezier(0.4, 0, 0.2, 1) infinite;
-  will-change: transform, opacity;
 }
 
 /* Instant Editorial Display (no opacity:0 entrance delay blocking LCP) */
@@ -762,11 +658,6 @@
   animation: ybViewEnter 220ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
-.yb-list-row-opt {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 76px;
-}
-
 .yb-modal-enter {
   animation: ybModalIn 0.2s cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
@@ -815,25 +706,37 @@
 
 @keyframes ybOrderHighlightIn {
   0% {
-    opacity: 0.4;
+    opacity: 0.45;
     transform: translate3d(0, 8px, 0) scale(0.99);
-    box-shadow: 0 0 0 3px rgba(181, 50, 38, 0.34), 0 10px 22px rgba(181, 50, 38, 0.16);
-  }
-  40% {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-    box-shadow: 0 0 0 3px rgba(181, 50, 38, 0.24), 0 6px 16px rgba(181, 50, 38, 0.12);
   }
   100% {
     opacity: 1;
     transform: translate3d(0, 0, 0) scale(1);
-    box-shadow: 0 0 0 1px rgba(181, 50, 38, 0.16);
+  }
+}
+
+@keyframes ybOrderRingFade {
+  0% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0;
   }
 }
 
 .yb-order-highlight {
-  animation: ybOrderHighlightIn 0.85s cubic-bezier(0.22, 1, 0.36, 1) both;
-  will-change: transform, opacity, box-shadow;
+  position: relative;
+  animation: ybOrderHighlightIn 0.45s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.yb-order-highlight::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  border: 2px solid rgba(181, 50, 38, 0.55);
+  pointer-events: none;
+  animation: ybOrderRingFade 0.85s ease-out forwards;
 }
 
 /* Minimalist solid scrollbar per UI_DESIGN_GUIDELINES.md */
