@@ -24,9 +24,18 @@ from urllib.parse import quote, unquote, urlparse
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from yanhu import analyze as analyze_mod  # noqa: E402
-from yanhu import config, llm, media, menu_gen, offline_speech, render, script_gen  # noqa: E402
+from yanhu import config, llm, media, menu_gen, narration, offline_speech, render, script_gen  # noqa: E402
 from yanhu.http_base import SafeHandler  # noqa: E402
 from yanhu.version import VERSION  # noqa: E402
+
+STUDIO_IMAGES = {
+    "table": "dishes-studio/flambe-braised-pork-belly.webp",
+    "door": "stores/store-wood-door.webp",
+    "kitchen": "dishes-studio/red-broth-chopstick-lift.webp",
+    "store": "stores/store-yazhouwan.webp",
+    "pork": "dishes-studio/braised-pork-belly-clean.webp",
+    "garden": "stores/store-shiyuan-gate.webp",
+}
 
 
 class Handler(SafeHandler):
@@ -42,6 +51,14 @@ class Handler(SafeHandler):
                 return self.send_json(200, self.status_payload())
             if path == "/api/presets":
                 return self.send_json(200, presets_payload())
+            if path.startswith("/api/studio/image/"):
+                image = STUDIO_IMAGES.get(path.removeprefix("/api/studio/image/"))
+                assets = (config.ROOT.parent / "public" / "assets-webp").resolve()
+                if image:
+                    target = (assets / image).resolve()
+                    if target.is_relative_to(assets) and target.is_file():
+                        return self.send_file(target, "image/webp")
+                return self.send_error_json(404, "可从本机选择照片替换此镜头")
             if path.startswith("/api/render/"):
                 return self.get_render(path)
             if path in ("/", "/index.html"):
@@ -56,6 +73,10 @@ class Handler(SafeHandler):
         path = urlparse(self.path).path
         try:
             self.require_same_origin()
+            if path == "/api/studio/film":
+                return self.post_studio_film()
+            if path == "/api/studio/voice":
+                return self._send(200, narration.synthesize(self.read_json()), "audio/wav")
             if path == "/api/finalize-recording":
                 mime = self.headers.get("Content-Type", "").split(";")[0]
                 if mime not in {"video/webm", "video/mp4"}:
@@ -110,6 +131,7 @@ class Handler(SafeHandler):
             "ok": True,
             "aiConfigured": state["configured"],
             "offlineModels": offline_speech.available_models(),
+            "narration": narration.available(),
             "offlineSpeech": offline_speech.source_label(),
             "engine": state["engine"],
             "mockMode": config.MOCK,
@@ -118,6 +140,28 @@ class Handler(SafeHandler):
             "render": bool(config.FFMPEG),
             "version": VERSION,
         }
+
+    def post_studio_film(self) -> None:
+        # Fixed 15 s mono PCM followed by 360 browser-rendered JPEG frames.
+        audio_bytes = 15 * 24000 * 2
+        with tempfile.TemporaryDirectory(prefix="yanhu-studio-") as tmp:
+            work = Path(tmp)
+            source = work / "film.bin"
+            self.read_body_to(source)
+            with source.open("rb") as stream:
+                (work / "mix.pcm").write_bytes(stream.read(audio_bytes))
+                if stream.read(3) != b"\xff\xd8\xff":
+                    raise media.MediaError("短片画面不完整，请重新导出")
+            output = work / "film.mp4"
+            media.run([
+                config.FFMPEG, "-v", "error", "-nostdin", "-f", "mjpeg", "-framerate", "24",
+                "-skip_initial_bytes", str(audio_bytes), "-i", str(source),
+                "-f", "s16le", "-ar", "24000", "-ac", "1", "-i", str(work / "mix.pcm"),
+                "-t", "15", "-c:v", "libx264", "-threads:v", "4", "-preset", "veryfast",
+                "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k",
+                "-movflags", "+faststart", str(output),
+            ])
+            return self.send_file(output, "video/mp4")
 
     def post_analyze(self) -> None:
         filename = unquote(self.headers.get("X-Filename", "upload.mp4"))

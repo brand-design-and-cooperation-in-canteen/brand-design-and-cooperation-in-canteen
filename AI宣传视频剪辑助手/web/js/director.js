@@ -1,0 +1,111 @@
+window.YH.director = (() => {
+  const roles = ["人物", "采访", "后厨", "菜品", "门店", "顾客", "其他"];
+  const profiles = {
+    抖音: {order: ["菜品", "后厨", "人物", "门店", "顾客"], seconds: 3, bpm: 104},
+    小红书: {order: ["门店", "菜品", "后厨", "顾客", "人物"], seconds: 4, bpm: 86},
+    视频号: {order: ["人物", "门店", "后厨", "菜品", "顾客"], seconds: 6, bpm: 74},
+    门店电视: {order: ["门店", "顾客", "人物", "后厨", "菜品"], seconds: 7, bpm: 68},
+    菜单详情页: {order: ["菜品", "后厨", "顾客", "门店", "人物"], seconds: 4, bpm: 92}
+  };
+
+  function highlights(segments) {
+    const signals = [
+      ["转折", /后来|直到|那天|没想到|终于|转折/], ["选择", /决定|放弃|坚持|宁愿|选择/],
+      ["难关", /困难|难熬|最难|不敢|担心|害怕/], ["起点", /当初|第一次|那年|开始|为了/],
+      ["细节", /记得|家人|妈妈|师傅|客人|\d+年|张桌/]
+    ];
+    return segments.flatMap(cue => {
+      if (!cue.text?.trim() || !(cue.end > cue.start) || cue.start < 0) return [];
+      const hits = signals.filter(([, pattern]) => pattern.test(cue.text));
+      if (!hits.length) return [];
+      const score = hits.length * 3 + Number(cue.end - cue.start <= 12) + Number(/[我她]/.test(cue.text));
+      return [{cue, reason: hits.map(([label]) => label).join(" · "), score}];
+    }).sort((a, b) => b.score - a.score).slice(0, 3);
+  }
+
+  function roleOf(clip, asset) {
+    if (clip.role) return clip.role;
+    const tags = [clip.scene, asset?.semantic?.category, asset?.semantic?.tags, clip.name].join(" ");
+    if (/采访|同期声|口述|选择/.test(tags)) return "采访";
+    if (/人物|主理人|厨师/.test(tags)) return "人物";
+    if (/手艺|烹饪|后厨|炒锅/.test(tags)) return "后厨";
+    if (/菜品|成品|装盘|上菜/.test(tags)) return "菜品";
+    if (/顾客|传递|餐桌|入席/.test(tags)) return "顾客";
+    if (/门店|庭院|门头|环境|三店|成长|起步/.test(tags)) return "门店";
+    return "其他";
+  }
+
+  function arrange(channel, clips, assets, subtitles, enabled) {
+    const profile = profiles[channel];
+    const media = new Map(assets.map(asset => [asset.id, asset]));
+    let offset = 0;
+    const shots = clips.map(clip => {
+      const asset = media.get(clip.assetId);
+      const role = roleOf(clip, asset);
+      const speech = role === "采访" || asset?.transcript?.segments?.some(c =>
+        c.end > clip.start && c.start < clip.end && c.text?.trim());
+      const original = {clip, role, offset, speech, fixed: !!(speech || clip.locked || clip.scene || role === "其他")};
+      offset += Math.max(.1, clip.end - clip.start);
+      return original;
+    });
+    // An interview or locked shot divides the edit into independent groups.
+    if (enabled) {
+      let start = 0;
+      for (let i = 0; i <= shots.length; i++) {
+        if (i < shots.length && !shots[i].fixed) continue;
+        const group = shots.slice(start, i).sort((a, b) => profile.order.indexOf(a.role) - profile.order.indexOf(b.role));
+        shots.splice(start, group.length, ...group);
+        start = i + 1;
+      }
+    }
+    let duration = 0;
+    const cues = [];
+    const cuts = shots.map(({clip, role, offset, fixed, speech}, i) => {
+      const length = clip.end - clip.start;
+      const limit = i === 0 && channel === "抖音" ? 2 : profile.seconds;
+      const span = enabled && !fixed ? Math.min(length, limit) : length;
+      if (enabled) {
+        for (const cue of subtitles) {
+          const start = Math.max(0, cue.start - offset);
+          const end = Math.min(span, cue.end - offset);
+          if (end - start >= .001) cues.push({text: cue.text, start: duration + start, end: duration + end});
+        }
+      }
+      duration += span;
+      return {asset: clip.assetId, start: clip.start, end: clip.start + span, focus: clip.focus,
+        steady: !!(clip.locked || speech), role};
+    });
+    return {clips: cuts, subtitles: enabled ? cues : subtitles, duration, bpm: profile.bpm};
+  }
+
+  // Two bars of plucked notes. Integer sample counts keep the loop on the beat.
+  function score(bpm) {
+    const rate = 24000, beat = Math.round(60 * rate / bpm);
+    const notes = [62, 69, 74, 76, 78, 76, 69, 66, 59, 66, 71, 74, 76, 74, 69, 66];
+    const count = beat * 8;
+    const buffer = new ArrayBuffer(44 + 2 * count), data = new DataView(buffer);
+    const text = (at, s) => [...s].forEach((ch, i) => data.setUint8(at + i, ch.charCodeAt(0)));
+    const u32 = (at, n) => data.setUint32(at, n, true);
+    const u16 = (at, n) => data.setUint16(at, n, true);
+    text(0, "RIFF"); u32(4, buffer.byteLength - 8); text(8, "WAVEfmt ");
+    u32(16, 16); u16(20, 1); u16(22, 1); u32(24, rate); u32(28, rate * 2);
+    u16(32, 2); u16(34, 16); text(36, "data"); u32(40, count * 2);
+    const samples = new Float32Array(count);
+    function pluck(start, midi, amp, decay) {
+      const omega = 2 * Math.PI * 440 * 2 ** ((midi - 69) / 12);
+      for (let i = 0; i < rate * 2; i++) {
+        const t = i / rate, a = omega * t;
+        const envelope = Math.min(1, t * 150) * Math.exp(-t * decay);
+        samples[(start + i) % count] += amp * envelope * (Math.sin(a) + .21 * Math.sin(2 * a) + .08 * Math.sin(3 * a));
+      }
+    }
+    notes.forEach((note, i) => {
+      const start = Math.round(i * beat / 2);
+      if (i % 4 === 0) pluck(start, note - 12, .28, 3);
+      pluck(start, note, i % 2 ? .14 : .28, 5);
+    });
+    samples.forEach((v, i) => data.setInt16(44 + i * 2, Math.round(Math.max(-1, Math.min(v, 1)) * 32767), true));
+    return new File([buffer], `盐火-${bpm}.wav`, {type: "audio/wav"});
+  }
+  return {roles, highlights, arrange, score};
+})();

@@ -1,0 +1,156 @@
+"""Optional local Kokoro narration for the five-shot studio."""
+
+import importlib.util
+import io
+import os
+import re
+import sys
+import threading
+import wave
+from array import array
+from pathlib import Path
+
+from . import config, media
+
+_default = config.TOOLS / "kokoro-multi-lang-v1_1"
+if not (_default / "model.onnx").is_file():
+    _default = config.TOOLS / "kokoro-int8-multi-lang-v1_1"
+_root = Path(os.getenv("YANHU_KOKORO_DIR") or _default)
+_model = _root / "model.onnx"
+if not _model.is_file():
+    _model = _root / "model.int8.onnx"
+_engine = None
+_slot = threading.Lock()
+_rate = 24000
+
+
+def available() -> bool:
+    return importlib.util.find_spec("sherpa_onnx") is not None and _model.is_file() and all(
+        (_root / name).is_file() for name in ("tokens.txt", "voices.bin", "lexicon-zh.txt")
+    )
+
+
+def _load():
+    import sherpa_onnx as speech
+
+    model = speech.OfflineTtsKokoroModelConfig(
+        model=str(_model), voices=str(_root / "voices.bin"),
+        tokens=str(_root / "tokens.txt"), lexicon=str(_root / "lexicon-zh.txt"), lang="zh",
+    )
+    return speech.OfflineTts(speech.OfflineTtsConfig(
+        model=speech.OfflineTtsModelConfig(kokoro=model, num_threads=3)))
+
+
+def _spoken_number(match: re.Match) -> str:
+    # The Mandarin lexicon silently skips Arabic numerals. Keep identifiers
+    # and calendar years digit-by-digit, and read menu amounts as quantities.
+    currency, whole, fraction, percent = match.groups()
+    digits = "零一二三四五六七八九"
+    after = match.string[match.end():]
+    year = len(whole) == 4 and after.startswith("年")
+    if year or len(whole) > 4 or whole.startswith("0"):
+        spoken = "".join(digits[int(d)] for d in whole)
+    else:
+        spoken = ""
+        for i, digit in enumerate(whole):
+            if digit == "0":
+                continue
+            if i and whole[i - 1] == "0":
+                spoken += "零"
+            unit = ("", "十", "百", "千")[len(whole) - i - 1]
+            if not (i == 0 and digit == "1" and unit == "十"):
+                spoken += digits[int(digit)]
+            spoken += unit
+    if fraction:
+        spoken += "点" + "".join(digits[int(d)] for d in fraction)
+    if currency and not after.startswith("元"):
+        spoken += "元"
+    return "百分之" + spoken if percent else spoken
+
+
+def _clean(samples: list[float]) -> bytes:
+    # One-pole 65 Hz high-pass. Suppress quiet gaps with 10 ms ramps and
+    # 30 ms lookahead / hold so soft consonants survive the gain change.
+    block = _rate // 100
+    low = 0.0
+    for i, value in enumerate(samples):
+        low += .017 * (value - low)
+        samples[i] = value - low
+    peaks = [max(map(abs, samples[i:i + block])) for i in range(0, len(samples), block)]
+    peak = max(peaks)
+    if peak < .01:
+        raise media.MediaError("没有识别到可朗读的文字，请检查配音稿")
+    scale = min(2.0, .68 / peak) * 32767
+    pcm = array("h")
+    gain = 0.0
+    for i in range(len(peaks)):
+        nearby = max(peaks[max(0, i - 3):i + 4])
+        target = min(1.0, nearby / .006)
+        frame = samples[i * block:(i + 1) * block]
+        for n, value in enumerate(frame):
+            level = gain + (target - gain) * (n + 1) / block
+            fade = min(1, (len(samples) - i * block - n - 1) / block)
+            pcm.append(round(value * scale * level * fade))
+        gain = target
+    if sys.byteorder != "little":
+        pcm.byteswap()
+    return pcm.tobytes()
+
+
+def synthesize(payload: dict) -> bytes:
+    global _engine
+    lines, speaker = payload.get("lines"), payload.get("speaker")
+    continuous = "text" in payload
+    speed = payload.get("speed", 1.0)
+    if type(speed) not in (int, float) or not .9 <= speed <= 1.1:
+        raise media.MediaError("语速应在 0.9 到 1.1 倍之间")
+    if continuous:
+        text = payload["text"]
+        if not isinstance(text, str) or not text.strip() or len(text) > 96 or "lines" in payload:
+            raise media.MediaError("请填写一段 96 字以内的旁白")
+        lines = [" ".join(text.split())]
+        boundaries = [0, 15]
+    elif not isinstance(lines, list) or len(lines) != 5 or any(
+        not isinstance(line, str) or len(line) > 32 for line in lines
+    ) or not any(line.strip() for line in lines):
+        raise media.MediaError("请填写五镜旁白，每镜最多 32 字，允许留空")
+    else:
+        boundaries = [0, 2.5, 5.5, 8.5, 12, 15] if payload.get("preset") == "gather" else [0, 3, 6.5, 9.5, 12, 15]
+    if type(speaker) is not int or speaker not in (3, 16, 31, 58, 68):
+        raise media.MediaError("请选择可用音色")
+    if not available():
+        raise media.MediaError("当前环境缺少 sherpa-onnx 或中文配音模型")
+    if not _slot.acquire(blocking=False):
+        raise media.MediaError("正在处理另一条旁白，请稍后重试")
+    try:
+        if _engine is None:
+            _engine = _load()
+        pcm = bytearray(15 * _rate * 2)
+        for i, text in enumerate(lines):
+            if not text.strip():
+                continue
+            limit = boundaries[i + 1] - boundaries[i] - .2
+            text = re.sub(r"([¥￥]?)\s*(\d+)(?:\.(\d+))?([%％]?)", _spoken_number, text.strip())
+            audio = _engine.generate(text, sid=speaker, speed=speed)
+            samples = audio.samples
+            if not continuous and "speed" not in payload and len(samples) > _rate * limit:
+                audio = _engine.generate(text, sid=speaker, speed=1.08)
+                samples = audio.samples
+            if audio.sample_rate != _rate or not samples:
+                raise media.MediaError("生成失败，请检查配音稿")
+            if len(samples) > _rate * limit:
+                if continuous:
+                    raise media.MediaError(f"旁白约 {len(samples) / _rate:.1f} 秒，请缩短文案或调快语速，留出片尾")
+                raise media.MediaError(f"第 {i+1} 镜读不完，请缩短这句或留空")
+            start = round((boundaries[i] + .12) * _rate) * 2
+            data = _clean(samples)
+            pcm[start:start + len(data)] = data
+            if continuous:
+                del pcm[start + len(data):]
+        result = io.BytesIO()
+        with wave.open(result, "wb") as output:
+            output.setparams((1, 2, _rate, 0, "NONE", "NONE"))
+            output.writeframes(pcm)
+        return result.getvalue()
+    finally:
+        _slot.release()
