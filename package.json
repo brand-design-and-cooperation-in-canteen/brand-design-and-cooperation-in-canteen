@@ -13,7 +13,7 @@
     "lint": "tsc --noEmit",
     "preview": "vite preview --port 3000",
     "start": "node server.ts",
-    "test": "node --test src/lib/adminLogic.test.ts src/lib/money.test.ts src/lib/manualOrderDraft.test.ts src/server/phase1-sse.test.ts src/server/phase2.test.ts"
+    "test": "node --test src/lib/adminLogic.test.ts src/lib/money.test.ts src/lib/manualOrderDraft.test.ts src/server/phase0.test.ts src/server/phase1-sse.test.ts src/server/phase2.test.ts"
   },
   "dependencies": {
     "express": "^5.1.0",
