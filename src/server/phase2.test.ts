@@ -1,4 +1,5 @@
 import { after, describe, it } from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -37,6 +38,59 @@ const SERVER_ENTRY = path.join(REPO_ROOT, 'server.ts');
 // Native Node 24 TypeScript stripping: spawn `node server.ts` directly (no tsx)
 
 const tempDirsToCleanup: string[] = [];
+
+describe('Storage initialization and recovery', () => {
+  it('preserves existing SQLite orders when a collection cannot load', async () => {
+    const dataDir = registerTempDir(fs.mkdtempSync(path.join(os.tmpdir(), 'hsl-recovery-')));
+    await resetStoreRuntimeForTest({ dataDir });
+    const seed = createInitialSnapshot();
+    const order = { ...seed.orders[0], id: 'RECOVERY-ORDER' };
+    persistDb({ ...seed, orders: [order] });
+    await resetStoreRuntimeForTest({ dataDir });
+    const db = new DatabaseSync(path.join(dataDir, 'heshiliu.db'));
+    try {
+      const save = db.prepare("UPDATE collections SET payload = ? WHERE name = 'stores'");
+      for (const malformed of ['{}', '{']) {
+        save.run(malformed);
+        assert.throws(() => getDb());
+        assert.equal(db.prepare('SELECT id FROM orders').get()?.id, order.id);
+      }
+      save.run(JSON.stringify(seed.stores));
+      db.exec("DELETE FROM meta WHERE key = 'initialized'");
+      assert.throws(() => getDb(), /initialization marker/);
+      assert.equal(db.prepare('SELECT id FROM orders').get()?.id, order.id);
+      db.exec("INSERT INTO meta VALUES ('initialized', '1')");
+      assert.equal(getDb().orders[0].id, order.id);
+    } finally {
+      db.close();
+      await resetStoreRuntimeForTest();
+    }
+  });
+
+  it('retries an incomplete legacy migration after the missing data is repaired', async () => {
+    const dataDir = registerTempDir(fs.mkdtempSync(path.join(os.tmpdir(), 'hsl-migration-')));
+    await resetStoreRuntimeForTest({ dataDir });
+    const snapshot = path.join(dataDir, 'heshiliu-db.json');
+    const wal = path.join(dataDir, 'heshiliu-wal-1.ndjson');
+    const seed = createInitialSnapshot();
+    const order = { ...seed.orders[0], id: 'RECOVERED-FROM-WAL' };
+    const record = JSON.stringify({ rev: 9, patch: { orderUpsert: order } });
+    fs.writeFileSync(wal, record);
+    assert.throws(() => getDb());
+    fs.writeFileSync(snapshot, '{');
+    assert.throws(() => getDb());
+    fs.writeFileSync(snapshot, JSON.stringify({ ...seed, orders: [], revision: 8 }));
+    fs.writeFileSync(wal, '{\n' + record);
+    assert.throws(() => getDb());
+    fs.writeFileSync(wal, JSON.stringify({ rev: 10, patch: { orderUpsert: order } }));
+    assert.throws(() => getDb(), /Incomplete legacy WAL/);
+    fs.writeFileSync(wal, record);
+    assert.equal(getDb().revision, 9);
+    await resetStoreRuntimeForTest({ dataDir });
+    assert.deepEqual(getDb().orders.map(o => o.id), [order.id]);
+    await resetStoreRuntimeForTest();
+  });
+});
 
 function registerTempDir(dir: string): string {
   tempDirsToCleanup.push(dir);
