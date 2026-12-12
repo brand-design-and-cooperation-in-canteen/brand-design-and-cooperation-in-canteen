@@ -2,7 +2,7 @@ name: PR Scope & Isolation Guard
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled, unlabeled]
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
 
 jobs:
   scope-guard:
@@ -16,54 +16,36 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+          CROSS_MODULE: ${{ contains(github.event.pull_request.labels.*.name, 'cross-module-approved') }}
         run: |
-          set -e
-
-          # 带 cross-module-approved 标签经双方负责人确认后放行
-          if [[ ",$LABELS," == *",cross-module-approved,"* ]]; then
-            echo "PR 已带 cross-module-approved 标签（经负责人确认的跨模块变更），路径隔离门禁放行。"
-            exit 0
-          fi
-
-          FILES=$(git -c core.quotepath=false diff --name-only "$BASE_SHA" "$HEAD_SHA")
-          echo "Changed files:"
-          echo "$FILES"
-
-          # 禁止误提交 .zip 二进制压缩包
-          if echo "$FILES" | grep -Eq '\.zip$'; then
-            echo "::error::禁止在 PR 中直接提交 .zip 二进制压缩包（会整包覆盖他人改动）。请改为提交源码，或拆为独立 PR 并加 cross-module-approved 标签经负责人确认。"
-            echo "命中的压缩包文件：$(echo "$FILES" | grep -E '\.zip$' | tr '\n' ' ')"
-            exit 1
-          fi
-
-          # 禁止误提交 .data/ 运行时数据文件
-          if echo "$FILES" | grep -Eq '^\.data/'; then
-            echo "::error::禁止提交 .data/ 运行时数据文件（本地数据库/增量日志不应入库，会造成脏改动与冲突）。命中文件：$(echo "$FILES" | grep -E '^\.data/' | tr '\n' ' ')"
-            exit 1
-          fi
-
-          # 路径隔离：运营后台/根目录 与其他协作组目录不得混在同一 PR
-          DOMAINS=""
-          while IFS= read -r f; do
-            [ -z "$f" ] && continue
-            case "$f" in
-              何世榴顾客端UI与项目交付/*)
-                DOMAINS="$DOMAINS customer-ui" ;;
-              AI宣传视频剪辑助手/*)
-                DOMAINS="$DOMAINS video-editor" ;;
-              "public assets/"*)
-                DOMAINS="$DOMAINS public-assets" ;;
-              *)
-                DOMAINS="$DOMAINS admin-console" ;;
+          set -euo pipefail
+          # 只比较 PR 引入的变化。跨目录重命名同时检查原路径和新路径。
+          files=$(mktemp)
+          trap 'rm -f "$files"' EXIT
+          git diff --no-renames --name-only -z "$BASE_SHA...$HEAD_SHA" -- > "$files"
+          declare -A domains=()
+          while IFS= read -r -d '' f; do
+            printf 'Path: %q\n' "$f"
+            case "/${f,,}" in
+              */.data/*|*.zip|*.rar|*.7z)
+                echo '::error::请将运行数据和交付压缩包移出源码变更。'
+                exit 1 ;;
+              */.env.example) ;;
+              */.env|*/.env.*)
+                echo '::error::请移除本地环境配置，仅提交 .env.example 模板。'
+                exit 1 ;;
             esac
-          done <<< "$FILES"
+            case "$f" in
+              何世榴顾客端UI与项目交付/*|apps/customer-web/*) domains[customer-ui]=1 ;;
+              AI宣传视频剪辑助手/*|apps/video-editor/*) domains[video-editor]=1 ;;
+              services/menu-api/*) domains[menu-api]=1 ;;
+              "public assets/"*|design/*) domains[public-assets]=1 ;;
+              *) domains[admin-console]=1 ;;
+            esac
+          done < "$files"
 
-          UNIQUE_DOMAINS=$(echo "$DOMAINS" | tr ' ' '\n' | sed '/^$/d' | sort -u)
-          UNIQUE_COUNT=$(echo "$UNIQUE_DOMAINS" | wc -l)
-          if [ "$UNIQUE_COUNT" -gt 1 ]; then
-            echo "::error::当前 PR 同时修改了多个独立模块（或在同一 PR 中同时修改了运营后台/根目录与其他协作组目录）：$(echo "$UNIQUE_DOMAINS" | tr '\n' ' ')。请拆分为独立 PR 分别提交；确需跨模块联调时，先对齐接口契约，并由相关负责人确认后给 PR 加 cross-module-approved 标签。"
+          if [[ ${#domains[@]} -gt 1 && "$CROSS_MODULE" != true ]]; then
+            echo "::error::本次修改涉及多个模块 ${!domains[*]}。请拆分 PR，或由负责人确认后加 cross-module-approved 标签。"
             exit 1
           fi
-
-          echo "PR 路径隔离检查通过：仅涉及单一模块，且未包含 .zip / .data/ 文件。"
+          echo 'PR 路径隔离检查通过。'
