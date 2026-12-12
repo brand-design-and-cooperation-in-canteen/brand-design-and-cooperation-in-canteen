@@ -506,6 +506,8 @@ h1 { margin: 7px 0 0; font-family: STKaiti, KaiTi, serif; font-size: clamp(23px,
 #adDubbing { grid-column: 1/-1; color: var(--ink-soft); font-size: 13px; }
 #adDubbing summary { cursor: pointer; color: var(--red-dark); font-weight: 600; margin-bottom: 10px; }
 #adParagraph { width: 100%; margin-block: 12px; padding: 10px; border: 1px solid #d6ccbf; border-radius: 3px; color: var(--ink); font-size: 14px; line-height: 1.7; resize: vertical; }
+#adStyle { width: 100%; margin-top: 10px; }
+#adDubbing select { max-width: 100%; }
 #adScript:not([hidden]) { margin-block: 12px; display: grid; gap: 6px; }
 #adScript label { display: grid; grid-template-columns: 52px minmax(0,1fr); align-items: center; }
 #adMonitor { grid-column: 1/-1; min-width: 0; padding: 12px 0; border-block: 1px solid var(--line); color: var(--ink-soft); font-size: 13px; }

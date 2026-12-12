@@ -1,18 +1,23 @@
-"""Optional local Kokoro narration for the five-shot studio."""
+"""Local and opt-in remote narration for the five-shot studio."""
 
 import importlib.util
+import hashlib
 import io
 import json
 import math
 import os
 import re
+import subprocess
 import sys
+import tempfile
 import threading
+import urllib.error
+import urllib.request
 import wave
 from array import array
 from pathlib import Path
 
-from . import config, media
+from . import config, llm, media
 
 _default = config.TOOLS / "kokoro-multi-lang-v1_1"
 if not (_default / "model.onnx").is_file():
@@ -23,13 +28,102 @@ if not _model.is_file():
     _model = _root / "model.int8.onnx"
 _engine = None
 _slot = threading.Lock()
+_takes: dict[bytes, bytes] = {}
 _rate = 24000
+_qwen = Path(os.getenv("YANHU_QWEN_DIR") or config.TOOLS / "qwen-custom")
+_python = Path(os.getenv("YANHU_QWEN_PYTHON") or sys.executable)
+_api_model = os.getenv("YANHU_SPEECH_MODEL", "").strip()
+_api_voice = os.getenv("YANHU_SPEECH_VOICE", "").strip()
+_speakers = {"Eric": "Eric · 成都男声", "Serena": "Serena · 普通话女声", "Vivian": "Vivian · 普通话女声", "Ryan": "Ryan · 男声"}
 
 
 def available() -> bool:
     return importlib.util.find_spec("sherpa_onnx") is not None and _model.is_file() and all(
         (_root / name).is_file() for name in ("tokens.txt", "voices.bin", "lexicon-zh.txt")
     )
+
+
+def capabilities() -> dict:
+    engines = {}
+    if available():
+        engines["kokoro"] = {"label": "Kokoro · 本机"}
+    if _python.is_file() and all((_qwen / f).is_file() for f in (
+        "config.json", "model.safetensors", "speech_tokenizer/model.safetensors", "tokenizer_config.json",
+    )) and (os.getenv("YANHU_QWEN_PYTHON") or importlib.util.find_spec("qwen_tts")):
+        try:
+            info = json.loads((_qwen / "config.json").read_text(encoding="utf-8"))
+        except (ValueError, OSError):
+            info = {}
+        if isinstance(info, dict) and info.get("tts_model_type") == "custom_voice":
+            style = info.get("tts_model_size") == "1b7"
+            engines["qwen"] = {"label": "Qwen3 · 本机", "speakers": _speakers, "style": style}
+    if _api_model and _api_voice and llm.available() and config.FFMPEG:
+        engines["api"] = {"label": "语音 API · 联网", "speakers": {"configured": _api_voice}}
+    return engines
+
+
+def _remote_voice(text: str, output: Path) -> None:
+    body = {"model": _api_model, "input": text, "voice": _api_voice, "response_format": "wav"}
+    request = urllib.request.Request(config.API_BASE.rstrip("/") + "/audio/speech",
+        data=json.dumps(body).encode(), headers={"Content-Type": "application/json", "Authorization": f"Bearer {config.API_KEY}"})
+    try:
+        with llm._client.open(request, timeout=90) as response:
+            data = response.read(8 * 1024 * 1024 + 1)
+    except urllib.error.HTTPError as exc:
+        messages = {401: "语音接口鉴权失败", 403: "语音接口拒绝访问", 429: "语音接口限流，请稍后重试"}
+        raise media.MediaError(messages.get(exc.code, f"语音接口返回 HTTP {exc.code}")) from exc
+    except (OSError, ValueError) as exc:
+        raise media.MediaError("语音接口连接失败或超时") from exc
+    if not data or len(data) > 8 * 1024 * 1024 or data[:4] != b"RIFF" or data[8:12] != b"WAVE":
+        raise media.MediaError("语音接口需返回有效 WAV，最大 8 MB")
+    output.write_bytes(data)
+
+
+def _external(payload: dict, engine: str, text: str) -> bytes:
+    spec = capabilities().get(engine)
+    speaker = payload.get("speaker")
+    style = payload.get("style", "")
+    if not spec or not isinstance(speaker, str) or speaker not in spec["speakers"]:
+        raise media.MediaError("请检查所选配音引擎和音色配置")
+    if not isinstance(style, str) or len(style) > 100 or (style and not spec.get("style")):
+        raise media.MediaError("请检查当前模型的语气设置")
+    with tempfile.TemporaryDirectory(prefix="yanhu-speech-") as tmp:
+        path = Path(tmp) / "speech.wav"
+        if engine == "api":
+            _remote_voice(text, path)
+            data = media.run([config.FFMPEG, "-v", "error", "-f", "wav", "-i", str(path), "-t", "16",
+                              "-ar", "24000", "-ac", "1", "-f", "s16le", "pipe:1"], timeout=20).stdout
+        else:
+            job = json.dumps({"text": text, "style": style, "speaker": speaker}).encode()
+            files = ("config.json", "model.safetensors", "speech_tokenizer/model.safetensors", "generation_config.json")
+            version = [(_qwen / f).stat().st_mtime_ns for f in files if (_qwen / f).is_file()]
+            key = hashlib.sha256(job + json.dumps(version).encode()).digest()
+            if key in _takes:
+                return _takes[key]
+            try:
+                subprocess.run([str(_python), "-B", "-X", "utf8", str(Path(__file__).with_name("qwen_voice.py")),
+                                str(_qwen), str(path)], input=job, capture_output=True, check=True, timeout=420)
+            except subprocess.TimeoutExpired as exc:
+                raise media.MediaError("Qwen 配音超时，请缩短文案或换用轻量音色") from exc
+            except subprocess.CalledProcessError as exc:
+                if b"out of memory" in exc.stderr.lower() or b"MemoryError" in exc.stderr:
+                    raise media.MediaError("内存不足，请释放内存或换用 Kokoro") from exc
+                raise media.MediaError(f"Qwen 推理进程退出（{exc.returncode}），请检查独立环境和模型文件") from exc
+            except OSError as exc:
+                raise media.MediaError("Qwen 推理失败，请检查独立环境、模型和可用内存") from exc
+            with wave.open(str(path), "rb") as result:
+                if result.getparams()[:3] != (1, 2, _rate):
+                    raise media.MediaError("Qwen 输出格式不匹配")
+                data = result.readframes(16 * _rate)
+    if not data or not any(data):
+        raise media.MediaError("引擎返回了空白音频")
+    if len(data) > 30 * _rate:
+        raise media.MediaError("口播超过 15 秒，请精简后重试")
+    if engine == "qwen":
+        if len(_takes) == 2:
+            _takes.pop(next(iter(_takes)))
+        _takes[key] = data
+    return data
 
 
 def _load():
@@ -132,6 +226,9 @@ def _clean(samples: list[float]) -> bytes:
 
 def synthesize(payload: dict) -> bytes:
     global _engine
+    engine = payload.get("engine", "kokoro")
+    if engine not in ("kokoro", "qwen", "api"):
+        raise media.MediaError("未知配音引擎")
     lines, speaker = payload.get("lines"), payload.get("speaker")
     continuous = "text" in payload
     speed = payload.get("speed", 1.0)
@@ -149,14 +246,17 @@ def synthesize(payload: dict) -> bytes:
         raise media.MediaError("请填写五镜旁白，每镜最多 32 字，允许留空")
     else:
         boundaries = [0, 2.5, 5.5, 8.5, 12, 15] if payload.get("preset") == "gather" else [0, 3, 6.5, 9.5, 12, 15]
-    if type(speaker) is not int or speaker not in (3, 16, 31, 58, 68):
-        raise media.MediaError("请选择可用音色")
-    if not available():
-        raise media.MediaError("当前环境缺少 sherpa-onnx 或中文配音模型")
+    if engine == "kokoro":
+        if type(speaker) is not int or speaker not in (3, 16, 31, 58, 68):
+            raise media.MediaError("请选择可用音色")
+        if not available():
+            raise media.MediaError("当前环境缺少 sherpa-onnx 或中文配音模型")
+    elif not continuous or speed != 1:
+        raise media.MediaError("该引擎仅支持整段原速朗读")
     if not _slot.acquire(blocking=False):
         raise media.MediaError("正在处理另一条旁白，请稍后重试")
     try:
-        if _engine is None:
+        if engine == "kokoro" and _engine is None:
             _engine = _load()
         pcm = bytearray(15 * _rate * 2)
         for i, text in enumerate(lines):
@@ -164,6 +264,9 @@ def synthesize(payload: dict) -> bytes:
                 continue
             limit = boundaries[i + 1] - boundaries[i] - .2
             text = re.sub(r"([¥￥]?)\s*(\d+)(?:\.(\d+))?([%％]?)", _spoken_number, text.strip())
+            if engine != "kokoro":
+                pcm = _external(payload, engine, text)
+                break
             audio = _engine.generate(text, sid=speaker, speed=speed)
             samples = audio.samples
             if not continuous and "speed" not in payload and len(samples) > _rate * limit:
