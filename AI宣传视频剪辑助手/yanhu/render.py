@@ -127,8 +127,43 @@ def _wrap(text: str, width: int = 13) -> str:
     return "\n".join(lines[:3])
 
 
-def _drawtext_escape(value: str) -> str:
-    return value.replace("\\", r"\\").replace(":", r"\:").replace("'", r"\'").replace("%", r"\%")
+def _promo_filters(promo, job_dir, font, width, height, total):
+    if not isinstance(promo, dict):
+        raise media.MediaError("宣传内容格式无效")
+    if not font:
+        raise media.MediaError("宣传标题需要中文字体，请设置 YANHU_FONT")
+    def field(name, limit):
+        value = promo.get(name, "")
+        if not isinstance(value, str) or len(value) > limit or "\x00" in value:
+            raise media.MediaError("宣传文字过长或含无效字符")
+        return " ".join(value.split())
+
+    title, action = field("title", 18), field("action", 18)
+    detail = " · ".join(filter(None, [field("detail", 26), field("price", 16)]))
+    store = field("store", 26)
+    if not (title and action and store):
+        raise media.MediaError("请补全宣传菜名、门店和行动提示")
+    span = min(3, total / 2)
+    layers = []
+    for tag, headline, subline, condition in [
+        ("open", title, detail, f"lt(t,{span:.4f})"),
+        ("close", action, store, f"gte(t,{total - span:.4f})"),
+    ]:
+        for key, text, y, scale, color in [
+            ("title", headline, .15, .071, "white"),
+            ("detail", subline, .15 + .102 * min(width, height) / height, .043, "0xffe3a9"),
+        ]:
+            if not text:
+                continue
+            size = int(min(min(width, height) * scale, width * .86 / len(text)))
+            path = job_dir / f"promo_{tag}_{key}.txt"
+            path.write_text(text, encoding="utf-8")
+            layers.append(
+                f"drawtext=expansion=none:fontfile={font}:textfile={path.name}:"
+                f"fontsize={size}:fontcolor={color}:box=1:boxcolor=black@0.65:"
+                f"boxborderw={size // 5}:x=w*0.07:y=h*{y:.5f}:enable='{condition}'"
+            )
+    return layers
 
 
 def build_command(payload: dict, job_dir: Path) -> tuple[list[str], float]:
@@ -195,6 +230,10 @@ def build_command(payload: dict, job_dir: Path) -> tuple[list[str], float]:
 
     font = _font_for_job(job_dir)
     label = "vcat"
+    if payload.get("promotion"):
+        layers = _promo_filters(payload["promotion"], job_dir, font, width, height, total)
+        filters.append(f"[{label}]{','.join(layers)}[promoted]")
+        label = "promoted"
     if font:
         font_size = max(26, round(height / 32))
         border = max(2, round(font_size / 18))
@@ -218,10 +257,11 @@ def build_command(payload: dict, job_dir: Path) -> tuple[list[str], float]:
             )
             label = f"v{label}{index}"
 
-        watermark = _drawtext_escape((payload.get("watermark") or payload.get("brand") or "").strip()[:16])
+        watermark = (payload.get("watermark") or payload.get("brand") or "").strip()[:16]
         if watermark:
+            (job_dir / "watermark.txt").write_text(watermark, encoding="utf-8")
             filters.append(
-                f"[{label}]drawtext=fontfile={font}:text='{watermark}':"
+                f"[{label}]drawtext=expansion=none:fontfile={font}:textfile=watermark.txt:"
                 f"fontsize={round(font_size * 0.62)}:fontcolor=white@0.72:"
                 f"borderw=2:bordercolor=black@0.45:x={round(width * 0.045)}:y={round(height * 0.045)}"
                 f"[vfinal]"

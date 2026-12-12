@@ -90,6 +90,9 @@
     if (!bridge) return toast("剪辑台尚未就绪");
     const clips = bridge.getTimeline();
     if (!clips.length) return toast("请先生成时间线");
+    const promotion = window.YH.promo.snapshot();
+    if (promotion.enabled && (!promotion.title || !promotion.store || !promotion.action))
+      return toast("请补全宣传菜名、门店和行动提示");
 
     state.busy = true;
     els.button.disabled = true;
@@ -111,6 +114,7 @@
 
       const payload = {
         session: state.session,
+        promotion: promotion.enabled ? promotion : null,
         ratio: els.ratio.value,
         watermark: els.watermark.value.trim(),
         cleanSpeech: document.querySelector("#speechClean").checked,

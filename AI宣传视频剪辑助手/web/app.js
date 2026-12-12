@@ -79,7 +79,7 @@
       shots: ["成品极近景开场", "辣椒与食材快切", "下锅爆炒", "颠勺慢动作", "浇汁细节", "夹菜拉近", "菜名与到店引导"]
     },
     "人物故事": {
-      hook: subject => `做 ${subject} 这件事，他认真了很多年。`,
+      hook: subject => `做${subject}，哪一步最舍不得省？`,
       music: "温暖木吉他 · 环境原声",
       shots: ["人物准备工作的背影", "手部动作细节", "自然采访同期声", "与团队沟通", "烹饪过程", "人物与菜同框", "一句朴素的收尾"]
     },
@@ -728,6 +728,9 @@
       const sourceTime = clip.start + location.offset, segment = asset.semantic.transcript.segments.find(item => sourceTime >= Number(item.start) && sourceTime <= Number(item.end));
       if (segment?.text) return segment.text;
     }
+    if (state.script.storyCues) {
+      return window.YH.editor.getScriptSubtitles(totalDuration()).find(cue => time >= cue.start && time < cue.end)?.text || "";
+    }
     const ratio = time / Math.max(totalDuration(), 1);
     const brand = window.YH?.brand?.brand || {};
     const lines = state.script.captions && state.script.captions.length
@@ -742,6 +745,7 @@
     els.programTime.textContent = `${formatTime(current)}.${Math.floor(current % 1 * 10)}`;
     els.programDuration.textContent = `${formatTime(total)}.${Math.floor(total % 1 * 10)}`;
     els.programScrubber.max = Math.max(total, .01); els.programScrubber.value = current;
+    window.YH.promo?.preview(current, total);
     els.programPlayBtn.textContent = state.program.playing ? "Ⅱ" : "▶";
     els.programStatus.textContent = state.timeline.length ? `${state.program.clipIndex + 1}/${state.timeline.length} · ${state.program.playing ? "正在播放" : "已暂停"}` : "等待生成时间线";
     const subtitle = currentSubtitle(current); els.programSubtitle.textContent = subtitle; els.programSubtitle.classList.toggle("hidden", !subtitle);
@@ -840,6 +844,7 @@
   $("#exportBtn").addEventListener("click", () => {
     const exportData = {
       version: "0.4.1", exportedAt: new Date().toISOString(), engine: "yanhu-editor",
+      promotion: window.YH.promo.snapshot(),
       brief: state.brief, script: state.script,
       assets: state.assets.map(({ id, name, size, duration, type, status, analysis, semanticStatus, semantic, offlineTranscript }) => ({ id, name, size, duration, type, status, analysis, semanticStatus, semantic, offlineTranscript })),
       editDecisionList: state.timeline.map((clip, order) => ({ order, ...clip, duration: clipDuration(clip) })),
@@ -851,6 +856,8 @@
 
   $("#newProjectBtn").addEventListener("click", () => {
     if (!confirm("确定新建项目？当前素材与时间线会被清空。")) return;
+    window.YH.promo.reset();
+    window.YH.founder.reset();
     state.assets.forEach(asset => URL.revokeObjectURL(asset.url));
     stopProgram(); Object.assign(state, { brief: { ...initialBrief }, script: null, assets: [], timeline: [], suggestions: [], selectedClipId: null, history: [], analysisRunning: false, captionsEnabled: false, program: { playing: false, currentTime: 0, clipIndex: 0, raf: 0, switching: false } });
     Object.entries(initialBrief).forEach(([key, value]) => { els.briefForm.elements[key].value = value; });
@@ -873,6 +880,19 @@
   // 对外的数据桥：品牌层、菜单模块、渲染面板通过它读取当前项目状态
   window.YH = window.YH || {};
   window.YH.editor = {
+    useStory(brief, script) {
+      state.brief = {...getBrief(), ...brief};
+      for (const [key, value] of Object.entries(state.brief)) {
+        if (els.briefForm.elements[key]) els.briefForm.elements[key].value = value;
+      }
+      state.script = script;
+      state.captionsEnabled = true;
+      renderScript();
+      updatePreviewRatio();
+      updateAnalysisBoard();
+      renderTimeline();
+      saveLocal();
+    },
     getTimeline() {
       return state.timeline.map(clip => ({
         id: clip.id, assetId: clip.assetId, name: clip.name,
@@ -915,6 +935,10 @@
     },
     getScriptSubtitles(total) {
       if (!state.script) return [];
+      if (state.script.storyCues) {
+        const scale = total / Number(state.brief.duration);
+        return state.script.storyCues.map(cue => ({...cue, start: cue.start * scale, end: cue.end * scale}));
+      }
       const lines = (state.script.captions && state.script.captions.length)
         ? state.script.captions.filter(Boolean)
         : [state.script.hook].filter(Boolean);
