@@ -209,7 +209,8 @@
     });
     $("#renderRatio").value = ratio;
     $("#renderWatermark").value = label;
-    window.YH.promo.useFilm(title, label, question, platform);
+    const quote = mode === "main" && consent.checked ? interview.value.trim() : "";
+    window.YH.promo.useFilm(title, label, question, platform, quote);
     $("#filmTip").textContent = "已更新分镜、封面和字幕。更改后需重新应用，原声字幕优先。";
   };
   function reset() {

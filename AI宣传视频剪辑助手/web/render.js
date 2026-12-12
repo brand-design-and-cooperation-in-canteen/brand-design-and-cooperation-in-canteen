@@ -85,14 +85,6 @@
     return data;
   }
 
-  const channels = [
-    ["抖音", "9:16", "到店尝尝，评论区说说你的感受"],
-    ["小红书", "4:5", "收藏这家店，下次一起去"],
-    ["视频号", "9:16", "转给想一起吃饭的人"],
-    ["门店电视", "16:9", "欢迎入席"],
-    ["菜单详情页", "1:1", "喜欢这道菜？加入点单"]
-  ];
-
   async function startRender(batch) {
     if (state.busy) return;
     const bridge = editor();
@@ -101,8 +93,9 @@
     if (!clips.length) return toast("请先生成时间线");
     if (clips.length > 32) return toast("时间线超过 32 段，请先精简");
     const promotion = window.YH.promo.snapshot();
-    if (promotion.enabled && (!promotion.title || !promotion.store || !promotion.action))
-      return toast("请补全宣传菜名、门店和行动提示");
+    const plans = batch ? window.YH.promo.plans() : [{...promotion, ratio: els.ratio.value}];
+    const incomplete = plans.find(p => p.enabled && (!p.title || !p.store || !p.action));
+    if (incomplete) return toast(`请补全${incomplete.channel}的片名、门店和片尾邀请`);
 
     state.busy = true;
     els.button.disabled = els.batch.disabled = true;
@@ -118,7 +111,6 @@
         gain: Number(document.querySelector("#musicGain").value),
         duck: document.querySelector("#musicDuck").checked} : null;
       const title = bridge.getProjectTitle();
-      const plans = batch ? channels : [[title, els.ratio.value, promotion.action]];
       const payload = {
         session: state.session, music,
         motionPush: document.querySelector("#motionPush").checked,
@@ -141,10 +133,11 @@
         if (!audio.hasAudio) throw new Error("配乐文件没有音轨");
       }
       let completed = 0;
-      for (const [name, ratio, action] of plans) {
+      for (const plan of plans) {
+        const name = batch ? `${plan.channel}-${plan.title || title}` : title;
         try {
-          await renderOne({...payload, ratio, title: name,
-            promotion: promotion.enabled ? {...promotion, action} : null});
+          await renderOne({...payload, ratio: plan.ratio, title: name,
+            promotion: plan.enabled ? plan : null});
           completed++;
         } catch (error) {
           log(`${name} 失败：${error.message}`);

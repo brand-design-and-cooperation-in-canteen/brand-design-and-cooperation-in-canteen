@@ -139,29 +139,40 @@ def _promo_filters(promo, job_dir, font, width, height, total):
         return " ".join(value.split())
 
     title, action = field("title", 18), field("action", 18)
-    detail = " · ".join(filter(None, [field("detail", 26), field("price", 16)]))
+    hook = field("hook", 24) or title
+    detail = field("detail", 26)
+    beat = field("beat", 26)
+    caption = " · ".join(filter(None, [detail if hook == title else title, field("price", 16)]))
     store = field("store", 26)
     if not (title and action and store):
         raise media.MediaError("请补全宣传菜名、门店和行动提示")
-    span = min(3, total / 2)
+    show_beat = total >= 6 and beat
+    span = min(3, total / (3 if show_beat else 2))
+    scenes = [("open", hook, caption, 0, span)]
+    if show_beat:
+        scenes.append(("beat", beat, title, (total - span) / 2, (total + span) / 2))
+    scenes.append(("close", action, store, total - span, total))
     layers = []
-    for tag, headline, subline, condition in [
-        ("open", title, detail, f"lt(t,{span:.4f})"),
-        ("close", action, store, f"gte(t,{total - span:.4f})"),
-    ]:
-        for key, text, y, scale, color in [
-            ("title", headline, .15, .071, "white"),
-            ("detail", subline, .15 + .102 * min(width, height) / height, .043, "0xffe3a9"),
+    top = round(height * .15)
+    for tag, headline, subline, start, end in scenes:
+        condition = f"gte(t,{start:.6f})*lt(t,{end:.6f})"
+        layers.extend([
+            f"drawbox=x=0:y={top}:w=iw:h=188:color=0x100c0a@0.78:t=fill:enable='{condition}'",
+            f"drawbox=x=iw*.055:y={top+26}:w=7:h=136:color=0xd1ab66:t=fill:enable='{condition}'",
+        ])
+        for key, text, baseline, max_size, color in [
+            ("title", headline, 88, 68, "0xfffaf0"),
+            ("detail", subline, 148, 40, "0xffe3a9"),
         ]:
             if not text:
                 continue
-            size = int(min(min(width, height) * scale, width * .86 / len(text)))
+            size = int(min(max_size, width * .82 / len(text)))
             path = job_dir / f"promo_{tag}_{key}.txt"
             path.write_text(text, encoding="utf-8")
             layers.append(
                 f"drawtext=expansion=none:fontfile={font}:textfile={path.name}:"
-                f"fontsize={size}:fontcolor={color}:box=1:boxcolor=black@0.65:"
-                f"boxborderw={size // 5}:x=w*0.07:y=h*{y:.5f}:enable='{condition}'"
+                f"fontsize={size}:fontcolor={color}:x=w*.085:y={top+baseline}-ascent:"
+                f"enable='{condition}'"
             )
     return layers
 
@@ -209,8 +220,19 @@ def build_command(payload: dict, job_dir: Path) -> tuple[list[str], float]:
                        f"crop={width}:{height}:(iw-ow)*{focus}:(ih-oh)/2,"
                        f"zoompan=z='1+0.04*(1-cos(PI*min(1,on/{frames})))':"
                        f"x='(iw-iw/zoom)*{focus}':y='(ih-ih/zoom)/2':d=1:s={width}x{height}:fps=30")
-        filters.append(f"[{index}:v]trim=start={start:.3f}:end={start + duration:.3f},"
-                       f"setpts=PTS-STARTPTS,fps=30,{framing},setsar=1,format=yuv420p[v{index}]")
+        trimmed = (f"[{index}:v]trim=start={start:.3f}:end={start + duration:.3f},"
+                   "setpts=PTS-STARTPTS,fps=30")
+        # Keep the complete shot in the foreground when adapting portrait footage to wide screens.
+        if payload.get("promotion") and not motion and info.get("width", 0) * height != info.get("height", 0) * width:
+            filters.extend([
+                f"{trimmed},split=2[bg{index}][fg{index}]",
+                f"[bg{index}]scale={width//4}:{height//4}:force_original_aspect_ratio=increase,"
+                f"crop={width//4}:{height//4},gblur=sigma=13,eq=brightness=-0.15,scale={width}:{height},setsar=1[soft{index}]",
+                f"[fg{index}]scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1[sharp{index}]",
+                f"[soft{index}][sharp{index}]overlay=(W-w)/2:(H-h)/2:shortest=1,format=yuv420p[v{index}]",
+            ])
+        else:
+            filters.append(f"{trimmed},{framing},setsar=1,format=yuv420p[v{index}]")
         if info["hasAudio"]:
             filters.append(
                 f"[{index}:a]atrim=start={start:.3f}:end={start + duration:.3f},"
@@ -299,9 +321,9 @@ def build_command(payload: dict, job_dir: Path) -> tuple[list[str], float]:
     command = [
         config.FFMPEG, "-y", "-hide_banner", "-loglevel", "error",
         *inputs,
-        "-filter_complex", ";".join(filters),
+        "-filter_complex_threads", "3", "-filter_complex", ";".join(filters),
         "-map", f"[{label}]", "-map", f"[{audio_label}]",
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+        "-c:v", "libx264", "-threads:v", "4", "-preset", "veryfast", "-crf", "20",
         "-pix_fmt", "yuv420p", "-r", "30",
         "-c:a", "aac", "-b:a", "128k", "-ar", "48000",
         "-movflags", "+faststart",
