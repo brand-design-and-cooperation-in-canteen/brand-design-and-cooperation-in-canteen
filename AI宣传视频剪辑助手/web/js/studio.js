@@ -36,7 +36,7 @@
   const ease = t => .5 - .5 * Math.cos(Math.PI * Math.min(1, Math.max(0, t)));
   const endAt = i => scenes[i + 1]?.start ?? duration;
 
-  function picture(scene, t, target = ctx) {
+  function picture(scene, t, target) {
     const image = scene.photo || pictures.get(scene.key);
     if (!image) {
       target.fillStyle = "#382922";
@@ -668,6 +668,7 @@
     status.textContent = insert ? "短片已加入素材库" : "已导出竖屏 MP4 · 1080 × 1920";
   }
   async function exportFilm(insert) {
+    window.YH.founder.recheck();
     if (exporting) return;
     const missing = scenes.findIndex(s => !s.photo && !pictures.has(s.key));
     if (missing >= 0) {
@@ -720,6 +721,7 @@
   $("#adInsert").onclick = () => exportFilm(true);
   $("#adCancel").onclick = () => exporting?.abort();
   $("#adCover").onclick = async () => {
+    window.YH.founder.recheck();
     stop();
     window.YH.subtitles.download(await jpeg(), "何世榴-封面.jpg", "image/jpeg");
   };
@@ -740,6 +742,7 @@
     newReel();
   };
   async function applyPromotion(plan, frame) {
+    if (plan.interviewQuote && !window.YH.founder.recheck().includes(plan.interviewQuote)) return;
     if (exporting || !confirm("用当前宣传资料重新编排短片？原来的短片照片、文字和旁白将替换。")) return;
     stop();
     const id = revision;
@@ -750,7 +753,7 @@
       $("#promoStatus").textContent = "无法读取封面，请重新选择照片";
       return;
     }
-    if (id !== revision || exporting) { photo.close(); return; }
+    if (id !== revision || exporting || (plan.interviewQuote && !window.YH.founder.recheck().includes(plan.interviewQuote))) { photo.close(); return; }
     preset.value = plan.story ? "origin" : "gather";
     newReel();
     Object.assign(scenes[0], {photo, x: .5, y: .5, title: plan.hook || plan.title,

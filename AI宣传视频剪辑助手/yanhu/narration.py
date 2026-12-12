@@ -1,6 +1,5 @@
 """Local and opt-in remote narration for the five-shot studio."""
 
-import importlib.util
 import hashlib
 import io
 import json
@@ -13,58 +12,59 @@ import tempfile
 import threading
 import urllib.error
 import urllib.request
+from urllib.parse import urlsplit
 import wave
 from array import array
 from pathlib import Path
 
-from . import config, llm, media
+from . import config, llm, media, runtime
 
-_default = config.TOOLS / "kokoro-multi-lang-v1_1"
-if not (_default / "model.onnx").is_file():
-    _default = config.TOOLS / "kokoro-int8-multi-lang-v1_1"
-_root = Path(os.getenv("YANHU_KOKORO_DIR") or _default)
-_model = _root / "model.onnx"
-if not _model.is_file():
-    _model = _root / "model.int8.onnx"
 _engine = None
 _slot = threading.Lock()
 _takes: dict[bytes, bytes] = {}
 _rate = 24000
-_qwen = Path(os.getenv("YANHU_QWEN_DIR") or config.TOOLS / "qwen-custom")
-_python = Path(os.getenv("YANHU_QWEN_PYTHON") or sys.executable)
 _api_model = os.getenv("YANHU_SPEECH_MODEL", "").strip()
 _api_voice = os.getenv("YANHU_SPEECH_VOICE", "").strip()
 _speakers = {"Eric": "Eric · 成都男声", "Serena": "Serena · 普通话女声", "Vivian": "Vivian · 普通话女声", "Ryan": "Ryan · 男声"}
 
 
 def available() -> bool:
-    return importlib.util.find_spec("sherpa_onnx") is not None and _model.is_file() and all(
-        (_root / name).is_file() for name in ("tokens.txt", "voices.bin", "lexicon-zh.txt")
-    )
+    return runtime.kokoro_model(config.TOOLS) is not None
+
+
+def _speech_url() -> str:
+    base = config.API_BASE_VALUE.strip()
+    if not base or not _api_model or not _api_voice or not llm.available() or not config.FFMPEG:
+        return ""
+    try:
+        parsed = urlsplit(base)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username is not None:
+            return ""
+        if parsed.query or parsed.fragment or parsed.port == 0 or any(c.isspace() for c in base):
+            return ""
+    except ValueError:
+        return ""
+    return config.normalize_base(base).removesuffix("/audio/speech") + "/audio/speech"
 
 
 def capabilities() -> dict:
     engines = {}
     if available():
         engines["kokoro"] = {"label": "Kokoro · 本机"}
-    if _python.is_file() and all((_qwen / f).is_file() for f in (
-        "config.json", "model.safetensors", "speech_tokenizer/model.safetensors", "tokenizer_config.json",
-    )) and (os.getenv("YANHU_QWEN_PYTHON") or importlib.util.find_spec("qwen_tts")):
-        try:
-            info = json.loads((_qwen / "config.json").read_text(encoding="utf-8"))
-        except (ValueError, OSError):
-            info = {}
-        if isinstance(info, dict) and info.get("tts_model_type") == "custom_voice":
-            style = info.get("tts_model_size") == "1b7"
-            engines["qwen"] = {"label": "Qwen3 · 本机", "speakers": _speakers, "style": style}
-    if _api_model and _api_voice and llm.available() and config.FFMPEG:
+    qwen = runtime.qwen_custom_voice(config.TOOLS)
+    if qwen:
+        engines["qwen"] = {"label": "Qwen3 · 本机", "speakers": _speakers, "style": qwen[2]}
+    if _speech_url():
         engines["api"] = {"label": "语音 API · 联网", "speakers": {"configured": _api_voice}}
     return engines
 
 
 def _remote_voice(text: str, output: Path) -> None:
     body = {"model": _api_model, "input": text, "voice": _api_voice, "response_format": "wav"}
-    request = urllib.request.Request(config.API_BASE.rstrip("/") + "/audio/speech",
+    url = _speech_url()
+    if not url:
+        raise media.MediaError("请显式配置语音服务地址、模型与音色")
+    request = urllib.request.Request(url,
         data=json.dumps(body).encode(), headers={"Content-Type": "application/json", "Authorization": f"Bearer {config.API_KEY}"})
     try:
         with llm._client.open(request, timeout=90) as response:
@@ -94,15 +94,19 @@ def _external(payload: dict, engine: str, text: str) -> bytes:
             data = media.run([config.FFMPEG, "-v", "error", "-f", "wav", "-i", str(path), "-t", "16",
                               "-ar", "24000", "-ac", "1", "-f", "s16le", "pipe:1"], timeout=20).stdout
         else:
+            runtime_info = runtime.qwen_custom_voice(config.TOOLS)
+            if not runtime_info:
+                raise media.MediaError("请检查 Qwen 模型目录和独立环境")
+            root, python, _ = runtime_info
             job = json.dumps({"text": text, "style": style, "speaker": speaker}).encode()
             files = ("config.json", "model.safetensors", "speech_tokenizer/model.safetensors", "generation_config.json")
-            version = [(_qwen / f).stat().st_mtime_ns for f in files if (_qwen / f).is_file()]
+            version = [(root / f).stat().st_mtime_ns for f in files if (root / f).is_file()]
             key = hashlib.sha256(job + json.dumps(version).encode()).digest()
             if key in _takes:
                 return _takes[key]
             try:
-                subprocess.run([str(_python), "-B", "-X", "utf8", str(Path(__file__).with_name("qwen_voice.py")),
-                                str(_qwen), str(path)], input=job, capture_output=True, check=True, timeout=420)
+                subprocess.run([str(python), "-B", "-X", "utf8", str(Path(__file__).with_name("qwen_voice.py")),
+                                str(root), str(path)], input=job, capture_output=True, check=True, timeout=420)
             except subprocess.TimeoutExpired as exc:
                 raise media.MediaError("Qwen 配音超时，请缩短文案或换用轻量音色") from exc
             except subprocess.CalledProcessError as exc:
@@ -129,39 +133,54 @@ def _external(payload: dict, engine: str, text: str) -> bytes:
 def _load():
     import sherpa_onnx as speech
 
+    path = runtime.kokoro_model(config.TOOLS)
+    if not path:
+        raise media.MediaError("请检查 Kokoro 模型目录")
     model = speech.OfflineTtsKokoroModelConfig(
-        model=str(_model), voices=str(_root / "voices.bin"),
-        tokens=str(_root / "tokens.txt"), lexicon=str(_root / "lexicon-zh.txt"), lang="zh",
+        model=str(path), voices=str(path.parent / "voices.bin"),
+        tokens=str(path.parent / "tokens.txt"), lexicon=str(path.parent / "lexicon-zh.txt"), lang="zh",
     )
     return speech.OfflineTts(speech.OfflineTtsConfig(
         model=speech.OfflineTtsModelConfig(kokoro=model, num_threads=3)))
+
+
+def spoken_text(text: str) -> str:
+    text = text.strip().translate(str.maketrans("０１２３４５６７８９．％", "0123456789.%"))
+    return re.sub(r"([¥￥]?)\s*(\d{1,3}(?:[,，]\d{3})+(?!\d)|\d+)(?:\.(\d+))?(%?)", _spoken_number, text)
 
 
 def _spoken_number(match: re.Match) -> str:
     # The Mandarin lexicon silently skips Arabic numerals. Keep identifiers
     # and calendar years digit-by-digit, and read menu amounts as quantities.
     currency, whole, fraction, percent = match.groups()
+    whole = whole.replace(",", "").replace("，", "")
     digits = "零一二三四五六七八九"
     after = match.string[match.end():]
     year = len(whole) == 4 and after.startswith("年")
-    if year or len(whole) > 4 or whole.startswith("0"):
+    if year or (len(whole) > 4 and not (currency or after.startswith("元"))) or whole.startswith("0"):
         spoken = "".join(digits[int(d)] for d in whole)
     else:
-        spoken = ""
-        for i, digit in enumerate(whole):
-            if digit == "0":
-                continue
-            if i and whole[i - 1] == "0":
-                spoken += "零"
-            unit = ("", "十", "百", "千")[len(whole) - i - 1]
-            if not (i == 0 and digit == "1" and unit == "十"):
-                spoken += digits[int(digit)]
-            spoken += unit
+        spoken = _quantity(int(whole))
     if fraction:
         spoken += "点" + "".join(digits[int(d)] for d in fraction)
     if currency and not after.startswith("元"):
         spoken += "元"
     return "百分之" + spoken if percent else spoken
+
+
+def _quantity(value: int) -> str:
+    digits = "零一二三四五六七八九"
+    if value < 10:
+        return digits[value]
+    for scale, unit in ((100000000, "亿"), (10000, "万"), (1000, "千"), (100, "百"), (10, "十")):
+        if value >= scale:
+            high, low = divmod(value, scale)
+            prefix = "" if value < 20 else _quantity(high)
+            if not low:
+                return prefix + unit
+            zero = "零" if low * 10 < scale else ""
+            one = "一" if 10 <= low < 20 else ""
+            return prefix + unit + zero + one + _quantity(low)
 
 
 def audition(source: Path) -> tuple[bytes, dict]:
@@ -263,7 +282,7 @@ def synthesize(payload: dict) -> bytes:
             if not text.strip():
                 continue
             limit = boundaries[i + 1] - boundaries[i] - .2
-            text = re.sub(r"([¥￥]?)\s*(\d+)(?:\.(\d+))?([%％]?)", _spoken_number, text.strip())
+            text = spoken_text(text)
             if engine != "kokoro":
                 pcm = _external(payload, engine, text)
                 break

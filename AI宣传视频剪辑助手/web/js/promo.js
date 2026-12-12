@@ -76,7 +76,8 @@
     return [headline, [line, plan.price].filter(Boolean).join(" · ")];
   }
 
-  function paint(scene = view) {
+  function paint() {
+    const scene = view;
     const plan = snapshot();
     const {title, detail, store, price, channel} = plan;
     const cover = scene === "cover";
@@ -268,6 +269,7 @@
     };
   }
   $("#promoBrief").onclick = () => {
+    window.YH.founder.recheck();
     const {title, detail, price, channel, store, action, hook, beat, ratio} = snapshot();
     if (!title) return ui.Status.textContent = "请先填写菜名";
     $("#subject").value = title;
@@ -285,6 +287,7 @@
     refresh();
   };
   $("#campaignDownload").onclick = () => {
+    window.YH.founder.recheck();
     if (!ui.Title.value.trim()) return ui.Status.textContent = "请先填写片名或菜名";
     const text = plans().map(p => [
       `## ${p.channel} · ${p.ratio}`, `开场：${p.hook || p.title}`, `片中：${p.beat || "保留画面"}`,
@@ -318,6 +321,7 @@
     } catch { ui.Status.textContent = "无法读取这张照片，请更换图片"; }
   };
   $("#promoCopyBtn").onclick = async () => {
+    window.YH.founder.recheck();
     if (!ui.Copy.value.trim()) return ui.Status.textContent = "请先填写菜名或文案";
     try {
       await navigator.clipboard.writeText(ui.Copy.value);
@@ -342,6 +346,7 @@
     ui.Status.textContent = "已取当前帧";
   };
   $("#promoSave").onclick = () => {
+    window.YH.founder.recheck();
     const {title, channel} = snapshot();
     if (!title) return ui.Status.textContent = "请先填写菜名";
     showView("cover");
@@ -372,6 +377,7 @@
       button.className = "button ghost";
       button.textContent = sentence;
       button.onclick = () => {
+        if (!quotes.contains(button) || window.YH.founder.recheck() !== quote) return;
         ui.Beat.value = sentence;
         ui.Beat.dispatchEvent(new Event("input"));
         drafts.get(ui.Channel.value).interviewQuote = sentence;
@@ -382,16 +388,24 @@
     refresh();
   }
   document.addEventListener("yh:interview-withdrawn", () => {
-    $("#promoQuotes").replaceChildren();
-    $("#promoQuotes").hidden = true;
+    const quotes = $("#promoQuotes");
+    const sentences = [...quotes.querySelectorAll("button")].map(button => button.textContent);
+    quotes.replaceChildren();
+    quotes.hidden = true;
     for (const draft of drafts.values()) {
-      if (!draft.interviewQuote) continue;
-      for (const field of ["beat", "copy"]) {
-        if (draft[field]?.includes(draft.interviewQuote)) delete draft[field];
+      for (const field of ["hook", "beat", "action", "copy"]) {
+        for (const sentence of sentences) {
+          if (!draft[field]?.includes(sentence)) continue;
+          draft[field] = draft[field].replaceAll(sentence, "").trim();
+          if (!draft[field]) delete draft[field];
+        }
       }
       delete draft.interviewQuote;
     }
+    for (const sentence of sentences) $("#sellingPoint").value = $("#sellingPoint").value.replaceAll(sentence, "");
     refresh();
+    const plan = snapshot();
+    for (const key of ["Hook", "Beat", "Action", "Copy"]) ui[key].value = plan[key.toLowerCase()];
   });
   window.YH.promo = {snapshot, plans, preview, reset, selectDish, useFilm};
   document.addEventListener("yh:menu-change", syncMenu);

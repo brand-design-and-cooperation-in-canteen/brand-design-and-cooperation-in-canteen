@@ -3,7 +3,15 @@
   const interview = $("#filmInterview"), source = $("#filmSource"), consent = $("#filmConsent");
   const store = $("#filmStore"), play = $("#filmPlay"), speed = $("#filmSpeed");
   const raw = $("#interviewRaw"), extract = $("#extractQuotes"), quoteStatus = $("#quoteStatus");
-  let extraction, selected;
+  let extraction, selected, approval;
+  function approvedQuote() {
+    if (!approval || !consent.checked || approval.source !== source.value.trim() || approval.text !== interview.value.trim()) return "";
+    return approval.text;
+  }
+  function recheck() {
+    if (approval && !approvedQuote()) withdraw();
+    return approvedQuote();
+  }
   function clearQuotes() {
     extraction?.abort();
     extraction = null;
@@ -63,7 +71,7 @@
 
   function sequence(includeQuote = true) {
     const where = locations[store.value];
-    const approved = includeQuote && consent.checked && source.value.trim() && interview.value.trim();
+    const approved = includeQuote && approvedQuote();
     const intro = "俯拍三副碗筷，依次落桌。镜头抬起，找到今天的何世榴";
     const origin = "今天的主理人推开门，切到手绘的三张台平面图，标明示意";
     const voice = "固定中近景，主理人在工作间隙讲一次真事。问她当时最难的是什么，后来选了哪条路";
@@ -183,6 +191,7 @@
     read();
   }
   function withdraw() {
+    approval = null;
     consent.checked = false;
     window.YH.editor.withdrawInterview();
     refresh();
@@ -212,25 +221,32 @@
     else refresh();
   };
   store.onchange = refresh;
-  consent.onchange = () => consent.checked ? refresh() : withdraw();
+  consent.onchange = () => {
+    if (!consent.checked || !source.value.trim() || !interview.value.trim()) return withdraw();
+    approval = {source: source.value.trim(), text: interview.value.trim()};
+    refresh();
+  };
   $$("[data-film]").forEach(button => button.onclick = () => { mode = button.dataset.film; refresh(); });
-  $("#filmExport").onclick = () => {
+  function exportScript(internal) {
+    const approved = recheck();
     const {title, ratio, audience, question} = versions[mode];
     const lines = [`# 何世榴 · ${title}`, `${total()} 秒 · ${ratio} · ${store.value} · ${audience}`,
       "", "主题：从三张餐台到三家门店，沿着主理人手上的动作，看一道菜如何交到更多人手里。",
       "资料：《何世榴》菜谱第 2 页（起点、十三年、三店、新派自贡菜），第 18 页（石榴红烧肉）。",
-      mode === "main" && consent.checked ? `采访出处（使用者确认）：${source.value.trim()}` : "采访待核：补首店动机、一次难关、具体选择及后果。旁白为创作稿。",
+      mode === "main" && approved ? (internal ? `采访出处（使用者确认）：${source.value.trim()}` : "采访原话已确认。") : "采访待核：补首店动机、一次难关、具体选择及后果。旁白为创作稿。",
       "场景为拍摄设计。旧事示意需标明，人物与门店画面核签，音乐和素材留存许可，AI 辅助内容按实际标注。",
       "", ...shots.flatMap(shot => [`## ${range(shot)} · ${shot.name}`, shot.direction, `声音：${shot.sound}`, `台词：${shot.line}`, `分镜提示：${shot.prompt}`, ""]),
       `发布互动：${question}`, "系列：第一集讲起步，第二集跟一道菜，第三集跟一次传菜。各店换门头与员工原声。"];
-    window.YH.subtitles.download(lines.join("\n"), `${title}-${store.value}.md`, "text/markdown;charset=utf-8");
-  };
-  $("#filmSrt").onclick = () => window.YH.subtitles.downloadSrt(cues(), versions[mode].title);
+    window.YH.subtitles.download(lines.join("\n"), `${title}-${store.value}${internal ? "-内部" : ""}.md`, "text/markdown;charset=utf-8");
+  }
+  $("#filmExport").onclick = () => exportScript(false);
+  $("#filmInternal").onclick = () => exportScript(true);
+  $("#filmSrt").onclick = () => { recheck(); window.YH.subtitles.downloadSrt(cues(), versions[mode].title); };
   $("#filmUse").onclick = () => {
     pause();
     const {title, ratio, platform, question} = versions[mode];
     const label = store.value === "品牌通用" ? "何世榴" : `何世榴 · ${store.value}`;
-    const quote = mode === "main" && consent.checked ? interview.value.trim() : "";
+    const quote = mode === "main" ? recheck() : "";
     function scriptFor(shots) {
       const storyCues = cues(shots);
       return {hook: shots[0].line, voiceover: shots.map(s => s.line).join("\n"), shots, storyCues,
@@ -250,6 +266,7 @@
     $("#filmTip").textContent = "已更新分镜、封面和字幕。更改后需重新应用，原声字幕优先。";
   };
   function reset() {
+    approval = null;
     selected = null;
     clearQuotes();
     raw.value = "";
@@ -260,6 +277,6 @@
     speed.value = "1";
     refresh();
   }
-  window.YH.founder = {reset, pause, selectInterview, sourceChanged};
+  window.YH.founder = {reset, pause, selectInterview, sourceChanged, recheck};
   reset();
 })();

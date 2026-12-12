@@ -1,5 +1,6 @@
 (() => {
   const { $, $$, uid, clamp, esc, formatTime } = window.YH.utils;
+  const {transcriptFor} = window.YH.subtitles;
 
   const initialBrief = {
     subject: "招牌盐帮菜与主理人的一天",
@@ -269,7 +270,8 @@
 
   function showSpeechLines() {
     const asset = selectedSpeechAsset();
-    const transcript = asset?.offlineTranscript;
+    const transcript = transcriptFor(asset);
+    $("#speechImport").disabled = !asset?.duration || speechBusy;
     renderInterviewPicks(asset);
     $("#reviewSpeech").disabled = !asset?.duration || !transcript?.segments?.length || speechBusy;
     $("#cutReview").replaceChildren();
@@ -278,7 +280,7 @@
     lines.replaceChildren();
     $("#speechRun").disabled = speechBusy || !asset || !$("#speechModel").value;
     $("#speechStatus").textContent = speechBusy ? "正在本机识别…" : !asset ? "请先导入视频" :
-      asset.speechError || (transcript ? transcript.model + " · " + transcript.segments.length + " 段原声" :
+      asset.speechError || (transcript ? (transcript.model || "语义转写") + " · " + transcript.segments.length + " 段原声" :
       $("#speechModel").value ? `${state.aiStatus?.offlineSpeech || "本地组件"} · 选择模型识别原声` : "本机尚未配置离线转写组件");
     renderSpeechRows(asset, transcript, lines);
   }
@@ -308,7 +310,7 @@
   function renderInterviewPicks(asset) {
     const picks = $("#interviewPicks");
     picks.replaceChildren();
-    const original = asset?.offlineTranscript || asset?.semantic?.transcript;
+    const original = transcriptFor(asset);
     for (const {cue, reason} of window.YH.director.highlights(original?.segments || [])) {
       const row = document.createElement("div");
       row.className = "speech-controls";
@@ -328,6 +330,9 @@
   }
 
   function renderSpeechRows(asset, transcript, lines) {
+    if (transcript && transcript !== asset.offlineTranscript) {
+      transcript = {...transcript, segments: transcript.segments.map(cue => ({...cue}))};
+    }
     for (const segment of transcript?.segments || []) {
       const row = document.createElement("div");
       row.className = "speech-row";
@@ -338,6 +343,8 @@
       input.value = segment.text;
       input.oninput = () => {
         window.YH.founder.sourceChanged(asset.id, segment);
+        asset.offlineTranscript = transcript;
+        transcript.edited = true;
         segment.text = input.value;
         $("#cutReview").replaceChildren();
         $("#speechSrt").disabled = !transcript.segments.some(cue => cue.text.trim());
@@ -376,7 +383,7 @@
     const asset = selectedSpeechAsset();
     const candidates = [];
     let previous = null;
-    for (const cue of asset.offlineTranscript.segments) {
+    for (const cue of transcriptFor(asset).segments) {
       const text = cue.text.trim();
       const normalized = text.replace(/[\s\p{P}]/gu, "");
       if (previous && cue.start - previous.end >= 1.5) {
@@ -450,21 +457,27 @@
   };
   $("#speechSrt").onclick = () => {
     const asset = selectedSpeechAsset();
-    const cues = asset?.offlineTranscript?.segments.filter(cue => cue.text.trim());
+    const cues = transcriptFor(asset)?.segments.filter(cue => cue.text.trim());
     if (!cues?.length) return;
-    const stamp = seconds => {
-      const ms = Math.round(seconds * 1000);
-      const two = n => String(n).padStart(2, "0");
-      return two(Math.floor(ms / 3600000)) + ":" + two(Math.floor(ms / 60000) % 60) +
-        ":" + two(Math.floor(ms / 1000) % 60) + "," + String(ms % 1000).padStart(3, "0");
-    };
-    const text = cues.map((cue, i) => [String(i + 1), stamp(cue.start) + " --> " +
-      stamp(cue.end), cue.text.trim()].join("\r\n")).join("\r\n\r\n");
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(new Blob(["\uFEFF", text, "\r\n"], {type:"application/x-subrip"}));
-    link.download = asset.name.replace(/\.[^.]+$/, "") + ".srt";
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    window.YH.subtitles.downloadSrt(cues, asset.name.replace(/\.[^.]+$/, ""));
+  };
+  $("#speechImport").onclick = () => $("#speechFile").click();
+  $("#speechFile").onchange = async event => {
+    const file = event.target.files[0], asset = selectedSpeechAsset();
+    event.target.value = "";
+    if (!file || !asset?.duration || speechBusy) return;
+    try {
+      if (file.size > 2 * 1024 * 1024) throw new Error("字幕文件请控制在 2 MB 内");
+      const segments = window.YH.subtitles.parseSrt(await file.text(), asset.duration);
+      if (asset !== selectedSpeechAsset() || speechBusy) return;
+      if (transcriptFor(asset) && !confirm("用导入的 SRT 替换当前字幕？")) return;
+      window.YH.founder.sourceChanged(asset.id);
+      asset.offlineTranscript = {model: "SRT", segments};
+      asset.speechError = "";
+      state.captionsEnabled = true;
+      showSpeechLines();
+      renderTimeline();
+    } catch (error) { $("#speechStatus").textContent = error.message; }
   };
   $("#speechRun").onclick = async () => {
     const asset = selectedSpeechAsset();
@@ -478,6 +491,10 @@
         headers: { "X-Whisper-Model": $("#speechModel").value }, body: asset.file });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "转写失败");
+      if (!transcriptFor({offlineTranscript: result})) {
+        asset.speechError = "未识别到有效原声，保留现有字幕";
+        return;
+      }
       window.YH.founder.sourceChanged(asset.id);
       asset.offlineTranscript = result;
       state.captionsEnabled = true;
@@ -540,7 +557,7 @@
     const ready = state.assets.filter(asset => asset.status === "ready" && asset.analysis);
     els.analyzedCount.textContent = ready.length; els.usableDuration.textContent = `${Math.round(ready.reduce((sum, asset) => sum + asset.analysis.segments.reduce((s, seg) => s + seg.end - seg.start, 0), 0))}s`;
     els.averageScore.textContent = ready.length ? Math.round(ready.reduce((sum, asset) => sum + asset.analysis.score, 0) / ready.length) : "—";
-    els.coverageScore.textContent = state.script ? `${Math.min(100, Math.round(ready.length / state.script.shots.length * 100))}%` : "0%";
+    updateCoverage();
     if (!state.analysisRunning) { els.analysisBadge.textContent = ready.length === state.assets.length && ready.length ? "分析完成" : ready.length ? "部分完成" : "未分析"; els.analysisBadge.className = `analysis-badge ${ready.length ? "is-ready" : ""}`; }
     if (message) { const div = document.createElement("div"); div.innerHTML = `<i></i><span>${esc(message)}</span>`; els.analysisLog.prepend(div); while (els.analysisLog.children.length > 6) els.analysisLog.lastElementChild.remove(); }
   }
@@ -578,7 +595,7 @@
     let payload;
     try { payload = await response.json(); } catch { payload = {}; }
     if (!response.ok) throw new Error(payload.error || payload.detail || `AI 服务错误 ${response.status}`);
-    if (!asset.offlineTranscript) window.YH.founder.sourceChanged(asset.id);
+    if (!transcriptFor({offlineTranscript: asset.offlineTranscript})) window.YH.founder.sourceChanged(asset.id);
     asset.semantic = { ...payload.semantic, transcript: payload.transcript, engine: payload.engine };
     asset.semanticStatus = "ready";
     if (payload.duration) asset.duration = payload.duration;
@@ -601,33 +618,6 @@
 
   els.semanticAllBtn.addEventListener("click", semanticAnalyzeAll);
 
-  function matchStory(candidates, shots) {
-    const roles = {
-      开场: /碗筷|开场|餐桌/, 悬念: /碗筷|开场|餐桌/, 入席: /顾客|餐桌/,
-      起步: /门头|旧照|开门/, 起点: /门头|旧照|开门/,
-      选择: /主理人|采访|人物|口述/, 手艺: /后厨|烹饪|厨师|炒锅/, 上菜: /菜品|成品|装盘/,
-      传递: /传菜|上菜|员工|互动|顾客/, 三店: /门店|招牌|店面|环境/, 成长: /门店|环境/,
-      落点: /顾客|餐桌|收尾|成品/, 邀请: /顾客|餐桌|互动/, 记忆: /成品|餐桌|菜品/
-    };
-    const ordered = [];
-    for (const shot of shots) {
-      const ref = state.script.interview;
-      if (shot.name === "选择" && ref) {
-        const asset = state.assets.find(item => item.id === ref.assetId);
-        if (asset) ordered.push({asset, start: ref.start, end: ref.end, shot: shot.name, interview: ref});
-        continue;
-      }
-      const best = candidates.find(item => {
-        if (ref && item.asset.id === ref.assetId && item.start < ref.end && item.end > ref.start) return false;
-        const meta = item.asset.semantic || {};
-        const context = [item.semanticLabel, meta.category, meta.tags, item.asset.name];
-        return roles[shot.name]?.test(context.join(" ")) && !ordered.some(c =>
-          c.asset === item.asset && c.start < item.end && c.end > item.start);
-      });
-      if (best) ordered.push({...best, end: Math.min(best.end, best.start + shot.duration), shot: shot.name});
-    }
-    return ordered;
-  }
 
   async function autoCut() {
     if (!state.assets.length) { document.querySelector("#material").scrollIntoView(); return toast("请先导入至少一个视频片段"); }
@@ -665,7 +655,7 @@
       if (duration > .35) { selected.push(pick); usage.set(pick.asset.id, (usage.get(pick.asset.id) || 0) + 1); elapsed += duration; } else break;
     }
     if (style === "菜品冲击") selected.sort((a, b) => b.motion - a.motion); else if (style === "精致东方") selected.sort((a, b) => a.motion - b.motion); else selected.sort((a, b) => b.score - a.score);
-    const matched = state.script.storyCues ? matchStory(candidates, state.script.shots) : [];
+    const matched = state.script.storyCues ? window.YH.director.matchStory(candidates, state.script, state.assets) : [];
     const picks = matched.length ? matched : selected;
     state.timeline = picks.map((pick, index) => {
       if (pick.interview) return interviewClip(pick.interview);
@@ -698,7 +688,16 @@
   function clipDuration(clip) { return Math.max(.1, clip.end - clip.start); }
   function totalDuration() { return state.timeline.reduce((sum, clip) => sum + clipDuration(clip), 0); }
 
+  function updateCoverage() {
+    const shots = state.script?.shots || [];
+    const matched = new Set(state.timeline.map(c => c.storyMatch?.name).filter(Boolean));
+    const count = shots.filter(shot => matched.has(shot.name)).length;
+    els.coverageScore.textContent = shots.length ? `${Math.round(100 * count / shots.length)}%` : "0%";
+    els.coverageScore.title = `已匹配 ${count} / ${shots.length} 场`;
+  }
+
   function notifyTimeline() {
+    updateCoverage();
     document.dispatchEvent(new CustomEvent("yh:timeline-change"));
   }
 
@@ -760,7 +759,7 @@
   }
 
   function renderCaptions() {
-    if (state.script?.storyCues || state.timeline.some(clip => state.assets.find(asset => asset.id === clip.assetId)?.offlineTranscript)) {
+    if (state.script?.storyCues || state.timeline.some(clip => transcriptFor(state.assets.find(asset => asset.id === clip.assetId)))) {
       state.captionsEnabled = true;
       els.captionTrack.innerHTML = window.YH.editor.getSubtitles().map(cue =>
         `<div class="caption-segment">${esc(cue.text)}</div>`).join("");
@@ -828,15 +827,12 @@
       return window.YH.editor.getSubtitles().find(cue => cue.start <= time && time < cue.end)?.text || "";
     }
     const location = locateGlobal(time), clip = location && state.timeline[location.index], asset = clip && state.assets.find(item => item.id === clip.assetId);
-    if (asset?.offlineTranscript) {
+    const transcript = transcriptFor(asset);
+    if (transcript) {
       const t = clip.start + location.offset;
-      return asset.offlineTranscript.segments.find(cue => cue.start <= t && t < cue.end)?.text || "";
+      return transcript.segments.find(cue => cue.start <= t && t < cue.end)?.text || "";
     }
     if (!state.script) return "";
-    if (asset?.semantic?.transcript?.segments?.length) {
-      const sourceTime = clip.start + location.offset, segment = asset.semantic.transcript.segments.find(item => sourceTime >= Number(item.start) && sourceTime <= Number(item.end));
-      if (segment?.text) return segment.text;
-    }
     const ratio = time / Math.max(totalDuration(), 1);
     const brand = window.YH?.brand?.brand || {};
     const lines = state.script.captions && state.script.captions.length
@@ -950,6 +946,7 @@
   });
 
   $("#exportBtn").addEventListener("click", () => {
+    window.YH.founder.recheck();
     const exportData = {
       version: "0.4.1", exportedAt: new Date().toISOString(), engine: "yanhu-editor",
       promotion: window.YH.promo.snapshot(),
@@ -1064,82 +1061,16 @@
     getAssets() {
       return state.assets.map(asset => ({
         id: asset.id, name: asset.name, file: asset.file,
-        duration: asset.duration, semantic: asset.semantic, transcript: asset.offlineTranscript || asset.semantic?.transcript
+        duration: asset.duration, semantic: asset.semantic, transcript: transcriptFor(asset)
       }));
     },
     getScript() { return state.script; },
-    getBrief() { return state.brief; },
     getProjectTitle() {
       const brand = window.YH?.brand?.brand || {};
       return `${brand.name || "盐火"}-${state.brief.style || "宣传片"}-${new Date().toISOString().slice(0, 10)}`;
     },
     getSubtitles() {
-      const total = totalDuration();
-      if (!total) return [];
-      const scripted = this.getScriptSubtitles(total);
-      let offset = 0;
-      const cues = [];
-      for (const clip of state.timeline) {
-        if (clip.interview) {
-          for (const part of clip.interview.parts) {
-            cues.push({start: offset + part.start - clip.start, end: offset + part.end - clip.start, text: part.text});
-          }
-          offset += clipDuration(clip);
-          continue;
-        }
-        const asset = state.assets.find(item => item.id === clip.assetId);
-        const semantic = asset?.semantic?.transcript;
-        const transcript = asset?.offlineTranscript || (semantic?.segments?.length ? semantic : null);
-        const sourceStart = transcript ? clip.start : offset;
-        const sourceEnd = sourceStart + clipDuration(clip);
-        for (const cue of transcript?.segments || scripted) {
-          const start = Math.max(cue.start, sourceStart);
-          const end = Math.min(cue.end, sourceEnd);
-          if (cue.text.trim() && end > start) cues.push({
-            start: offset + start - sourceStart, end: offset + end - sourceStart, text: cue.text
-          });
-        }
-        offset += clipDuration(clip);
-      }
-      return cues;
-    },
-    getScriptSubtitles(total) {
-      if (!state.script) return [];
-      if (state.script.storyCues) {
-        // 纯手工时间线沿用整稿配时。智能成片即使零匹配也不能借用缺失场次。
-        if (state.timeline.some(clip => "storyMatch" in clip)) {
-          const cues = [];
-          let offset = 0;
-          for (const clip of state.timeline) {
-            const match = clip.storyMatch;
-            const shot = match && state.script.shots.find(item => item.name === match.name);
-            if (shot && shot.duration > 0) {
-              const scale = (match.end - match.start) / shot.duration;
-              const project = t => offset + clamp(match.start + (t - shot.start) * scale - clip.start, 0, clipDuration(clip));
-              for (const cue of state.script.storyCues) {
-                if (cue.start < shot.start || cue.start >= shot.start + shot.duration) continue;
-                const start = project(cue.start);
-                const end = project(Math.min(cue.end, shot.start + shot.duration));
-                if (end > start) cues.push({ start, end, text: cue.text });
-              }
-            }
-            offset += clipDuration(clip);
-          }
-          return cues;
-        }
-        const scale = total / Number(state.brief.duration);
-        return state.script.storyCues.map(cue => ({...cue, start: cue.start * scale, end: cue.end * scale}));
-      }
-      const lines = (state.script.captions && state.script.captions.length)
-        ? state.script.captions.filter(Boolean)
-        : [state.script.hook].filter(Boolean);
-      if (!lines.length) return [];
-      const per = total / lines.length;
-      return lines.map((text, index) => {
-        const start = Number((index * per + per * 0.08).toFixed(2));
-        const span = Math.max(2, Math.min(5, per * 0.85));
-        return { start, end: Number(Math.min(total, start + span).toFixed(2)), text };
-      });
+      return window.YH.subtitles.project(state, totalDuration(), clipDuration);
     },
     totalDuration
   };

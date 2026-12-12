@@ -58,8 +58,9 @@ window.YH.director = (() => {
     const shots = clips.map(clip => {
       const asset = media.get(clip.assetId);
       const role = roleOf(clip, asset);
-      const segments = clip.interview?.parts || asset?.transcript?.segments || [];
-      const dialogue = segments.filter(c => c.end > clip.start && c.start < clip.end && c.text?.trim())
+      const transcript = window.YH.subtitles.transcriptFor(asset);
+      const segments = clip.interview?.parts || transcript?.segments || [];
+      const dialogue = segments.filter(c => c.end > clip.start && c.start < clip.end && (c.text?.trim() || transcript?.edited))
         .map(c => [Math.max(0, c.start - clip.start), Math.min(clip.end, c.end) - clip.start]);
       if (role === "采访" && !dialogue.length) dialogue.push([0, clip.end - clip.start]);
       const speech = dialogue.length > 0;
@@ -94,7 +95,7 @@ window.YH.director = (() => {
       return {asset: clip.assetId, start: clip.start, end: clip.start + span, focus: clip.focus,
         steady: !!(clip.locked || speech), role, dialogue,
         allowTail: !clip.locked && !speech && ["后厨", "菜品", "门店"].includes(role) &&
-          !media.get(clip.assetId)?.transcript?.segments?.length};
+          !window.YH.subtitles.transcriptFor(media.get(clip.assetId))};
     });
     return {clips: cuts, subtitles: enabled ? cues : subtitles, duration, bpm: profile.bpm};
   }
@@ -133,5 +134,33 @@ window.YH.director = (() => {
     });
     return wav(samples, rate, `盐火-${bpm}.wav`);
   }
-  return {roles, highlights, arrange, score, wav};
+  function matchStory(candidates, script, assets) {
+    const roles = {
+      开场: /碗筷|开场|餐桌/, 悬念: /碗筷|开场|餐桌/, 入席: /顾客|餐桌/,
+      起步: /门头|旧照|开门/, 起点: /门头|旧照|开门/,
+      选择: /主理人|采访|人物|口述/, 手艺: /后厨|烹饪|厨师|炒锅/, 上菜: /菜品|成品|装盘/,
+      传递: /传菜|上菜|员工|互动|顾客/, 三店: /门店|招牌|店面|环境/, 成长: /门店|环境/,
+      落点: /顾客|餐桌|收尾|成品/, 邀请: /顾客|餐桌|互动/, 记忆: /成品|餐桌|菜品/
+    };
+    const ordered = [];
+    for (const shot of script.shots) {
+      const ref = script.interview;
+      if (shot.name === "选择" && ref) {
+        const asset = assets.find(item => item.id === ref.assetId);
+        if (asset) ordered.push({asset, start: ref.start, end: ref.end, shot: shot.name, interview: ref});
+        continue;
+      }
+      const best = candidates.find(item => {
+        if (ref && item.asset.id === ref.assetId && item.start < ref.end && item.end > ref.start) return false;
+        const meta = item.asset.semantic || {};
+        const context = [item.semanticLabel, meta.category, meta.tags, item.asset.name];
+        return roles[shot.name]?.test(context.join(" ")) && !ordered.some(c =>
+          c.asset === item.asset && c.start < item.end && c.end > item.start);
+      });
+      if (best) ordered.push({...best, end: Math.min(best.end, best.start + shot.duration), shot: shot.name});
+    }
+    return ordered;
+  }
+
+  return {roles, highlights, matchStory, arrange, score, wav};
 })();

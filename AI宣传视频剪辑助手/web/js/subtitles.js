@@ -43,5 +43,81 @@ window.YH.subtitles = (() => {
       [String(i + 1), stamp(cue.start) + " --> " + stamp(cue.end), cue.text.trim().replace(/\r?\n/g, "\r\n")].join("\r\n"));
     download("\uFEFF" + blocks.join("\r\n\r\n") + "\r\n", filename + ".srt", "application/x-subrip");
   }
-  return {parseSrt, downloadSrt, download};
+  function transcriptFor(asset) {
+    const offline = asset?.offlineTranscript;
+    for (const source of [offline, asset?.transcript, asset?.semantic?.transcript]) {
+      if (!Array.isArray(source?.segments)) continue;
+      if (source.edited && source.segments.length) return source;
+      if (source.segments.some(c => c.text?.trim() && c.end > c.start && c.start >= 0)) return source;
+    }
+    return null;
+  }
+
+  function project(state, total, clipDuration) {
+    if (!total) return [];
+    const scripted = scriptCues(state, total, clipDuration);
+    let offset = 0;
+    const cues = [];
+    for (const clip of state.timeline) {
+      if (clip.interview) {
+        for (const part of clip.interview.parts) {
+          cues.push({start: offset + part.start - clip.start, end: offset + part.end - clip.start, text: part.text});
+        }
+        offset += clipDuration(clip);
+        continue;
+      }
+      const asset = state.assets.find(item => item.id === clip.assetId);
+      const transcript = transcriptFor(asset);
+      const sourceStart = transcript ? clip.start : offset;
+      const sourceEnd = sourceStart + clipDuration(clip);
+      for (const cue of transcript?.segments || scripted) {
+        const start = Math.max(cue.start, sourceStart);
+        const end = Math.min(cue.end, sourceEnd);
+        if (cue.text.trim() && end > start) cues.push({
+          start: offset + start - sourceStart, end: offset + end - sourceStart, text: cue.text
+        });
+      }
+      offset += clipDuration(clip);
+    }
+    return cues;
+  }
+  function scriptCues(state, total, clipDuration) {
+    if (!state.script) return [];
+    if (state.script.storyCues) {
+      // 纯手工时间线沿用整稿配时。智能成片即使零匹配也不能借用缺失场次。
+      if (state.timeline.some(clip => "storyMatch" in clip)) {
+        const cues = [];
+        let offset = 0;
+        for (const clip of state.timeline) {
+          const match = clip.storyMatch;
+          const shot = match && state.script.shots.find(item => item.name === match.name);
+          if (shot && shot.duration > 0) {
+            const scale = (match.end - match.start) / shot.duration;
+            const project = t => offset + window.YH.utils.clamp(match.start + (t - shot.start) * scale - clip.start, 0, clipDuration(clip));
+            for (const cue of state.script.storyCues) {
+              if (cue.start < shot.start || cue.start >= shot.start + shot.duration) continue;
+              const start = project(cue.start);
+              const end = project(Math.min(cue.end, shot.start + shot.duration));
+              if (end > start) cues.push({ start, end, text: cue.text });
+            }
+          }
+          offset += clipDuration(clip);
+        }
+        return cues;
+      }
+      const scale = total / Number(state.brief.duration);
+      return state.script.storyCues.map(cue => ({...cue, start: cue.start * scale, end: cue.end * scale}));
+    }
+    const lines = (state.script.captions && state.script.captions.length)
+      ? state.script.captions.filter(Boolean)
+      : [state.script.hook].filter(Boolean);
+    if (!lines.length) return [];
+    const per = total / lines.length;
+    return lines.map((text, index) => {
+      const start = Number((index * per + per * 0.08).toFixed(2));
+      const span = Math.max(2, Math.min(5, per * 0.85));
+      return { start, end: Number(Math.min(total, start + span).toFixed(2)), text };
+    });
+  }
+  return {parseSrt, downloadSrt, download, project, transcriptFor};
 })();
