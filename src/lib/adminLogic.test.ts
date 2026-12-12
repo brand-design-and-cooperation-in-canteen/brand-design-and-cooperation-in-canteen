@@ -41,6 +41,7 @@ import {
   getNextOrderStatus,
   getOrderActionLabel,
   isOrderCurrentlyOverdue,
+  maskPhoneNumber,
   parseOrderHour,
   parseOrderTimestampMs,
   projectCompleteOverviewBundle,
@@ -205,6 +206,16 @@ test('order KDS status progression follows strict workflow', () => {
   assert.equal(canTransitionOrderStatus('炒制中', '待取餐'), true);
   assert.equal(canTransitionOrderStatus('待接单', '已完成'), false);
   assert.equal(canTransitionOrderStatus('已完成', '已取消'), false);
+});
+
+test('maskPhoneNumber masks 11-digit mainland mobiles and leaves landlines/short strings untouched', () => {
+  assert.equal(maskPhoneNumber('13812348888'), '138****8888');
+  assert.equal(maskPhoneNumber(' 13812348888 '), '138****8888');
+  assert.equal(maskPhoneNumber('028-65484646'), '028-65484646');
+  assert.equal(maskPhoneNumber('0813-2208898'), '0813-2208898');
+  assert.equal(maskPhoneNumber(''), '');
+  assert.equal(maskPhoneNumber('12345'), '12345');
+  assert.equal(maskPhoneNumber('1381234888'), '1381234888');
 });
 
 test('member Salt Pass tier calculates 4 levels matching Customer App StoreContext', () => {
