@@ -8,7 +8,7 @@
   const context = canvas.getContext("2d");
   const channels = [
     {name: "抖音", ratio: "9:16", purpose: "吸引停留", action: "到店点一份，趁热尝",
-      film: ["三张台，能走多远？", "从三十平米，到三家店", "第一桌，你想请谁？"]},
+      film: ["何世榴的第一家店", "从三张桌子到三家店", "这一桌，你想请谁？"]},
     {name: "小红书", ratio: "4:5", purpose: "收藏探店", action: "收藏这道菜，下次照着点",
       film: ["一桌川味，藏着十三年", "从自贡到温江，一桌新派自贡菜", "收藏这桌菜，约一次家宴"]},
     {name: "视频号", ratio: "9:16", purpose: "人物故事", action: "约上家人，一起来尝尝",
@@ -33,7 +33,7 @@
     const draft = drafts.get(channel) || {};
     const [hook, beat, action] = filmQuestion ? preset.film : [title, "", preset.action];
     const plan = {
-      enabled: ui.Enabled.checked, channel, ratio: preset.ratio, title, detail, price: amount,
+      enabled: ui.Enabled.checked, channel, ratio: preset.ratio, title, detail, price: amount, story: !!filmQuestion,
       store: ui.Store.value.trim(), hook: draft.hook ?? hook, beat: draft.beat ?? beat,
       action: draft.action ?? action
     };
@@ -64,6 +64,10 @@
   }
 
   function card(plan, scene) {
+    if (plan.story) {
+      if (scene === "end") return [plan.store, plan.action];
+      return [scene === "beat" ? plan.beat : plan.hook || plan.title, ""];
+    }
     if (scene === "end") return [plan.action, plan.store];
     if (scene === "beat") return [plan.beat, plan.title];
     const headline = plan.hook || plan.title;
@@ -90,6 +94,19 @@
       if (scene === "beat" && !plan.beat) return;
       const [headline, subline] = card(plan, scene);
       const y = Math.round(height * .15);
+      if (plan.story) {
+        context.shadowColor = "#100908";
+        context.shadowBlur = 14;
+        context.fillStyle = "#f0c784";
+        context.fillRect(width * .08, y, 75, 6);
+        for (const [line, size, color, offset] of [[headline, 82, "#fffaf0", 108], [subline, 46, "#ffe3a9", 180]]) {
+          const fitted = Math.min(size, Math.floor(width * .84 / Math.max(1, Array.from(line).length)));
+          context.fillStyle = color;
+          context.font = `${fitted}px "Microsoft YaHei", sans-serif`;
+          context.fillText(line, width * .08, y + offset, width * .84);
+        }
+        return;
+      }
       context.fillStyle = "rgba(16, 12, 10, .78)";
       context.fillRect(0, y, width, 188);
       context.fillStyle = "#d1ab66";
@@ -127,6 +144,7 @@
     const inMiddle = middle && current >= (total - span) / 2 && current < (total + span) / 2;
     const scene = current < span ? "open" : current >= total - span ? "end" : inMiddle ? "beat" : null;
     ui.Overlay.hidden = !scene;
+    ui.Overlay.classList.toggle("story-title", plan.story);
     if (ui.Overlay.hidden) return;
     const [headline, subline] = card(plan, scene);
     ui.Overlay.firstElementChild.textContent = headline;

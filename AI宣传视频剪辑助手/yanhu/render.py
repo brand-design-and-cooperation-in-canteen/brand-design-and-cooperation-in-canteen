@@ -119,11 +119,18 @@ def _font_for_job(job_dir: Path) -> str:
     return target.name
 
 
-def _wrap(text: str, width: int = 13) -> str:
-    text = (text or "").strip()
-    if len(text) <= width:
-        return text
-    lines = [text[index:index + width] for index in range(0, len(text), width)]
+def _wrap(text: str, width: int = 14) -> str:
+    lines = []
+    for line in text.strip().splitlines():
+        while len(line) > width:
+            split = max((i + 1 for i, char in enumerate(line[:width])
+                         if char in "，。！？、； " and i >= width // 3), default=width)
+            if line[split] in "，。！？、；”：":
+                split += 1
+            lines.append(line[:split])
+            line = line[split:]
+        if line:
+            lines.append(line)
     return "\n".join(lines[:3])
 
 
@@ -156,6 +163,26 @@ def _promo_filters(promo, job_dir, font, width, height, total):
     top = round(height * .15)
     for tag, headline, subline, start, end in scenes:
         condition = f"gte(t,{start:.6f})*lt(t,{end:.6f})"
+        if promo.get("story") is True:
+            if tag == "close":
+                headline, subline = store, action
+            else:
+                subline = ""
+            layers.append(f"drawbox=x=iw*.08:y={top}:w=75:h=6:color=0xf0c784:t=fill:enable='{condition}'")
+            for key, text, baseline, limit, color in [("headline", headline, 108, 82, "0xfffaf0"),
+                                                      ("invite", subline, 180, 46, "0xffe3a9")]:
+                if not text:
+                    continue
+                size = int(min(limit, width * .84 / len(text)))
+                path = job_dir / f"promo_{tag}_{key}.txt"
+                path.write_text(text, encoding="utf-8")
+                layers.append(
+                    f"drawtext=expansion=none:fontfile={font}:textfile={path.name}:"
+                    f"fontsize={size}:fontcolor={color}:x=w*.08:y={top+baseline}-ascent:"
+                    f"shadowcolor=black@0.65:shadowx=2:shadowy=3:borderw=2:bordercolor=black@0.5:"
+                    f"alpha='min(1,max(0,(t-{start:.4f})*6))':enable='{condition}'"
+                )
+            continue
         layers.extend([
             f"drawbox=x=0:y={top}:w=iw:h=188:color=0x100c0a@0.78:t=fill:enable='{condition}'",
             f"drawbox=x=iw*.055:y={top+26}:w=7:h=136:color=0xd1ab66:t=fill:enable='{condition}'",
@@ -175,6 +202,18 @@ def _promo_filters(promo, job_dir, font, width, height, total):
                 f"enable='{condition}'"
             )
     return layers
+
+
+def _push_in(width: int, height: int, duration: float, focus: float) -> str:
+    # Fractional source corners avoid zoompan's integer crop jumps at slow speeds.
+    frames = max(1, round(duration * 30) - 1)
+    inset = f"(0.026*(1-cos(PI*min(1,on/{frames}))))"
+    left, right = f"W*{focus}*{inset}", f"W*(1-{1-focus:.2f}*{inset})"
+    top, bottom = f"H*0.5*{inset}", f"H*(1-0.5*{inset})"
+    return (f"scale={width}:{height}:force_original_aspect_ratio=increase,"
+            f"crop={width}:{height}:(iw-ow)*{focus}:(ih-oh)/2,"
+            f"perspective=eval=frame:interpolation=cubic:x0='{left}':y0='{top}':"
+            f"x1='{right}':y1='{top}':x2='{left}':y2='{bottom}':x3='{right}':y3='{bottom}'")
 
 
 def build_command(payload: dict, job_dir: Path) -> tuple[list[str], float]:
@@ -206,24 +245,21 @@ def build_command(payload: dict, job_dir: Path) -> tuple[list[str], float]:
         end = float(clip.get("end") or 0)
         if end <= start:
             raise media.MediaError(f"片段时长不合法：{clip.get('asset')}")
-        duration = min(end - start, max(0.1, info["duration"] - start))
+        duration = min(end, info["duration"]) - start
         if duration <= 0.05 or start >= info["duration"]:
             raise media.MediaError("片段过短或超出素材时长")
 
         inputs.extend(["-i", str(source)])
         framing = (f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
                    f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black")
-        if motion:
+        push = motion and clip.get("steady") is not True and duration >= 1.5
+        if push:
             focus = {"left": .2, "right": .8}.get(clip.get("focus"), .5)
-            frames = max(1, round(duration * 30) - 1)
-            framing = (f"scale={width}:{height}:force_original_aspect_ratio=increase,"
-                       f"crop={width}:{height}:(iw-ow)*{focus}:(ih-oh)/2,"
-                       f"zoompan=z='1+0.04*(1-cos(PI*min(1,on/{frames})))':"
-                       f"x='(iw-iw/zoom)*{focus}':y='(ih-ih/zoom)/2':d=1:s={width}x{height}:fps=30")
+            framing = _push_in(width, height, duration, focus)
         trimmed = (f"[{index}:v]trim=start={start:.3f}:end={start + duration:.3f},"
                    "setpts=PTS-STARTPTS,fps=30")
         # Keep the complete shot in the foreground when adapting portrait footage to wide screens.
-        if payload.get("promotion") and not motion and info.get("width", 0) * height != info.get("height", 0) * width:
+        if payload.get("promotion") and not push and info.get("width", 0) * height != info.get("height", 0) * width:
             filters.extend([
                 f"{trimmed},split=2[bg{index}][fg{index}]",
                 f"[bg{index}]scale={width//4}:{height//4}:force_original_aspect_ratio=increase,"
@@ -237,7 +273,7 @@ def build_command(payload: dict, job_dir: Path) -> tuple[list[str], float]:
             filters.append(
                 f"[{index}:a]atrim=start={start:.3f}:end={start + duration:.3f},"
                 f"asetpts=PTS-STARTPTS,aresample=48000,"
-                f"aformat=sample_fmts=fltp:channel_layouts=stereo[a{index}]"
+                f"aformat=sample_fmts=fltp:channel_layouts=stereo,apad,atrim=duration={duration:.6f}[a{index}]"
             )
         else:
             filters.append(
@@ -294,13 +330,11 @@ def build_command(payload: dict, job_dir: Path) -> tuple[list[str], float]:
             if not text or end <= start:
                 continue
             text_file = job_dir / f"sub_{index}.txt"
-            if not text_file.exists():
-                text_file.write_text(text, encoding="utf-8")
+            text_file.write_text(text, encoding="utf-8", newline="\n")
             color = "0xffdf93" if motion else "white"
-            fade = f":alpha='min(1,max(0,(t-{start:.3f})*8))'" if motion else ""
             filters.append(
                 f"[{label}]drawtext=expansion=none:fontfile={font}:textfile={text_file.name}:"
-                f"fontsize={font_size}:fontcolor={color}{fade}:borderw={border}:"
+                f"fontsize={font_size}:fontcolor={color}:borderw={border}:"
                 f"bordercolor=black@0.85:box=1:boxcolor=black@0.25:boxborderw={round(font_size / 3)}:"
                 f"line_spacing={round(font_size / 5)}:x=(w-text_w)/2:y=h-text_h-{margin}:"
                 f"enable='gte(t,{start:.6f})*lt(t,{end:.6f})'[caption{index}]"

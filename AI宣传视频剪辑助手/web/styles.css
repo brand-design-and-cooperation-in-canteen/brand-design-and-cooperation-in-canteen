@@ -423,6 +423,16 @@ h1 { margin: 7px 0 0; font-family: STKaiti, KaiTi, serif; font-size: clamp(23px,
 #quoteList button { display: block; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line); background: transparent; padding: 7px 0; overflow-wrap: anywhere; }
 .render-actions, .render-done { flex-wrap: wrap; }
 .render-fields label, #musicFile { max-width: 100%; min-width: 0; }
+#directorPlan { padding: 0 18px; font-size: 12px; }
+#directorPlan > div { display: grid; grid-template-columns: 70px minmax(0,1fr) auto; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+#directorPlan small { color: var(--ink-soft); }
+#interviewPicks > div { padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 12px; }
+#interviewPicks span { flex: 1 1 160px; overflow-wrap: anywhere; }
+.clip-inspector select { max-width: 110px; font-size: 12px; }
+@media (max-width: 600px) {
+  #directorPlan > div { grid-template-columns: 1fr auto; }
+  #directorPlan span { grid-row: 2; grid-column: 1/-1; }
+}
 #filmShots { border-block: 1px solid var(--line); font-size: 13px; }
 #filmShots summary { padding: 14px 20px; cursor: pointer; }
 #filmList button { display: grid; grid-template-columns: 110px 48px 1fr 1.4fr .8fr; gap: 10px; width: 100%; border: none; border-top: 1px solid var(--line); text-align: left; padding: 12px 20px; color: var(--ink); background: inherit; line-height: 1.6; overflow-wrap: anywhere; }
@@ -470,6 +480,8 @@ h1 { margin: 7px 0 0; font-family: STKaiti, KaiTi, serif; font-size: clamp(23px,
   #campaignRows span:last-child { grid-column: 3; grid-row: 1; }
 }
 #promoOverlay span:empty { display: none; }
+#promoOverlay.story-title { background: transparent; text-shadow: 0 2px 6px #160e08, 0 0 12px #160e08; }
+#promoOverlay.story-title::before { inset: 0 auto auto 8.5%; width: 24px; height: 2px; }
 @media (max-width: 850px) { .promo-layout { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 760px) {
   #promo, #brief, #render, #promo :is(input, textarea, select, button) { scroll-margin-top: 78px; }

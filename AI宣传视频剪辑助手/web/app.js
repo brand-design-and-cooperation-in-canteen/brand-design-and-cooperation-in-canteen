@@ -270,6 +270,7 @@
   function showSpeechLines() {
     const asset = selectedSpeechAsset();
     const transcript = asset?.offlineTranscript;
+    renderInterviewPicks(asset);
     $("#reviewSpeech").disabled = !asset?.duration || !transcript?.segments?.length || speechBusy;
     $("#cutReview").replaceChildren();
     $("#speechSrt").disabled = !transcript?.segments?.some(cue => cue.text.trim());
@@ -279,6 +280,32 @@
     $("#speechStatus").textContent = speechBusy ? "正在本机识别…" : !asset ? "请先导入视频" :
       asset.speechError || (transcript ? transcript.model + " · " + transcript.segments.length + " 段原声" :
       $("#speechModel").value ? `${state.aiStatus?.offlineSpeech || "本地组件"} · 选择模型识别原声` : "本机尚未配置离线转写组件");
+    renderSpeechRows(asset, transcript, lines);
+  }
+
+  function renderInterviewPicks(asset) {
+    const picks = $("#interviewPicks");
+    picks.replaceChildren();
+    const original = asset?.offlineTranscript || asset?.semantic?.transcript;
+    for (const {cue, reason} of window.YH.director.highlights(original?.segments || [])) {
+      const row = document.createElement("div");
+      row.className = "speech-controls";
+      const quote = document.createElement("span");
+      quote.textContent = `${reason} · ${formatTime(cue.start)} ${cue.text}`;
+      const listen = document.createElement("button");
+      listen.className = "button ghost";
+      listen.textContent = "试听";
+      listen.onclick = () => previewAsset(asset.id, cue.start, cue.end);
+      const use = document.createElement("button");
+      use.className = "button dark";
+      use.textContent = "保留原声";
+      use.onclick = () => addSpeech(asset, cue);
+      row.append(quote, listen, use);
+      picks.append(row);
+    }
+  }
+
+  function renderSpeechRows(asset, transcript, lines) {
     for (const segment of transcript?.segments || []) {
       const row = document.createElement("div");
       row.className = "speech-row";
@@ -293,7 +320,7 @@
         $("#speechSrt").disabled = !transcript.segments.some(cue => cue.text.trim());
         updateProgramUI();
       };
-      input.onchange = () => renderTimeline();
+      input.onchange = () => { renderTimeline(); renderInterviewPicks(asset); };
       const listen = document.createElement("button");
       listen.className = "button ghost";
       listen.textContent = "试听";
@@ -303,20 +330,22 @@
       const add = document.createElement("button");
       add.className = "button ghost";
       add.textContent = "加入粗剪";
-      add.onclick = () => {
-        remember();
-        const clip = { id: uid(), assetId: asset.id, name: asset.name, start: segment.start,
-          end: segment.end, locked: false, reason: "按原声选段" };
-        state.timeline.push(clip);
-        state.selectedClipId = clip.id;
-        state.captionsEnabled = true;
-        renderTimeline();
-        resetProgram(true);
-        toast("原声片段已添加到时间线");
-      };
+      add.onclick = () => addSpeech(asset, segment);
       row.append(time, input, listen, add);
       lines.append(row);
     }
+  }
+
+  function addSpeech(asset, segment) {
+    remember();
+    const clip = {id: uid(), assetId: asset.id, name: asset.name, start: segment.start,
+      end: segment.end, role: "采访", locked: false, reason: "按原声选段"};
+    state.timeline.push(clip);
+    state.selectedClipId = clip.id;
+    state.captionsEnabled = true;
+    renderTimeline();
+    resetProgram(true);
+    toast("原声片段已添加到时间线");
   }
 
   $("#speechAsset").onchange = showSpeechLines;
@@ -680,7 +709,12 @@
     els.clipInspector.innerHTML = `<b>${esc(clip.name)}</b>
       <label>入点 <input id="trimStart" type="number" min="0" max="${asset?.duration || 999}" step="0.1" value="${clip.start.toFixed(1)}" /></label>
       <label>出点 <input id="trimEnd" type="number" min="0.1" max="${asset?.duration || 999}" step="0.1" value="${clip.end.toFixed(1)}" /></label>
+      <label>镜头用途 <select id="clipRole"></select></label>
       <span>${esc(clip.reason || "人工选段")}</span><button id="previewClip">在成片中预览</button><button id="lockClip">${clip.locked ? "解除锁定" : "锁定片段"}</button><button id="deleteClip" class="danger">删除</button>`;
+    const roles = $("#clipRole");
+    roles.replaceChildren(new Option("自动", ""), ...window.YH.director.roles.map(role => new Option(role, role)));
+    roles.value = clip.role || "";
+    roles.onchange = () => { remember(); clip.role = roles.value; notifyTimeline(); };
     $("#trimStart").addEventListener("change", event => { remember(); clip.start = clamp(Number(event.target.value), 0, clip.end - .1); renderTimeline(); resetProgram(false); });
     $("#trimEnd").addEventListener("change", event => { remember(); clip.end = clamp(Number(event.target.value), clip.start + .1, asset?.duration || 999); renderTimeline(); resetProgram(false); });
     $("#previewClip").addEventListener("click", () => { const index = state.timeline.findIndex(item => item.id === clip.id); seekProgram(globalStartOf(index), true); });
@@ -894,6 +928,9 @@
     window.YH.promo.reset();
     window.YH.founder.reset();
     $("#musicFile").value = "";
+    $("#directEdit").checked = false;
+    $("#scoreMode").value = "file";
+    $("#musicFile").disabled = false;
     $("#motionPush").checked = false;
     $("#musicGain").value = "20";
     $("#musicDuck").checked = true;
@@ -935,13 +972,14 @@
     getTimeline() {
       return state.timeline.map(clip => ({
         id: clip.id, assetId: clip.assetId, name: clip.name,
-        start: clip.start, end: clip.end, locked: clip.locked, focus: clip.focus
+        start: clip.start, end: clip.end, locked: clip.locked, focus: clip.focus,
+        role: clip.role, scene: clip.storyMatch?.name
       }));
     },
     getAssets() {
       return state.assets.map(asset => ({
         id: asset.id, name: asset.name, file: asset.file,
-        duration: asset.duration, semantic: asset.semantic
+        duration: asset.duration, semantic: asset.semantic, transcript: asset.offlineTranscript || asset.semantic?.transcript
       }));
     },
     getScript() { return state.script; },

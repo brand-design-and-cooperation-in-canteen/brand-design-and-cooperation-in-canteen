@@ -207,6 +207,7 @@
                 </div>
                 <p id="speechStatus" role="status"></p>
                 <div id="speechLines"></div>
+                <div id="interviewPicks" aria-live="polite"></div>
                 <button id="reviewSpeech" class="button ghost" disabled>检查口播剪点</button>
                 <div id="cutReview" aria-live="polite"></div>
               </section>
@@ -499,11 +500,14 @@
                 </label>
                 <label class="checkbox"><input id="renderSubtitles" type="checkbox" checked /> 烧录字幕</label>
                 <label class="checkbox"><input id="speechClean" type="checkbox" /> 原声轻降噪与音量均衡</label>
-                <label class="checkbox"><input type="checkbox" id="motionPush" /> 主体缓推与字幕强调</label>
+                <label class="checkbox"><input type="checkbox" id="motionPush" /> 平滑缓推</label>
+                <label class="checkbox"><input type="checkbox" id="directEdit" /> 按渠道重排镜头与节奏</label>
+                <label>配乐策略<select id="scoreMode"><option value="file">只用自选音乐</option><option value="auto">按渠道自动配乐</option></select></label>
                 <label>背景音乐<input type="file" id="musicFile" accept="audio/*" /></label>
                 <label>配乐音量 <input id="musicGain" type="range" min="0" max="100" value="20" /></label>
                 <label class="checkbox"><input id="musicDuck" type="checkbox" checked /> 有原声时压低配乐</label>
               </div>
+              <div id="directorPlan" hidden></div>
               <div class="render-actions">
                 <button id="renderBtn" class="button primary" disabled>▶ 渲染成片 MP4</button>
                 <button id="batchRender" class="button dark" disabled>导出五个渠道版本</button>
@@ -528,6 +532,7 @@
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
     <script src="./js/utils.js"></script>
     <script src="./js/subtitles.js"></script>
+    <script src="./js/director.js"></script>
     <script src="./js/vision-analysis.js"></script>
     <script src="./brand.js"></script>
     <script src="./app.js"></script>

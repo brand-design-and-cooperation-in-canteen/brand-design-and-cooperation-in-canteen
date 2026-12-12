@@ -17,6 +17,10 @@
     subtitles: document.querySelector("#renderSubtitles"),
     button: document.querySelector("#renderBtn"),
     batch: document.querySelector("#batchRender"),
+    direct: document.querySelector("#directEdit"),
+    score: document.querySelector("#scoreMode"),
+    plan: document.querySelector("#directorPlan"),
+    music: document.querySelector("#musicFile"),
     progress: document.querySelector("#renderProgress"),
     progressText: document.querySelector("#renderProgressText"),
     log: document.querySelector("#renderLog"),
@@ -57,8 +61,28 @@
       : "时间线为空：请先在剪辑台生成粗剪";
     els.button.disabled = !clips.length || state.busy;
     els.batch.disabled = els.button.disabled;
+    els.plan.hidden = !els.direct.checked && els.score.value !== "auto";
+    if (els.plan.hidden) return;
+    const assets = bridge.getAssets();
+    els.plan.replaceChildren(...window.YH.promo.plans().map(({channel}) => {
+      const edit = window.YH.director.arrange(channel, clips, assets, [], els.direct.checked);
+      const row = document.createElement("div");
+      const label = document.createElement("b");
+      label.textContent = channel;
+      const sequence = document.createElement("span");
+      sequence.textContent = edit.clips.map(c => `${c.role} ${(c.end-c.start).toFixed(1)}s`).join(" → ") || "等待镜头";
+      const detail = document.createElement("small");
+      detail.textContent = `${edit.duration.toFixed(1)} 秒` + (els.score.value === "auto" ? ` · ${edit.bpm} BPM` : "");
+      row.append(label, sequence, detail);
+      return row;
+    }));
   }
 
+  els.direct.onchange = updateMeta;
+  els.score.onchange = () => {
+    els.music.disabled = els.score.value === "auto";
+    updateMeta();
+  };
   document.addEventListener("yh:timeline-change", updateMeta);
   document.addEventListener("yh:brand-ready", () => {
     const brand = window.YH?.brand?.brand;
@@ -106,20 +130,21 @@
     els.log.innerHTML = "";
 
     try {
-      const track = document.querySelector("#musicFile").files[0];
-      const music = track ? {asset: "music" + window.YH.utils.uid(),
-        gain: Number(document.querySelector("#musicGain").value),
-        duck: document.querySelector("#musicDuck").checked} : null;
+      const automatic = els.score.value === "auto";
+      const track = els.music.files[0];
+      const gain = Number(document.querySelector("#musicGain").value);
+      const duck = document.querySelector("#musicDuck").checked;
       const title = bridge.getProjectTitle();
       const payload = {
-        session: state.session, music,
+        session: state.session,
         motionPush: document.querySelector("#motionPush").checked,
         watermark: els.watermark.value.trim(),
-        cleanSpeech: document.querySelector("#speechClean").checked,
-        clips: clips.map(clip => ({ asset: clip.assetId, start: clip.start, end: clip.end, focus: clip.focus })),
-        subtitles: els.subtitles.checked ? bridge.getSubtitles() : []
+        cleanSpeech: document.querySelector("#speechClean").checked
       };
       const assets = bridge.getAssets();
+      const subtitles = els.subtitles.checked ? bridge.getSubtitles() : [];
+      const edits = plans.map(plan => ({plan, edit: window.YH.director.arrange(
+        plan.channel, clips, assets, subtitles, els.direct.checked)}));
       const byId = new Map(assets.map(asset => [asset.id, asset]));
       const needed = [...new Set(clips.map(clip => clip.assetId))];
       for (const assetId of needed) {
@@ -128,15 +153,22 @@
         await upload(assetId, asset.file, asset.name);
       }
 
-      if (music) {
-        const audio = await upload(music.asset, track, track.name);
+      const trackId = "music" + window.YH.utils.uid();
+      if (!automatic && track) {
+        const audio = await upload(trackId, track, track.name);
         if (!audio.hasAudio) throw new Error("配乐文件没有音轨");
       }
       let completed = 0;
-      for (const plan of plans) {
+      for (const {plan, edit} of edits) {
         const name = batch ? `${plan.channel}-${plan.title || title}` : title;
         try {
-          await renderOne({...payload, ratio: plan.ratio, title: name,
+          const musicId = automatic ? `score-${edit.bpm}` : trackId;
+          if (automatic && !state.uploaded.has(musicId)) {
+            const backing = window.YH.director.score(edit.bpm);
+            await upload(musicId, backing, backing.name);
+          }
+          const music = automatic || track ? {asset: musicId, gain, duck} : null;
+          await renderOne({...payload, music, clips: edit.clips, subtitles: edit.subtitles, ratio: plan.ratio, title: name,
             promotion: plan.enabled ? plan : null});
           completed++;
         } catch (error) {
