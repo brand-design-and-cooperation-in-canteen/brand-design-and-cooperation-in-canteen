@@ -426,6 +426,9 @@ h1 { margin: 7px 0 0; font-family: STKaiti, KaiTi, serif; font-size: clamp(23px,
 #directorPlan { padding: 0 18px; font-size: 12px; }
 #directorPlan > div { display: grid; grid-template-columns: 70px minmax(0,1fr) auto; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
 #directorPlan small { color: var(--ink-soft); }
+#interviewPicks { scroll-margin-top: 90px; }
+#interviewPicks .button, .speech-row .button { padding: 8px 10px; font-size: 12px; }
+#interviewPicks .speech-controls span { flex-basis: 100%; line-height: 1.65; }
 #interviewPicks > div { padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 12px; }
 #interviewPicks span { flex: 1 1 160px; overflow-wrap: anywhere; }
 .clip-inspector select { max-width: 110px; font-size: 12px; }

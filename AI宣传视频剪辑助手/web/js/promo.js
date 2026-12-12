@@ -33,6 +33,7 @@
     const draft = drafts.get(channel) || {};
     const [hook, beat, action] = filmQuestion ? preset.film : [title, "", preset.action];
     const plan = {
+      interviewQuote: draft.interviewQuote,
       enabled: ui.Enabled.checked, channel, ratio: preset.ratio, title, detail, price: amount, story: !!filmQuestion,
       store: ui.Store.value.trim(), hook: draft.hook ?? hook, beat: draft.beat ?? beat,
       action: draft.action ?? action
@@ -373,12 +374,25 @@
       button.onclick = () => {
         ui.Beat.value = sentence;
         ui.Beat.dispatchEvent(new Event("input"));
+        drafts.get(ui.Channel.value).interviewQuote = sentence;
         showView("beat");
       };
       quotes.append(button);
     }
     refresh();
   }
+  document.addEventListener("yh:interview-withdrawn", () => {
+    $("#promoQuotes").replaceChildren();
+    $("#promoQuotes").hidden = true;
+    for (const draft of drafts.values()) {
+      if (!draft.interviewQuote) continue;
+      for (const field of ["beat", "copy"]) {
+        if (draft[field]?.includes(draft.interviewQuote)) delete draft[field];
+      }
+      delete draft.interviewQuote;
+    }
+    refresh();
+  });
   window.YH.promo = {snapshot, plans, preview, reset, selectDish, useFilm};
   document.addEventListener("yh:menu-change", syncMenu);
   document.addEventListener("yh:brand-change", () => { if (!filmQuestion) syncBrand(); });

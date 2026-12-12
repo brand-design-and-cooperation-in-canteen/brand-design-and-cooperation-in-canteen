@@ -14,13 +14,29 @@ window.YH.director = (() => {
       ["难关", /困难|难熬|最难|不敢|担心|害怕/], ["起点", /当初|第一次|那年|开始|为了/],
       ["细节", /记得|家人|妈妈|师傅|客人|\d+年|张桌/]
     ];
-    return segments.flatMap(cue => {
-      if (!cue.text?.trim() || !(cue.end > cue.start) || cue.start < 0) return [];
-      const hits = signals.filter(([, pattern]) => pattern.test(cue.text));
-      if (!hits.length) return [];
-      const score = hits.length * 3 + Number(cue.end - cue.start <= 12) + Number(/[我她]/.test(cue.text));
-      return [{cue, reason: hits.map(([label]) => label).join(" · "), score}];
-    }).sort((a, b) => b.score - a.score).slice(0, 3);
+    const candidates = [];
+    for (let i = 0; i < segments.length; i++) {
+      const start = segments[i].start;
+      let text = "";
+      for (let j = i; j < Math.min(segments.length, i + 3); j++) {
+        const part = segments[j];
+        if (!part.text?.trim() || !(part.end > part.start) || start < 0 || part.end - start > 14) break;
+        if (j > i && part.start - segments[j - 1].end > 1.2) break;
+        text += part.text.trim();
+        if (text.length > 60) break;
+        const hits = signals.filter(([, pattern]) => pattern.test(text)).map(([label]) => label);
+        if (!hits.length) continue;
+        const arc = hits.includes("难关") && hits.includes("选择");
+        const score = hits.length * 3 + (arc ? 4 : 0) + Number(/[我她]/.test(text)) - (j - i) * .5;
+        candidates.push({cue: {start, end: part.end, text, parts: segments.slice(i, j + 1)}, reason: hits.join(" · "), score});
+      }
+    }
+    const picks = [];
+    for (const item of candidates.sort((a, b) => b.score - a.score)) {
+      if (!picks.some(p => p.cue.start < item.cue.end && p.cue.end > item.cue.start)) picks.push(item);
+      if (picks.length === 3) break;
+    }
+    return picks;
   }
 
   function roleOf(clip, asset) {

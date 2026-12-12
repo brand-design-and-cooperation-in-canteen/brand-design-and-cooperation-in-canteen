@@ -3,7 +3,7 @@
   const interview = $("#filmInterview"), source = $("#filmSource"), consent = $("#filmConsent");
   const store = $("#filmStore"), play = $("#filmPlay"), speed = $("#filmSpeed");
   const raw = $("#interviewRaw"), extract = $("#extractQuotes"), quoteStatus = $("#quoteStatus");
-  let extraction;
+  let extraction, selected;
   function clearQuotes() {
     extraction?.abort();
     extraction = null;
@@ -61,9 +61,9 @@
   };
   let mode = "main", shots = [], elapsed = 0, timer = null, lastTick = 0;
 
-  function sequence() {
+  function sequence(includeQuote = true) {
     const where = locations[store.value];
-    const approved = consent.checked && source.value.trim() && interview.value.trim();
+    const approved = includeQuote && consent.checked && source.value.trim() && interview.value.trim();
     const intro = "俯拍三副碗筷，依次落桌。镜头抬起，找到今天的何世榴";
     const origin = "今天的主理人推开门，切到手绘的三张台平面图，标明示意";
     const voice = "固定中近景，主理人在工作间隙讲一次真事。问她当时最难的是什么，后来选了哪条路";
@@ -138,8 +138,8 @@
   $("#filmPrev").onclick = () => seek((position() < 0 ? shots.length : position()) - 1);
   $("#filmNext").onclick = () => seek(position() + 1);
 
-  function cues() {
-    return shots.flatMap(shot => {
+  function cues(sequenceShots = shots) {
+    return sequenceShots.flatMap(shot => {
       const lines = [];
       for (const clause of shot.line.split(/(?<=[，。！？；])/u)) {
         if (!clause) continue;
@@ -182,8 +182,37 @@
     }));
     read();
   }
-  for (const field of [interview, source]) field.oninput = () => { consent.checked = false; refresh(); };
-  store.onchange = consent.onchange = refresh;
+  function withdraw() {
+    consent.checked = false;
+    window.YH.editor.withdrawInterview();
+    refresh();
+  }
+  function selectInterview(ref) {
+    if (interview.value.trim() && !confirm("替换当前采访，重新确认出处和使用范围？")) return;
+    withdraw();
+    selected = ref;
+    mode = "main";
+    interview.value = ref.text;
+    source.value = `${ref.name.slice(-72)} · ${ref.start.toFixed(2)}–${ref.end.toFixed(2)} 秒`;
+    refresh();
+    consent.scrollIntoView({block: "center"});
+    consent.focus({preventScroll: true});
+  }
+  function sourceChanged(id, cue) {
+    if (selected?.assetId !== id || (cue && (cue.end <= selected.start || cue.start >= selected.end))) return;
+    selected = null;
+    withdraw();
+    interview.value = source.value = "";
+    refresh();
+    $("#filmCheck").textContent = "转写已更新，请重新选取原声。";
+  }
+  for (const field of [interview, source]) field.oninput = () => {
+    if (field === interview) selected = null;
+    if (consent.checked) withdraw();
+    else refresh();
+  };
+  store.onchange = refresh;
+  consent.onchange = () => consent.checked ? refresh() : withdraw();
   $$("[data-film]").forEach(button => button.onclick = () => { mode = button.dataset.film; refresh(); });
   $("#filmExport").onclick = () => {
     const {title, ratio, audience, question} = versions[mode];
@@ -200,21 +229,28 @@
   $("#filmUse").onclick = () => {
     pause();
     const {title, ratio, platform, question} = versions[mode];
-    const storyCues = cues();
     const label = store.value === "品牌通用" ? "何世榴" : `何世榴 · ${store.value}`;
-    window.YH.editor.useStory({subject: title, duration: String(total()), platform, ratio, style: "人物故事",
-      sellingPoint: "三十平米、三张台，十三年到三家门店", personality: "以真实访谈和厨房动作呈现"}, {
-      hook: shots[0].line, voiceover: shots.map(s => s.line).join("\n"), shots, storyCues,
+    const quote = mode === "main" && consent.checked ? interview.value.trim() : "";
+    function scriptFor(shots) {
+      const storyCues = cues(shots);
+      return {hook: shots[0].line, voiceover: shots.map(s => s.line).join("\n"), shots, storyCues,
       captions: storyCues.map(c => c.text), music: "现场声为主，结尾轻铺器乐", tags: [label, title, ratio],
-      publishing: {titles: [title], platformNote: question, hashtags: ["#何世榴", "#新派自贡菜"]}
-    });
+      publishing: {titles: [title], platformNote: question, hashtags: ["#何世榴", "#新派自贡菜"]}};
+    }
+    const script = scriptFor(shots);
+    if (quote) {
+      script.unquoted = scriptFor(sequence(false));
+      if (selected) script.interview = {...selected, source: source.value.trim()};
+    }
+    if (!window.YH.editor.useStory({subject: title, duration: String(total()), platform, ratio, style: "人物故事",
+      sellingPoint: "三十平米、三张台，十三年到三家门店", personality: "以真实访谈和厨房动作呈现"}, script)) return;
     $("#renderRatio").value = ratio;
     $("#renderWatermark").value = label;
-    const quote = mode === "main" && consent.checked ? interview.value.trim() : "";
     window.YH.promo.useFilm(title, label, question, platform, quote);
     $("#filmTip").textContent = "已更新分镜、封面和字幕。更改后需重新应用，原声字幕优先。";
   };
   function reset() {
+    selected = null;
     clearQuotes();
     raw.value = "";
     mode = "main";
@@ -224,6 +260,6 @@
     speed.value = "1";
     refresh();
   }
-  window.YH.founder = {reset, pause};
+  window.YH.founder = {reset, pause, selectInterview, sourceChanged};
   reset();
 })();
