@@ -503,6 +503,13 @@ h1 { margin: 7px 0 0; font-family: STKaiti, KaiTi, serif; font-size: clamp(23px,
 .ad-tools { flex-wrap: wrap; grid-column: 1/-1; }
 .ad-tools small { font-size: 12px; color: var(--ink-soft); overflow-wrap: anywhere; }
 #adStatus { display: block; margin-top: 10px; min-height: 18px; color: var(--red-dark); }
+#adDubbing { grid-column: 1/-1; color: var(--ink-soft); font-size: 13px; }
+#adDubbing summary { cursor: pointer; color: var(--red-dark); font-weight: 600; }
+#adScript { margin-block: 12px; display: grid; gap: 6px; }
+#adScript label { display: grid; grid-template-columns: 52px minmax(0,1fr); align-items: center; }
+#adRecording { padding-bottom: 12px; color: var(--red-dark); }
+#adSettings input[type=range] { margin: 4px 0; }
+#studio button:disabled { opacity: .55; cursor: default; }
 @media (max-width: 1070px) { #studio { grid-template-columns: minmax(0,1fr); } }
 @media (max-width: 760px) {
   #studio { scroll-margin-top: 66px; gap: 18px; }

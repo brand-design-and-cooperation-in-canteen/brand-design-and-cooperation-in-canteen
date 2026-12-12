@@ -42,7 +42,7 @@ def load_settings(path):
         if sep and key in {"AI_API_KEY", "AI_BASE_URL", "OPENAI_API_KEY", "OPENAI_BASE_URL", "YANHU_TEXT_MODEL",
                            "YANHU_TRANSCRIBE_MODEL", "YANHU_VISION_MODEL", "YANHU_AI_MOCK",
                            "YANHU_FFMPEG", "YANHU_FFPROBE", "YANHU_WHISPER",
-                           "YANHU_MODEL_DIR", "YANHU_FOCUSEE_DIR", "YANHU_FONT", "YANHU_PORT"}:
+                           "YANHU_MODEL_DIR", "YANHU_FOCUSEE_DIR", "YANHU_FONT", "YANHU_PORT", "YANHU_KOKORO_DIR"}:
             value = value.strip()
             if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
                 value = value[1:-1]

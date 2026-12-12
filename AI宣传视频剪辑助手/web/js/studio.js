@@ -5,21 +5,26 @@
   const media = $("#adMedia"), timeline = $("#adTime"), play = $("#adPlay");
   const rate = 24000, duration = 15, fps = 24;
   const pictures = new Map();
+  const transition = $("#adTransition"), length = $("#adLength");
+  const incoming = document.createElement("canvas");
+  incoming.width = canvas.width;
+  incoming.height = canvas.height;
+  const layer = incoming.getContext("2d");
   const names = {table: "桌边上菜", door: "木门与光影", kitchen: "筷尖特写", store: "温江门头", pork: "红烧肉", garden: "院落入口"};
   const reels = {
     origin: [
-      [0, "table", "何世榴的第一家店", "只摆了三张桌子。", "in", .48],
-      [3, "door", "三十平方米", "是她开店的起点。", "out", .55],
-      [6.5, "store", "十三年，三家店", "温江店 · 院子店 · 自贡店", "still", .54],
-      [9.5, "kitchen", "自贡味，端上桌", "这一次，想先夹给谁？", "in", .46],
-      [12, "pork", "何世榴", "约上家人，来吃一桌新派自贡菜。", "out", .36]
+      [0, "table", "何世榴的第一家店", "只摆了三张桌子。", "in", .48, "cut", 0, "何世榴开店那会儿，"],
+      [3, "door", "三十平方米", "是她开店的起点。", "out", .55, "wipe", .75, "就三张桌子。"],
+      [6.5, "store", "十三年，三家店", "温江店 · 院子店 · 自贡店", "still", .54, "dissolve", .5, "十三年，开到了三家店。"],
+      [9.5, "kitchen", "自贡味，端上桌", "这一次，想先夹给谁？", "in", .46, "cut", .25, "来，趁热吃。"],
+      [12, "pork", "何世榴", "约上家人，来吃一桌新派自贡菜。", "out", .36, "dissolve", .75, "这一桌，想请谁呀？"]
     ],
     gather: [
-      [0, "pork", "这一筷，先夹给谁？", "何世榴 · 新派自贡菜", "out", .36],
-      [2.5, "garden", "找个院子，坐下来", "把一家人的时间凑在一起。", "in", .52],
-      [5.5, "table", "热菜上桌", "筷子先往对面伸。", "still", .46],
-      [8.5, "kitchen", "从三张桌子开始", "何世榴用了十三年，开到三家店。", "out", .48],
-      [12, "door", "这顿饭，约好了", "把这条片子发给想见的人。", "in", .5]
+      [0, "pork", "这一筷，先夹给谁？", "何世榴 · 新派自贡菜", "out", .36, "cut", 0, "你先吃。"],
+      [2.5, "garden", "找个院子，坐下来", "把一家人的时间凑在一起。", "in", .52, "dissolve", .75, "这话，听着耳熟吧？"],
+      [5.5, "table", "热菜上桌", "筷子先往对面伸。", "still", .46, "wipe", .5, "小时候，妈总这么说。"],
+      [8.5, "kitchen", "这回，换我夹给她", "何世榴 · 新派自贡菜", "out", .48, "cut", .25, "今天，换我给她夹一筷子。"],
+      [12, "door", "这顿饭，约好了", "把这条片子发给想见的人。", "in", .5, "dissolve", .75, "妈，咱去何世榴吧。"]
     ]
   };
   let scenes, index, time, request, sound, started, player, voice, exporting;
@@ -27,21 +32,21 @@
   const ease = t => .5 - .5 * Math.cos(Math.PI * Math.min(1, Math.max(0, t)));
   const endAt = i => scenes[i + 1]?.start ?? duration;
 
-  function picture(scene, t) {
+  function picture(scene, t, target = ctx) {
     const image = scene.photo || pictures.get(scene.key);
     if (!image) {
-      ctx.fillStyle = "#382922";
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      target.fillStyle = "#382922";
+      target.fillRect(0, 0, canvas.width, canvas.height);
       return;
     }
     const progress = scene.motion === "still" ? 0 : ease(scene.motion === "in" ? t : 1 - t);
     const scale = Math.max(canvas.width / image.width, canvas.height / image.height) * (1 + .065 * progress);
     const w = image.width * scale, h = image.height * scale;
-    ctx.drawImage(image, (canvas.width - w) * scene.x, (canvas.height - h) * scene.y, w, h);
+    target.drawImage(image, (canvas.width - w) * scene.x, (canvas.height - h) * scene.y, w, h);
   }
 
-  function lettering(scene, elapsed, closing) {
-    const reveal = ease((elapsed + .12) / .5);
+  function lettering(scene, reveal, closing) {
+    if (reveal <= 0) return;
     const base = closing ? 1260 : 1320;
     const size = Math.min(closing ? 132 : 108, 901 / Math.max(1, Array.from(scene.title).length));
     ctx.save();
@@ -63,17 +68,52 @@
     ctx.restore();
   }
 
+  function overlap(scene) {
+    return !scene || scene.transition === "cut" ? 0 : scene.length / 2;
+  }
+
+  function drawShot(i, t, target) {
+    const start = scenes[i].start - overlap(scenes[i]);
+    const end = endAt(i) + overlap(scenes[i + 1]);
+    picture(scenes[i], (t - start) / (end - start), target);
+  }
+
+  function blend(i, t) {
+    const scene = scenes[i];
+    const p = ease(.5 + (t - scene.start) / scene.length);
+    ctx.save();
+    if (scene.transition === "dip") {
+      drawShot(t < scene.start ? i - 1 : i, t, ctx);
+      ctx.fillStyle = `rgba(18,12,8,${1 - Math.abs(2 * p - 1)})`;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+    } else {
+      drawShot(i - 1, t, ctx);
+      if (scene.transition === "wipe") {
+        drawShot(i, t, layer);
+        const edge = p * (canvas.width + 480) - 240;
+        const mask = layer.createLinearGradient(edge - 210, 0, edge + 210, 0);
+        mask.addColorStop(0, "black");
+        mask.addColorStop(1, "transparent");
+        layer.save();
+        layer.globalCompositeOperation = "destination-in";
+        layer.fillStyle = mask;
+        layer.fillRect(0, 0, canvas.width, canvas.height);
+        layer.restore();
+        ctx.drawImage(incoming, 0, 0);
+      } else {
+        ctx.globalAlpha = p;
+        drawShot(i, t, ctx);
+      }
+    }
+    ctx.restore();
+  }
+
   function draw(t) {
     const i = scenes.findIndex((_, j) => t < endAt(j) || j === scenes.length - 1);
-    const scene = scenes[i], elapsed = t - scene.start;
-    const progress = elapsed / (endAt(i) - scene.start);
-    ctx.save();
-    if (i && elapsed < .28) {
-      picture(scenes[i - 1], 1);
-      ctx.globalAlpha = ease(elapsed / .28);
-    }
-    picture(scene, progress);
-    ctx.restore();
+    const scene = scenes[i];
+    const boundary = scenes.findIndex(s => Math.abs(t - s.start) < overlap(s));
+    if (boundary > 0) blend(boundary, t);
+    else drawShot(i, t, ctx);
     const shade = ctx.createLinearGradient(0, 0, 0, canvas.height);
     shade.addColorStop(0, "rgba(14,9,5,.55)");
     shade.addColorStop(.25, "rgba(14,9,5,0)");
@@ -92,7 +132,9 @@
     ctx.font = '30px "Microsoft YaHei", sans-serif';
     ctx.fillStyle = "#ddcdb9";
     ctx.fillText($("#adCredit").value, 84, 1730, 900);
-    lettering(scene, elapsed, i === scenes.length - 1);
+    const enter = ease((t - scene.start - overlap(scene) * .45) / .34);
+    const exit = scenes[i + 1] ? ease((endAt(i) - t - overlap(scenes[i+1]) * .55) / .22) : 1;
+    lettering(scene, enter * exit, i === scenes.length - 1);
     return i;
   }
 
@@ -102,6 +144,10 @@
     $("#adTitle").value = scene.title;
     $("#adLine").value = scene.line;
     $("#adMotion").value = scene.motion;
+    transition.disabled = i === 0;
+    transition.value = scene.transition;
+    length.disabled = scene.transition === "cut";
+    length.value = String(scene.length || .5);
     media.value = scene.photo ? "custom" : scene.key;
     [...strip.children].forEach((btn, j) => btn.setAttribute("aria-pressed", String(j === index)));
   }
@@ -135,6 +181,10 @@
   }
 
   function stop() {
+    if (recording) {
+      if (recording.state !== "inactive") recording.stop();
+      return;
+    }
     revision++;
     cancelAnimationFrame(request);
     request = null;
@@ -143,22 +193,68 @@
     play.textContent = "▶";
   }
 
+  function underscore(audio) {
+    const bed = audio.createBuffer(1, rate * duration, rate);
+    const data = bed.getChannelData(0);
+    const family = activePreset === "gather";
+    const chords = family ? [[50,57,66], [47,54,62], [43,50,59], [45,52,61], [50,57,66]]
+                          : [[48,55,64], [45,52,60], [41,48,57], [43,50,59], [48,55,64]];
+    function note(start, pitch, sustain, level) {
+      const first = Math.round(start * rate);
+      const omega = 2 * Math.PI * 440 * 2 ** ((pitch - 69) / 12);
+      for (let n = first; n < Math.min(data.length, first + sustain * rate); n++) {
+        const t = (n - first) / rate;
+        const amp = level * Math.min(1, t / .024) * Math.exp(-3.8 * t / sustain) * Math.min(1, (sustain - t) / .15);
+        const angle = omega * t;
+        data[n] += amp * (Math.sin(angle) + .26 * Math.sin(2.002 * angle) + .09 * Math.sin(3 * angle));
+      }
+    }
+    scenes.forEach((scene, i) => {
+      const chord = chords[i];
+      chord.forEach((pitch, k) => note(scene.start + k * .085, pitch, 4.1, .18 - k * .025));
+      if (i !== 2) note(endAt(i) - (i === 4 ? 2.3 : .68), chord[1] + 12, 2.1, .12);
+    });
+    return bed;
+  }
+
   async function mix() {
     const audio = new OfflineAudioContext(1, duration * rate, rate);
-    const score = window.YH.director.score(preset.value === "origin" ? 82 : 96);
+    const take = voice;
     const bed = audio.createBufferSource(), volume = audio.createGain();
-    bed.buffer = await audio.decodeAudioData(await score.arrayBuffer());
-    bed.loop = true;
-    const level = Number($("#adVolume").value) / 100 * (voice ? .37 : 1);
-    volume.gain.setValueAtTime(level, 0);
-    volume.gain.setValueAtTime(level, duration - 1.3);
-    volume.gain.linearRampToValueAtTime(0, duration);
+    bed.buffer = underscore(audio);
+    const level = Number($("#adVolume").value) / 100;
+    const speechLevel = Number($("#adSpeechLevel").value) / 100;
+    const speech = take?.getChannelData(0);
+    // Look ahead one short window. Let the bed return gradually between sentences.
+    let duck = 1;
+    for (let step = 0; step <= duration * 40; step++) {
+      const t = step / 40;
+      const start = Math.round(t * rate);
+      let peak = 0;
+      if (speech && speechLevel) {
+        for (let n = start; n < Math.min(speech.length, start + 2400); n++) peak = Math.max(peak, Math.abs(speech[n]));
+      }
+      const target = peak * speechLevel > .025 ? .32 : 1;
+      duck += (target - duck) * (target < duck ? .58 : .042);
+      const envelope = ease(t / .32) * ease((duration - t) / 1.2);
+      volume.gain.linearRampToValueAtTime(level * duck * envelope, t);
+    }
     bed.connect(volume).connect(audio.destination);
     bed.start();
-    if (voice) {
+    if (take) {
       const narration = audio.createBufferSource();
-      narration.buffer = voice;
-      narration.connect(audio.destination);
+      narration.buffer = take;
+      const rumble = audio.createBiquadFilter();
+      rumble.type = "highpass";
+      rumble.frequency.value = 70;
+      const compressor = audio.createDynamicsCompressor();
+      compressor.threshold.value = -16;
+      compressor.ratio.value = 2.4;
+      compressor.attack.value = .012;
+      compressor.release.value = .18;
+      const gain = audio.createGain();
+      gain.gain.value = speechLevel;
+      narration.connect(rumble).connect(compressor).connect(gain).connect(audio.destination);
       narration.start();
     }
     return audio.startRendering();
@@ -196,10 +292,12 @@
     cachedFilm = null;
     activePreset = preset.value;
     scenes?.forEach(scene => scene.photo?.close());
-    scenes = reels[preset.value].map(([start, key, title, line, motion, x]) => ({start, key, title, line, motion, x, y: .5}));
+    scenes = reels[preset.value].map(([start, key, title, line, motion, x, transition, length, words]) =>
+      ({start, key, title, line, motion, x, y: .5, transition, length, words}));
     index = 0;
     status.textContent = "";
     thumbnails();
+    renderScript();
     seek(.6);
   }
 
@@ -215,6 +313,13 @@
     draw(time);
   };
   timeline.oninput = () => { stop(); seek(Number(timeline.value)); };
+  transition.onchange = length.onchange = () => {
+    const scene = scenes[index];
+    scene.transition = transition.value;
+    scene.length = Number(length.value);
+    length.disabled = scene.transition === "cut";
+    seek(scene.start + .55);
+  };
   $("#adSettings").onfocusin = stop;
   $("#adSettings").oninput = event => {
     if (scenes[index].quote && ["adTitle", "adLine"].includes(event.target.id)) {
@@ -250,7 +355,7 @@
   };
   let drag;
   canvas.onpointerdown = e => {
-    if (exporting) return;
+    if (play.disabled) return;
     stop();
     canvas.setPointerCapture(e.pointerId);
     const shot = scenes[index];
@@ -306,6 +411,111 @@
     draw(time);
   };
   const clearVoice = $("#adClearVoice"), voiceInfo = $("#adVoiceInfo");
+  const speak = $("#adSpeak"), record = $("#adRecord"), speaker = $("#adSpeaker");
+  let recording, synthesized = false;
+  function renderScript() {
+    $("#adScript").replaceChildren(...scenes.map(scene => {
+      const row = document.createElement("label");
+      const input = document.createElement("input");
+      input.value = scene.words;
+      input.maxLength = 32;
+      input.oninput = () => {
+        scene.words = input.value;
+        if (synthesized) clearVoice.onclick();
+      };
+      row.append(`${scene.start} s`, input);
+      return row;
+    }));
+  }
+  async function loadVoice(blob, label, id, generated = false) {
+    if (blob.size > 16 * 1024 * 1024) throw new Error("旁白文件上限为 16 MB");
+    const decoder = new OfflineAudioContext(1, rate, rate);
+    const decoded = await decoder.decodeAudioData(await blob.arrayBuffer());
+    if (id !== revision) return;
+    if (decoded.duration > duration + .05 && !recording) throw new Error("旁白超过 15 秒，请先精简");
+    voice = decoded;
+    synthesized = generated;
+    clearVoice.hidden = false;
+    voiceInfo.textContent = `${label} · ${Math.min(duration, voice.duration).toFixed(1)}s`;
+    status.textContent = "";
+  }
+  fetch("/api/status").then(res => res.json()).then(info => {
+    speak.disabled = !info.narration;
+    $("#adEngine").textContent = info.narration ? "Kokoro · 本机合成" : "本机未配置 Kokoro";
+  }).catch(() => { $("#adEngine").textContent = "本地配音服务未连接"; });
+  speaker.onchange = () => { if (synthesized) clearVoice.onclick(); };
+  speak.onclick = async () => {
+    stop();
+    const id = revision;
+    busy(true);
+    $("#adCancel").hidden = true;
+    status.textContent = "正在为五个镜头配音…";
+    try {
+      const response = await fetch("/api/studio/voice", {method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({preset: activePreset, speaker: Number(speaker.value), lines: scenes.map(s => s.words)})});
+      if (!response.ok) throw new Error((await response.json()).error || "配音失败");
+      await loadVoice(await response.blob(), speaker.selectedOptions[0].text, id, true);
+      if (id === revision) { seek(0); await play.onclick(); }
+    } catch (error) { status.textContent = error.message; }
+    finally { busy(false); }
+  };
+
+  record.disabled = !(navigator.mediaDevices?.getUserMedia && window.MediaRecorder);
+  record.onclick = async () => {
+    stop();
+    $("#previewVideo").pause();
+    $("#programVideo").pause();
+    window.YH.founder.pause();
+    const id = revision;
+    let stream;
+    busy(true);
+    $("#adCancel").hidden = true;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: true, noiseSuppression: true}});
+      if (id !== revision) throw new Error("已取消录音");
+      const recorder = new MediaRecorder(stream);
+      recording = recorder;
+      const parts = [];
+      let discard = false, recordingFrame;
+      const start = performance.now();
+      const stopTake = () => { if (recorder.state !== "inactive") recorder.stop(); };
+      $("#adStop").onclick = stopTake;
+      $("#adDiscard").onclick = () => { discard = true; stopTake(); };
+      recorder.ondataavailable = e => { if (e.data.size) parts.push(e.data); };
+      recorder.onerror = () => { discard = true; status.textContent = "录音中断，请重新录制"; };
+      recorder.onstop = async () => {
+        clearTimeout(deadline);
+        cancelAnimationFrame(recordingFrame);
+        stream.getTracks().forEach(track => track.stop());
+        try {
+          if (!discard && parts.length) await loadVoice(new Blob(parts, {type: recorder.mimeType}), "现场录音", id);
+        } catch (error) { status.textContent = error.message; }
+        finally {
+          recording = null;
+          $("#adRecording").hidden = true;
+          $("#adStop").onclick = $("#adDiscard").onclick = null;
+          busy(false);
+          seek(0);
+        }
+      };
+      recorder.start();
+      const deadline = setTimeout(stopTake, duration * 1000);
+      $("#adRecording").hidden = false;
+      status.textContent = "";
+      function tick() {
+        seek(Math.min(duration, (performance.now() - start) / 1000));
+        $("#adTimer").textContent = `录音中 ${time.toFixed(1)} s`;
+        if (time < duration) recordingFrame = requestAnimationFrame(tick);
+      }
+      tick();
+    } catch {
+      stream?.getTracks().forEach(track => track.stop());
+      recording = null;
+      busy(false);
+      status.textContent = "录音未开始，请检查麦克风或权限";
+    }
+  };
+  window.addEventListener("pagehide", () => recording?.stream.getTracks().forEach(track => track.stop()));
   $("#adVoiceBtn").onclick = () => $("#adVoice").click();
   $("#adVoice").onchange = async event => {
     const file = event.target.files[0];
@@ -313,19 +523,12 @@
     if (!file) return;
     const id = ++revision;
     try {
-      if (file.size > 16 * 1024 * 1024) throw new Error("旁白文件上限为 16 MB");
-      const decoder = new OfflineAudioContext(1, rate, rate);
-      const decoded = await decoder.decodeAudioData(await file.arrayBuffer());
-      if (id !== revision) return;
-      if (decoded.duration > duration + .05) throw new Error("旁白超过 15 秒，请先精简");
-      voice = decoded;
-      clearVoice.hidden = false;
-      voiceInfo.textContent = `${file.name} · ${voice.duration.toFixed(1)}s`;
-      status.textContent = "";
+      await loadVoice(file, file.name, id);
     } catch (error) { status.textContent = error.message || "音频读取失败"; }
   };
   clearVoice.onclick = () => {
     voice = null;
+    synthesized = false;
     clearVoice.hidden = true;
     voiceInfo.textContent = "15 秒内";
   };
@@ -343,7 +546,7 @@
   }
   function filmKey() {
     return JSON.stringify([activePreset, $("#adLocation").value, $("#adCredit").value, $("#adVolume").value,
-      scenes.map(s => [s.key, s.title, s.line, s.motion, s.x, s.y])]);
+      $("#adSpeechLevel").value, scenes.map(s => [s.key, s.title, s.line, s.motion, s.x, s.y, s.transition, s.length])]);
   }
   function deliver(blob, insert) {
     const name = `${scenes[0].title || "品牌短片"}.mp4`;
@@ -414,6 +617,7 @@
     $("#adLocation").value = $("#adLocation").defaultValue;
     $("#adCredit").value = $("#adCredit").defaultValue;
     $("#adVolume").value = $("#adVolume").defaultValue;
+    $("#adSpeechLevel").value = $("#adSpeechLevel").defaultValue;
     reset();
     syncQuote();
   }
@@ -442,6 +646,8 @@
       line: [plan.detail, plan.price].filter(Boolean).join(" · ").slice(0, 32)});
     if (plan.beat) scenes[2].title = plan.beat;
     Object.assign(scenes[4], {title: plan.title, line: plan.action});
+    scenes.forEach(s => { s.words = s.title; });
+    renderScript();
     $("#adLocation").value = plan.store;
     thumbnails();
     seek(.6);

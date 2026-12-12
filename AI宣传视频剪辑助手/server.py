@@ -24,7 +24,7 @@ from urllib.parse import quote, unquote, urlparse
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from yanhu import analyze as analyze_mod  # noqa: E402
-from yanhu import config, llm, media, menu_gen, offline_speech, render, script_gen  # noqa: E402
+from yanhu import config, llm, media, menu_gen, narration, offline_speech, render, script_gen  # noqa: E402
 from yanhu.http_base import SafeHandler  # noqa: E402
 from yanhu.version import VERSION  # noqa: E402
 
@@ -75,6 +75,8 @@ class Handler(SafeHandler):
             self.require_same_origin()
             if path == "/api/studio/film":
                 return self.post_studio_film()
+            if path == "/api/studio/voice":
+                return self._send(200, narration.synthesize(self.read_json()), "audio/wav")
             if path == "/api/finalize-recording":
                 mime = self.headers.get("Content-Type", "").split(";")[0]
                 if mime not in {"video/webm", "video/mp4"}:
@@ -129,6 +131,7 @@ class Handler(SafeHandler):
             "ok": True,
             "aiConfigured": state["configured"],
             "offlineModels": offline_speech.available_models(),
+            "narration": narration.available(),
             "offlineSpeech": offline_speech.source_label(),
             "engine": state["engine"],
             "mockMode": config.MOCK,
