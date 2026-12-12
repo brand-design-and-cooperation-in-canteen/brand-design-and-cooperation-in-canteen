@@ -1,16 +1,17 @@
 import { createInitialSnapshot } from '../data/seedData';
 import {
+  applyDeltaToIncrementalAnalytics,
   applyStaffDispatchToStore,
   batchUpdateDishAvailability,
   batchUrgeCookingOrders,
   buildRestockOrderRecord,
-  computeAiStockingPlan,
   computeMemberTier,
-  computeOrderStatusDistribution,
   createIncrementalAnalyticsState,
   deriveThemeSpec,
   generateSignageFromSpeech,
   projectCompleteOverviewBundle,
+  projectIncrementalAiStockingPlan,
+  projectIncrementalOrderStatusDistribution,
   restoreDishAvailabilityBatch,
   validateBrandThemeWcag,
 } from './adminLogic';
@@ -31,6 +32,7 @@ import type {
   RestockOrderRecord,
   SaltPlanId,
   SignageBoard,
+  SnapshotDeltaPatch,
   SignageTone,
   StaffDispatchRecord,
   StoreId,
@@ -56,6 +58,10 @@ function formatNowStamp(): string {
 }
 
 function hydrateAssetPaths(snap: AdminSnapshot): AdminSnapshot {
+  // At the root base ('/') asset URLs are already correct — skip the deep copy
+  if (import.meta.env.BASE_URL === '/') {
+    return snap;
+  }
   return {
     ...snap,
     stores: snap.stores.map((s) => ({ ...s, heroImage: resolveAssetUrl(s.heroImage) })),
@@ -76,30 +82,169 @@ function hydrateAssetPaths(snap: AdminSnapshot): AdminSnapshot {
   };
 }
 
-function loadDemoDb(): AdminSnapshot {
-  if (memDb) return memDb;
+// ---------------------------------------------------------------------------
+// Async debounced IndexedDB persistence with automatic localStorage fallback
+// (privacy mode / browsers without IndexedDB). Cold-start reads/writes are
+// serialized through `readyPromise` so a save can never race the initial load.
+// ---------------------------------------------------------------------------
+const IDB_NAME = 'heshiliu-static-demo';
+const IDB_STORE = 'kv';
+const PERSIST_DEBOUNCE_MS = 250;
+
+let readyPromise: Promise<AdminSnapshot> | null = null;
+let idbDbPromise: Promise<IDBDatabase | null> | null = null;
+let persistTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingPersistValue: string | null = null;
+let persistChain: Promise<void> = Promise.resolve();
+
+function openDemoIdb(): Promise<IDBDatabase | null> {
+  if (!idbDbPromise) {
+    idbDbPromise = new Promise<IDBDatabase | null>((resolve) => {
+      try {
+        if (typeof indexedDB === 'undefined') {
+          resolve(null);
+          return;
+        }
+        const request = indexedDB.open(IDB_NAME, 1);
+        request.onupgradeneeded = () => {
+          const db = request.result;
+          if (!db.objectStoreNames.contains(IDB_STORE)) {
+            db.createObjectStore(IDB_STORE);
+          }
+        };
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => resolve(null);
+        request.onblocked = () => resolve(null);
+      } catch {
+        resolve(null);
+      }
+    });
+  }
+  return idbDbPromise;
+}
+
+async function idbGetValue(): Promise<string | null> {
+  const db = await openDemoIdb();
+  if (!db) return null;
+  return new Promise<string | null>((resolve) => {
+    try {
+      const tx = db.transaction(IDB_STORE, 'readonly');
+      const request = tx.objectStore(IDB_STORE).get(STORAGE_KEY);
+      request.onsuccess = () => resolve(typeof request.result === 'string' ? request.result : null);
+      request.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function idbPutValue(value: string): Promise<boolean> {
+  const db = await openDemoIdb();
+  if (!db) return false;
+  return new Promise<boolean>((resolve) => {
+    try {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      tx.objectStore(IDB_STORE).put(value, STORAGE_KEY);
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(false);
+      tx.onabort = () => resolve(false);
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
+async function idbDeleteValue(): Promise<void> {
+  const db = await openDemoIdb();
+  if (!db) return;
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      tx.objectStore(IDB_STORE).delete(STORAGE_KEY);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
+async function persistValue(value: string): Promise<void> {
+  if (await idbPutValue(value)) return;
+  // No IndexedDB (privacy mode etc.): fall back to localStorage
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (raw) {
+    window.localStorage.setItem(STORAGE_KEY, value);
+  } catch {
+    // ignore quota / privacy errors — in-memory demo keeps working
+  }
+}
+
+function schedulePersist(committed: AdminSnapshot): void {
+  pendingPersistValue = JSON.stringify(committed);
+  if (persistTimer) clearTimeout(persistTimer);
+  persistTimer = setTimeout(() => {
+    persistTimer = null;
+    const value = pendingPersistValue;
+    pendingPersistValue = null;
+    if (value !== null) {
+      persistChain = persistChain.then(() => persistValue(value)).catch(() => {});
+    }
+  }, PERSIST_DEBOUNCE_MS);
+}
+
+async function initLoadDemoDb(): Promise<AdminSnapshot> {
+  let raw: string | null = null;
+  try {
+    raw = await idbGetValue();
+  } catch {
+    raw = null;
+  }
+  if (!raw) {
+    try {
+      raw = window.localStorage.getItem(STORAGE_KEY);
+    } catch {
+      raw = null;
+    }
+  }
+  if (raw) {
+    try {
       const parsed = JSON.parse(raw) as AdminSnapshot;
       if (parsed && Array.isArray(parsed.stores) && Array.isArray(parsed.dishes)) {
         memRevision = typeof parsed.revision === 'number' ? parsed.revision : 1;
         memDb = hydrateAssetPaths(parsed);
         return memDb;
       }
+    } catch {
+      // ignore corrupt payload and fall back to fresh seed
     }
-  } catch {
-    // ignore storage errors and fall back to fresh seed
   }
   const fresh = hydrateAssetPaths(createInitialSnapshot());
   memRevision = 1;
   memDb = { ...fresh, revision: memRevision, serverNow: new Date().toISOString() };
-  saveDemoDb(memDb);
+  schedulePersist(memDb);
   return memDb;
 }
 
-function saveDemoDb(next: AdminSnapshot): AdminSnapshot {
-  cachedDemoAnalytics = null;
+async function loadDemoDb(): Promise<AdminSnapshot> {
+  if (memDb) return memDb;
+  if (!readyPromise) {
+    readyPromise = initLoadDemoDb();
+  }
+  return readyPromise;
+}
+
+function ensureDemoAnalytics(db: AdminSnapshot): IncrementalAnalyticsState {
+  const revision = db.revision ?? memRevision;
+  if (cachedDemoAnalytics && cachedDemoAnalytics.revision === revision) {
+    return cachedDemoAnalytics.state;
+  }
+  const state = createIncrementalAnalyticsState(db);
+  cachedDemoAnalytics = { revision, state };
+  return state;
+}
+
+function saveDemoDb(next: AdminSnapshot, patch?: SnapshotDeltaPatch): AdminSnapshot {
   memRevision += 1;
   const committed: AdminSnapshot = {
     ...next,
@@ -107,22 +252,35 @@ function saveDemoDb(next: AdminSnapshot): AdminSnapshot {
     serverNow: new Date().toISOString(),
   };
   memDb = committed;
-  try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(committed));
-  } catch {
-    // ignore quota errors in private browsing
+  // Incrementally update the cached analytics state instead of discarding it
+  if (cachedDemoAnalytics) {
+    if (patch && !patch.fullReset) {
+      applyDeltaToIncrementalAnalytics(cachedDemoAnalytics.state, patch);
+    } else {
+      cachedDemoAnalytics.state = createIncrementalAnalyticsState(committed);
+    }
+    cachedDemoAnalytics.revision = memRevision;
   }
+  schedulePersist(committed);
   return committed;
 }
 
-export function resetStaticDemoDb(): AdminSnapshot {
+export async function resetStaticDemoDb(): Promise<AdminSnapshot> {
+  if (persistTimer) {
+    clearTimeout(persistTimer);
+    persistTimer = null;
+  }
+  pendingPersistValue = null;
   try {
     window.localStorage.removeItem(STORAGE_KEY);
   } catch {
     // ignore
   }
+  await idbDeleteValue();
   memDb = null;
+  readyPromise = null;
   cachedDemoAnalytics = null;
+  memRevision = 0;
   return loadDemoDb();
 }
 
@@ -131,15 +289,9 @@ function computeOverviewBundle(
   storeId: StoreId | 'all' = 'all',
   overloadThresholdPct = 85,
   metric: 'portions' | 'orders' = 'portions',
+  options?: { includeDishTrends?: boolean },
 ): OverviewPrecomputedBundle {
-  const revision = db.revision ?? memRevision;
-  let inc: IncrementalAnalyticsState;
-  if (cachedDemoAnalytics && cachedDemoAnalytics.revision === revision) {
-    inc = cachedDemoAnalytics.state;
-  } else {
-    inc = createIncrementalAnalyticsState(db);
-    cachedDemoAnalytics = { revision, state: inc };
-  }
+  const inc = ensureDemoAnalytics(db);
   return projectCompleteOverviewBundle(
     inc,
     db,
@@ -147,6 +299,7 @@ function computeOverviewBundle(
     Date.now(),
     overloadThresholdPct,
     metric,
+    { includeDishSalesTrends: options?.includeDishTrends !== false },
   );
 }
 
@@ -156,7 +309,7 @@ export const staticDemoApi = {
   },
 
   async getThinBootstrap(): Promise<ThinAdminBootstrap> {
-    const db = loadDemoDb();
+    const db = await loadDemoDb();
     const activeOrders = db.orders.filter((o) => ACTIVE_STATUSES.has(o.status));
     const pageLimit = 40;
     return {
@@ -183,12 +336,13 @@ export const staticDemoApi = {
     storeId: StoreId | 'all' = 'all',
     overloadThresholdPct = 85,
     metric: 'portions' | 'orders' = 'portions',
+    options?: { includeDishTrends?: boolean },
   ): Promise<OverviewPrecomputedBundle> {
-    return computeOverviewBundle(loadDemoDb(), storeId, overloadThresholdPct, metric);
+    return computeOverviewBundle(await loadDemoDb(), storeId, overloadThresholdPct, metric, options);
   },
 
   async getDishesCatalog(storeId?: StoreId | 'all'): Promise<{ dishes: AdminDish[]; revision?: number }> {
-    const db = loadDemoDb();
+    const db = await loadDemoDb();
     const dishes = !storeId || storeId === 'all' ? db.dishes : db.dishes.filter((d) => d.storeId === storeId);
     return { dishes, revision: db.revision };
   },
@@ -201,7 +355,7 @@ export const staticDemoApi = {
     limit?: number;
     cursor?: string | null;
   }): Promise<PaginatedOrdersResponse> {
-    const db = loadDemoDb();
+    const db = await loadDemoDb();
     const query = (params.q ?? '').trim().toLowerCase();
     const filtered = db.orders.filter((o) => {
       if (params.storeId && params.storeId !== 'all' && o.storeId !== params.storeId) return false;
@@ -227,12 +381,12 @@ export const staticDemoApi = {
       totalCount: filtered.length,
       hasMore: nextOffset < filtered.length,
       nextCursor: nextOffset < filtered.length ? String(nextOffset) : null,
-      distribution: computeOrderStatusDistribution(db.orders, params.storeId ?? 'all'),
+      distribution: projectIncrementalOrderStatusDistribution(ensureDemoAnalytics(db), params.storeId ?? 'all'),
     };
   },
 
   async updateStore(id: StoreId, patch: Partial<StoreProfile>): Promise<{ store: StoreProfile; revision?: number }> {
-    const db = loadDemoDb();
+    const db = await loadDemoDb();
     const idx = db.stores.findIndex((s) => s.id === id);
     if (idx === -1) throw new Error('门店不存在');
     const updated: StoreProfile = { ...db.stores[idx], ...patch };
@@ -240,7 +394,7 @@ export const staticDemoApi = {
       delete updated.phone;
     }
     const nextStores = db.stores.map((s, i) => (i === idx ? updated : s));
-    const saved = saveDemoDb({ ...db, stores: nextStores });
+    const saved = saveDemoDb({ ...db, stores: nextStores }, { storeUpsert: updated });
     return { store: updated, revision: saved.revision };
   },
 
@@ -253,10 +407,13 @@ export const staticDemoApi = {
     staffDispatches: StaffDispatchRecord[];
     revision?: number;
   }> {
-    const db = loadDemoDb();
+    const db = await loadDemoDb();
     const result = applyStaffDispatchToStore(db.stores, id, payload);
     const nextDispatches = [result.dispatchRecord, ...(db.staffDispatches ?? [])].slice(0, 60);
-    const saved = saveDemoDb({ ...db, stores: result.stores, staffDispatches: nextDispatches });
+    const saved = saveDemoDb(
+      { ...db, stores: result.stores, staffDispatches: nextDispatches },
+      { storeUpsert: result.updatedStore, staffDispatches: nextDispatches },
+    );
     return {
       store: result.updatedStore,
       dispatchRecord: result.dispatchRecord,
@@ -270,17 +427,12 @@ export const staticDemoApi = {
     restockOrders: RestockOrderRecord[];
     revision?: number;
   }> {
-    const db = loadDemoDb();
-    const plan = computeAiStockingPlan(
-      db.stores,
-      db.dishes,
-      db.orders,
-      db.yesterdayOrders ?? [],
-      storeFilter,
-    );
+    const db = await loadDemoDb();
+    // Incremental projection from the cached analytics state
+    const plan = projectIncrementalAiStockingPlan(ensureDemoAnalytics(db), db.stores, db.dishes, storeFilter);
     const restockOrder = buildRestockOrderRecord(plan, formatNowStamp());
     const nextRestocks = [restockOrder, ...(db.restockOrders ?? [])].slice(0, 40);
-    const saved = saveDemoDb({ ...db, restockOrders: nextRestocks });
+    const saved = saveDemoDb({ ...db, restockOrders: nextRestocks }, { restockOrders: nextRestocks });
     return { restockOrder, restockOrders: nextRestocks, revision: saved.revision };
   },
 
@@ -297,7 +449,7 @@ export const staticDemoApi = {
     bilingualGuide: string;
     photo: string;
   }): Promise<{ dish: AdminDish; revision?: number }> {
-    const db = loadDemoDb();
+    const db = await loadDemoDb();
     const dish: AdminDish = {
       id: `${payload.storeId}-demo-${Date.now().toString(36)}`,
       storeId: payload.storeId,
@@ -315,12 +467,12 @@ export const staticDemoApi = {
       bilingualGuide: payload.bilingualGuide.trim() || 'He Shi Liu house specialty.',
       updatedAt: new Date().toISOString(),
     };
-    const saved = saveDemoDb({ ...db, dishes: [dish, ...db.dishes] });
+    const saved = saveDemoDb({ ...db, dishes: [dish, ...db.dishes] }, { dishUpsert: dish });
     return { dish, revision: saved.revision };
   },
 
   async updateDish(id: string, patch: Partial<AdminDish>): Promise<{ dish: AdminDish; revision?: number }> {
-    const db = loadDemoDb();
+    const db = await loadDemoDb();
     const idx = db.dishes.findIndex((d) => d.id === id);
     if (idx === -1) throw new Error('菜品不存在');
     const updated: AdminDish = {
@@ -330,7 +482,7 @@ export const staticDemoApi = {
       updatedAt: new Date().toISOString(),
     };
     const nextDishes = db.dishes.map((d, i) => (i === idx ? updated : d));
-    const saved = saveDemoDb({ ...db, dishes: nextDishes });
+    const saved = saveDemoDb({ ...db, dishes: nextDishes }, { dishUpsert: updated });
     return { dish: updated, revision: saved.revision };
   },
 
@@ -339,23 +491,23 @@ export const staticDemoApi = {
     available: boolean,
     storeScope: StoreId | 'all' = 'all',
   ) {
-    const db = loadDemoDb();
+    const db = await loadDemoDb();
     const res = batchUpdateDishAvailability(db.dishes, ids, available, storeScope);
-    const saved = saveDemoDb({ ...db, dishes: res.dishes });
+    const saved = saveDemoDb({ ...db, dishes: res.dishes }, { dishesUpsert: res.updatedDishes });
     return { ...res, revision: saved.revision };
   },
 
   async restoreDishAvailabilityBatch(restoreStates: { id: string; available: boolean }[]) {
-    const db = loadDemoDb();
+    const db = await loadDemoDb();
     const res = restoreDishAvailabilityBatch(db.dishes, restoreStates);
-    const saved = saveDemoDb({ ...db, dishes: res.dishes });
+    const saved = saveDemoDb({ ...db, dishes: res.dishes }, { dishesUpsert: res.updatedDishes });
     return { ...res, revision: saved.revision };
   },
 
   async deleteDish(id: string): Promise<{ ok: boolean; id: string; revision?: number }> {
-    const db = loadDemoDb();
+    const db = await loadDemoDb();
     const nextDishes = db.dishes.filter((d) => d.id !== id);
-    const saved = saveDemoDb({ ...db, dishes: nextDishes });
+    const saved = saveDemoDb({ ...db, dishes: nextDishes }, { dishDeleteId: id });
     return { ok: true, id, revision: saved.revision };
   },
 
@@ -368,7 +520,7 @@ export const staticDemoApi = {
     paidByBalance?: boolean;
     items: { dishId?: string; name: string; photo: string; spec: string; price: number; qty: number }[];
   }): Promise<{ order: AdminOrder; revision?: number }> {
-    const db = loadDemoDb();
+    const db = await loadDemoDb();
     const store = db.stores.find((s) => s.id === payload.storeId) ?? db.stores[0];
     const originalTotal = payload.items.reduce((sum, item) => sum + item.price * item.qty, 0);
     const nowIso = new Date().toISOString();
@@ -391,12 +543,12 @@ export const staticDemoApi = {
       prepMinutes: 16,
       items: payload.items.map((item) => ({ ...item, photo: resolveAssetUrl(item.photo) })),
     };
-    const saved = saveDemoDb({ ...db, orders: [order, ...db.orders] });
+    const saved = saveDemoDb({ ...db, orders: [order, ...db.orders] }, { orderUpsert: order });
     return { order, revision: saved.revision };
   },
 
   async advanceOrderStatus(id: string, status: OrderStatus): Promise<{ order: AdminOrder; revision?: number }> {
-    const db = loadDemoDb();
+    const db = await loadDemoDb();
     const idx = db.orders.findIndex((o) => o.id === id);
     if (idx === -1) throw new Error('订单不存在');
     const stamp = formatNowStamp();
@@ -410,14 +562,17 @@ export const staticDemoApi = {
       ...(status === '已完成' ? { completedAt: stamp } : {}),
     };
     const nextOrders = db.orders.map((o, i) => (i === idx ? updated : o));
-    const saved = saveDemoDb({ ...db, orders: nextOrders });
+    const saved = saveDemoDb({ ...db, orders: nextOrders }, { orderUpsert: updated });
     return { order: updated, revision: saved.revision };
   },
 
   async batchUrgeCookingOrders(storeFilter: StoreId | 'all' = 'all') {
-    const db = loadDemoDb();
+    const db = await loadDemoDb();
     const res = batchUrgeCookingOrders(db.orders, storeFilter, formatNowStamp());
-    const saved = saveDemoDb({ ...db, orders: res.orders });
+    const saved = saveDemoDb(
+      { ...db, orders: res.orders },
+      res.updatedOrders.length > 0 ? { ordersUpsert: res.updatedOrders } : undefined,
+    );
     return { ...res, revision: saved.revision };
   },
 
@@ -429,7 +584,7 @@ export const staticDemoApi = {
     birthday: string;
     initialRecharge: number;
   }): Promise<{ member: MemberRecord; revision?: number }> {
-    const db = loadDemoDb();
+    const db = await loadDemoDb();
     const principal = Math.max(0, Math.round(payload.initialRecharge || 0));
     const member: MemberRecord = {
       id: `mem-demo-${Date.now().toString(36)}`,
@@ -462,7 +617,7 @@ export const staticDemoApi = {
   },
 
   async rechargeMember(id: string, principal: number, bonus: number): Promise<{ member: MemberRecord; revision?: number }> {
-    const db = loadDemoDb();
+    const db = await loadDemoDb();
     const idx = db.members.findIndex((m) => m.id === id);
     if (idx === -1) throw new Error('会员不存在');
     const cur = db.members[idx];
@@ -493,7 +648,7 @@ export const staticDemoApi = {
   },
 
   async adjustMemberPoints(id: string, delta: number, reason: string): Promise<{ member: MemberRecord; revision?: number }> {
-    const db = loadDemoDb();
+    const db = await loadDemoDb();
     const idx = db.members.findIndex((m) => m.id === id);
     if (idx === -1) throw new Error('会员不存在');
     const cur = db.members[idx];
@@ -529,7 +684,7 @@ export const staticDemoApi = {
       expire: string;
     },
   ): Promise<{ member: MemberRecord; revision?: number }> {
-    const db = loadDemoDb();
+    const db = await loadDemoDb();
     const idx = db.members.findIndex((m) => m.id === id);
     if (idx === -1) throw new Error('会员不存在');
     const cur = db.members[idx];
@@ -564,7 +719,7 @@ export const staticDemoApi = {
   },
 
   async assignMemberPlan(id: string, planId: SaltPlanId): Promise<{ member: MemberRecord; revision?: number }> {
-    const db = loadDemoDb();
+    const db = await loadDemoDb();
     const idx = db.members.findIndex((m) => m.id === id);
     if (idx === -1) throw new Error('会员不存在');
     const cur = db.members[idx];
@@ -598,7 +753,7 @@ export const staticDemoApi = {
     tone: SignageTone;
     spokenInput: string;
   }): Promise<{ board: SignageBoard; revision?: number }> {
-    const db = loadDemoDb();
+    const db = await loadDemoDb();
     const store = db.stores.find((s) => s.id === payload.storeId) ?? db.stores[0];
     const storeDishes = db.dishes.filter((d) => d.storeId === store.id);
     const draft = generateSignageFromSpeech(payload.spokenInput, payload.tone, store, storeDishes);
@@ -623,7 +778,7 @@ export const staticDemoApi = {
   },
 
   async updateSignage(id: string, patch: Partial<SignageBoard>): Promise<{ board: SignageBoard; revision?: number }> {
-    const db = loadDemoDb();
+    const db = await loadDemoDb();
     const idx = db.signageBoards.findIndex((b) => b.id === id);
     if (idx === -1) throw new Error('水牌不存在');
     const updated: SignageBoard = { ...db.signageBoards[idx], ...patch };
@@ -641,7 +796,7 @@ export const staticDemoApi = {
     storyboardHook: string;
     photo: string;
   }): Promise<{ task: CollabTask; revision?: number }> {
-    const db = loadDemoDb();
+    const db = await loadDemoDb();
     const task: CollabTask = {
       id: `collab-demo-${Date.now().toString(36)}`,
       storeId: payload.storeId,
@@ -664,7 +819,7 @@ export const staticDemoApi = {
     id: string,
     patch: { stage?: CollabStage; bohNotes?: string; fohScript?: string; visualBrief?: string },
   ): Promise<{ task: CollabTask; revision?: number }> {
-    const db = loadDemoDb();
+    const db = await loadDemoDb();
     const idx = db.collabTasks.findIndex((t) => t.id === id);
     if (idx === -1) throw new Error('协同任务不存在');
     const updated: CollabTask = {
@@ -681,7 +836,7 @@ export const staticDemoApi = {
     seedColor: string,
     seedColorName: string,
   ): Promise<{ themeSpec: BrandThemeSpec; revision?: number }> {
-    const db = loadDemoDb();
+    const db = await loadDemoDb();
     const themeSpec = deriveThemeSpec(seedColor, seedColorName);
     const check = validateBrandThemeWcag(themeSpec);
     if (!check.ok) {
@@ -692,7 +847,7 @@ export const staticDemoApi = {
   },
 
   async exportYanhuBundle(): Promise<Record<string, unknown>> {
-    const db = loadDemoDb();
+    const db = await loadDemoDb();
     return {
       exportedAt: new Date().toISOString(),
       mode: 'static-demo',

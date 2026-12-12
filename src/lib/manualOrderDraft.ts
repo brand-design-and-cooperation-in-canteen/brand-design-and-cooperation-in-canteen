@@ -1,5 +1,5 @@
-import type { AdminDish } from '../types/admin';
-import { fromCents, sumOrderItemsExact, toCents } from './money';
+import type { AdminDish } from '../types/admin.ts';
+import { fromCents, sumOrderItemsExact, toCents } from './money.ts';
 
 export const MAX_MANUAL_ORDER_QTY = 99;
 

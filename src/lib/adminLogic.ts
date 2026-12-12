@@ -785,6 +785,27 @@ export function batchUrgeCookingOrders(
   storeFilter: StoreId | 'all' = 'all',
   urgedAt = '2026-12-08 19:00',
 ): BatchUrgeOrdersResult {
+  // Fast path: only allocate/change anything when a '炒制中' order is actually in scope;
+  // otherwise return the original array reference untouched.
+  let hasCookingInScope = false;
+  for (let i = 0; i < orders.length; i++) {
+    const o = orders[i];
+    if (o.status === '炒制中' && (storeFilter === 'all' || o.storeId === storeFilter)) {
+      hasCookingInScope = true;
+      break;
+    }
+  }
+  if (!hasCookingInScope) {
+    return {
+      orders,
+      updatedOrders: [],
+      urgedCount: 0,
+      urgedStoreCount: 0,
+      totalUrgedDishes: 0,
+      urgedAt,
+    };
+  }
+
   const updatedOrders: AdminOrder[] = [];
   const urgedStores = new Set<StoreId>();
   let totalUrgedDishes = 0;
@@ -2142,50 +2163,75 @@ export function applySnapshotDeltaPatch(
     ensureCopy();
     next.dishes = upsertById(next.dishes, patch.dishUpsert);
   }
-  if (patch.dishesUpsert && patch.dishesUpsert.length > 0) {
+  // Single traversal: dishesUpsert replacements + dishDeleteId in one pass over the list
+  if ((patch.dishesUpsert && patch.dishesUpsert.length > 0) || patch.dishDeleteId) {
     ensureCopy();
-    const map = new Map(patch.dishesUpsert.map((d) => [d.id, d]));
-    const matched = new Set<string>();
-    const updated = next.dishes.map((d) => {
-      const replacement = map.get(d.id);
+    const dishMap =
+      patch.dishesUpsert && patch.dishesUpsert.length > 0
+        ? new Map(patch.dishesUpsert.map((d) => [d.id, d]))
+        : null;
+    const matchedDishIds = dishMap ? new Set<string>() : null;
+    const nextDishes: AdminDish[] = [];
+    for (let i = 0; i < next.dishes.length; i++) {
+      const d = next.dishes[i];
+      if (patch.dishDeleteId && d.id === patch.dishDeleteId) continue;
+      const replacement = dishMap?.get(d.id);
       if (replacement) {
-        matched.add(d.id);
-        return replacement;
+        matchedDishIds?.add(d.id);
+        nextDishes.push(replacement);
+      } else {
+        nextDishes.push(d);
       }
-      return d;
-    });
-    const added = patch.dishesUpsert.filter((d) => !matched.has(d.id));
-    next.dishes = added.length > 0 ? [...added, ...updated] : updated;
-  }
-  if (patch.dishDeleteId) {
-    ensureCopy();
-    next.dishes = next.dishes.filter((d) => d.id !== patch.dishDeleteId);
+    }
+    if (dishMap && matchedDishIds) {
+      const addedDishes = patch.dishesUpsert!.filter(
+        (d) => !matchedDishIds.has(d.id) && d.id !== patch.dishDeleteId,
+      );
+      next.dishes = addedDishes.length > 0 ? [...addedDishes, ...nextDishes] : nextDishes;
+    } else {
+      next.dishes = nextDishes;
+    }
   }
   if (patch.orderUpsert) {
     ensureCopy();
     next.orders = upsertById(next.orders, patch.orderUpsert);
   }
-  if (patch.ordersUpsert && patch.ordersUpsert.length > 0) {
-    ensureCopy();
-    const map = new Map(patch.ordersUpsert.map((o) => [o.id, o]));
-    const matched = new Set<string>();
-    const updated = next.orders.map((o) => {
-      const replacement = map.get(o.id);
+  // Single traversal: ordersUpsert replacements + evictedOrderIds removal in one pass
+  if (
+    (patch.ordersUpsert && patch.ordersUpsert.length > 0) ||
+    (patch.evictedOrderIds && patch.evictedOrderIds.length > 0)
+  ) {
+    const orderMap =
+      patch.ordersUpsert && patch.ordersUpsert.length > 0
+        ? new Map(patch.ordersUpsert.map((o) => [o.id, o]))
+        : null;
+    const evictedSet =
+      patch.evictedOrderIds && patch.evictedOrderIds.length > 0
+        ? new Set(patch.evictedOrderIds)
+        : null;
+    const matchedOrderIds = orderMap ? new Set<string>() : null;
+    const nextOrders: AdminOrder[] = [];
+    for (let i = 0; i < next.orders.length; i++) {
+      const o = next.orders[i];
+      if (evictedSet?.has(o.id)) continue;
+      const replacement = orderMap?.get(o.id);
       if (replacement) {
-        matched.add(o.id);
-        return replacement;
+        matchedOrderIds?.add(o.id);
+        nextOrders.push(replacement);
+      } else {
+        nextOrders.push(o);
       }
-      return o;
-    });
-    const added = patch.ordersUpsert.filter((o) => !matched.has(o.id));
-    next.orders = added.length > 0 ? [...added, ...updated] : updated;
-  }
-  if (patch.evictedOrderIds && patch.evictedOrderIds.length > 0) {
-    const evictedSet = new Set(patch.evictedOrderIds);
-    const filtered = next.orders.filter((o) => !evictedSet.has(o.id));
-    if (filtered.length !== next.orders.length) {
+    }
+    if (nextOrders.length !== next.orders.length || orderMap) {
       ensureCopy();
-      next.orders = filtered;
+      if (orderMap && matchedOrderIds) {
+        const addedOrders = patch.ordersUpsert!.filter(
+          (o) => !matchedOrderIds.has(o.id) && !evictedSet?.has(o.id),
+        );
+        next.orders = addedOrders.length > 0 ? [...addedOrders, ...nextOrders] : nextOrders;
+      } else {
+        next.orders = nextOrders;
+      }
     }
   }
   if (patch.memberUpsert) {
@@ -2298,11 +2344,20 @@ function getOrComputeStateProjection<T>(
 ): T {
   const hit = state.projectionCache.get(key);
   if (hit && hit.epoch === epoch && hit.refA === refA && hit.refB === refB) {
+    // LRU refresh: re-insert so frequently-hit projections survive eviction
+    state.projectionCache.delete(key);
+    state.projectionCache.set(key, hit);
     return hit.value as T;
   }
   const value = compute();
-  if (state.projectionCache.size >= MAX_PROJECTION_CACHE_ENTRIES) {
-    state.projectionCache.clear();
+  if (state.projectionCache.has(key)) {
+    state.projectionCache.delete(key);
+  } else if (state.projectionCache.size >= MAX_PROJECTION_CACHE_ENTRIES) {
+    // Evict only the least-recently-used entry instead of flushing the whole cache
+    const oldestKey = state.projectionCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      state.projectionCache.delete(oldestKey);
+    }
   }
   state.projectionCache.set(key, { epoch, refA, refB, value });
   return value;
