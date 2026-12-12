@@ -12,6 +12,9 @@ public/assets/
 # 运行时数据（仅忽略增量/临时文件；已追踪的 .data/heshiliu-db.json 不做 git rm）
 .data/*.ndjson
 .data/*.tmp
+.data/*.db
+.data/*.db-wal
+.data/*.db-shm
 .dsh/
 
 # 系统与日志杂项
