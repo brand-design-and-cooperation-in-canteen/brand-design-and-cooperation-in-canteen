@@ -371,7 +371,7 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
               key={row.storeId}
               type="button"
               onClick={() => onSelectStore(active ? 'all' : row.storeId)}
-              className={`craft-press text-left rounded-[12px] px-3 py-2.5 border transition-all ${
+              className={`craft-press yb-card-interactive text-left rounded-[12px] px-3 py-2.5 border ${
                 active
                   ? 'bg-lacquer text-on-lacquer border-gold shadow-md'
                   : isOverload
@@ -510,6 +510,9 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
               <Sparkles className="w-3 h-3 inline mr-1" />
               AI 备料建议
             </button>
+            <span className="yb-badge-ai inline-flex">
+              AI 辅助预测 · 人工复核
+            </span>
             <button
               type="button"
               onClick={() => setOpsTab('collab')}
