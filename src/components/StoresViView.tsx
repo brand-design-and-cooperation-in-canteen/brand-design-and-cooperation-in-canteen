@@ -174,13 +174,13 @@ export const StoresViView: React.FC<StoresViViewProps> = React.memo(({
       {/* Unified Editorial Header */}
       <div className="yb-card-elevated yb-paper-sheen relative overflow-hidden px-5 py-4 flex items-center justify-between gap-3">
         <img
-          src={resolveAssetUrl('/assets/cloud-arch-left.png')}
+          src={resolveAssetUrl('/assets/cloud-arch-left.webp')}
           alt=""
           decoding="async"
           className="pointer-events-none select-none absolute -left-3 -top-2 w-28 opacity-[0.14] mix-blend-multiply"
         />
         <img
-          src={resolveAssetUrl('/assets/cloud-arch-right.png')}
+          src={resolveAssetUrl('/assets/cloud-arch-right.webp')}
           alt=""
           decoding="async"
           className="pointer-events-none select-none absolute -right-3 -top-2 w-28 opacity-[0.14] mix-blend-multiply"

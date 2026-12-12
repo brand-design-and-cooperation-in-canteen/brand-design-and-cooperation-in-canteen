@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Check, Image as ImageIcon, Search, X } from 'lucide-react';
 import {
   MEDIA_CATEGORY_META,
@@ -38,6 +38,10 @@ export const MediaGalleryPickerModal: React.FC<MediaGalleryPickerModalProps> = (
   const [category, setCategory] = useState<'all' | MediaAssetCategory>('dish_studio');
   const [query, setQuery] = useState('');
   const [visibleCount, setVisibleCount] = useState(24);
+
+  useEffect(() => {
+    setVisibleCount(24);
+  }, [category, query]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();

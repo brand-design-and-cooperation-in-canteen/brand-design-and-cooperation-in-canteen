@@ -192,7 +192,7 @@ export const ContentCollabView: React.FC<ContentCollabViewProps> = React.memo(({
         targetDate: taskDate,
         visualBrief: taskBrief.trim(),
         storyboardHook: taskHook.trim(),
-        photo: '/assets/dishes/hsl-08.jpg',
+        photo: '/assets/dishes/hsl-08.webp',
       });
       setShowTaskModal(false);
       setTaskDishName('');
@@ -209,13 +209,13 @@ export const ContentCollabView: React.FC<ContentCollabViewProps> = React.memo(({
       {/* Unified Editorial Header */}
       <div className="yb-card-elevated yb-paper-sheen relative overflow-hidden px-5 py-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <img
-          src={resolveAssetUrl('/assets/cloud-arch-left.png')}
+          src={resolveAssetUrl('/assets/cloud-arch-left.webp')}
           alt=""
           decoding="async"
           className="pointer-events-none select-none absolute -left-3 -top-2 w-28 opacity-[0.14] mix-blend-multiply"
         />
         <img
-          src={resolveAssetUrl('/assets/cloud-arch-right.png')}
+          src={resolveAssetUrl('/assets/cloud-arch-right.webp')}
           alt=""
           decoding="async"
           className="pointer-events-none select-none absolute -right-3 -top-2 w-28 opacity-[0.14] mix-blend-multiply"
@@ -669,7 +669,7 @@ export const ContentCollabView: React.FC<ContentCollabViewProps> = React.memo(({
 
                       {/* Ultra-subtle Xuan paper pattern watermark */}
                       <img
-                        src={resolveAssetUrl('/assets/patterns/keyfret-crest.png')}
+                        src={resolveAssetUrl('/assets/patterns/keyfret-crest.webp')}
                         alt=""
                         decoding="async"
                         className="pointer-events-none select-none absolute -right-6 -top-6 w-36 opacity-[0.06] mix-blend-multiply"

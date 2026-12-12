@@ -271,13 +271,13 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
       {/* Unified He Shi Liu Editorial Banner Header */}
       <div className="yb-card-elevated yb-paper-sheen relative overflow-hidden px-5 py-4 flex items-center justify-between gap-3">
         <img
-          src={resolveAssetUrl('/assets/cloud-arch-left.png')}
+          src={resolveAssetUrl('/assets/cloud-arch-left.webp')}
           alt=""
           decoding="async"
           className="pointer-events-none select-none absolute -left-3 -top-2 w-28 opacity-[0.14] mix-blend-multiply"
         />
         <img
-          src={resolveAssetUrl('/assets/cloud-arch-right.png')}
+          src={resolveAssetUrl('/assets/cloud-arch-right.webp')}
           alt=""
           decoding="async"
           className="pointer-events-none select-none absolute -right-3 -top-2 w-28 opacity-[0.14] mix-blend-multiply"
@@ -312,7 +312,7 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
         {/* Hero Obsidian-Lacquer Vault Anchor */}
         <div className="yb-card-lacquer yb-shimmer-accent yb-stagger-item relative overflow-hidden px-4 py-3.5">
           <img
-            src={resolveAssetUrl('/assets/patterns/pomegranate-line.png')}
+            src={resolveAssetUrl('/assets/patterns/pomegranate-line.webp')}
             alt=""
             decoding="async"
             className="pointer-events-none select-none absolute -right-3 -bottom-3 w-20 opacity-[0.11] invert"
@@ -585,7 +585,7 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
                         className="pointer-events-none absolute inset-2 rounded-[10px] border border-gold-soft/10"
                       />
                       <img
-                        src={resolveAssetUrl('/assets/patterns/pomegranate-line.png')}
+                        src={resolveAssetUrl('/assets/patterns/pomegranate-line.webp')}
                         alt=""
                         decoding="async"
                         className="pointer-events-none select-none absolute -right-4 -bottom-5 w-32 opacity-[0.11] invert"

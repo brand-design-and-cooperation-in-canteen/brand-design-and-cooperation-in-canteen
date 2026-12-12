@@ -536,12 +536,12 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
       {/* Culinary Dispatch Masthead Header */}
       <header className="yb-card-elevated yb-paper-sheen relative overflow-hidden px-5 py-4 flex flex-col gap-3.5 sm:flex-row sm:items-center sm:justify-between">
         <img
-          src={resolveAssetUrl('/assets/cloud-arch-left.png')}
+          src={resolveAssetUrl('/assets/cloud-arch-left.webp')}
           alt=""
           className="pointer-events-none select-none absolute -left-3 -top-2 w-28 opacity-[0.11] mix-blend-multiply"
         />
         <img
-          src={resolveAssetUrl('/assets/cloud-arch-right.png')}
+          src={resolveAssetUrl('/assets/cloud-arch-right.webp')}
           alt=""
           className="pointer-events-none select-none absolute -right-3 -top-2 w-28 opacity-[0.11] mix-blend-multiply"
         />
@@ -1581,7 +1581,7 @@ export const OrdersView: React.FC<OrdersViewProps> = React.memo(({
                     <li key={`${item.name}-${idx}`} className="py-2.5 first:pt-1 last:pb-0 flex items-center gap-3">
                       <div className="w-12 h-12 rounded-[8px] overflow-hidden shrink-0 craft-photo-frame bg-xuan-sand">
                         <img
-                          src={item.photo}
+                          src={resolveAssetUrl(item.photo)}
                           alt={item.name}
                           width={48}
                           height={48}

@@ -78,14 +78,14 @@ const SIDEBAR_CATEGORIES: {
 ];
 
 const PHOTO_PRESETS = [
-  { label: '鲜锅兔', path: '/assets/dishes/hsl-63.jpg' },
-  { label: '开水白菜', path: '/assets/dishes/hsl-01.jpg' },
-  { label: '脆皮乳鸽', path: '/assets/dishes/hsl-02.jpg' },
+  { label: '鲜锅兔', path: '/assets/dishes/hsl-63.webp' },
+  { label: '开水白菜', path: '/assets/dishes/hsl-01.webp' },
+  { label: '脆皮乳鸽', path: '/assets/dishes/hsl-02.webp' },
   { label: '宫保大虾球（新棚拍）', path: '/assets/dishes-studio/kung-pao-prawn-balls.webp' },
   { label: '香辣酥炒龙虾（新棚拍）', path: '/assets/dishes-studio/spicy-crispy-stir-fried-lobster.webp' },
   { label: '仔姜鲜椒牛肉丝（新棚拍）', path: '/assets/dishes-studio/ginger-chili-shredded-beef.webp' },
   { label: '招牌红烧肉（新棚拍）', path: '/assets/dishes-studio/braised-pork-belly-clean.webp' },
-  { label: '松茸鸡汤', path: '/assets/dishes/hsl-25.jpg' },
+  { label: '松茸鸡汤', path: '/assets/dishes/hsl-25.webp' },
 ];
 
 function formatDishUpdatedAt(raw: string): string {
@@ -482,7 +482,7 @@ export const DishesView: React.FC<DishesViewProps> = React.memo(({
       {/* Top Store Filter & Culinary Toolbar */}
       <div className="yb-card-elevated yb-paper-sheen relative px-4 py-3.5 overflow-hidden">
         <img
-          src={resolveAssetUrl('/assets/patterns/pomegranate-line.png')}
+          src={resolveAssetUrl('/assets/patterns/pomegranate-line.webp')}
           alt=""
           className="pointer-events-none select-none absolute -right-6 -top-8 w-40 opacity-[0.06] mix-blend-multiply"
         />
@@ -778,7 +778,7 @@ export const DishesView: React.FC<DishesViewProps> = React.memo(({
                   return (
                     <div
                       key={dish.id}
-                      className={`yb-list-item-contain yb-list-row-opt yb-card-interactive group p-3 rounded-[12px] border flex flex-wrap sm:flex-nowrap gap-3 items-center relative overflow-hidden ${
+                      className={`yb-list-item-contain yb-card-interactive group p-3 rounded-[12px] border flex flex-wrap sm:flex-nowrap gap-3 items-center relative overflow-hidden ${
                         isChecked
                           ? 'bg-vermilion-soft border-vermilion/50 ring-1 ring-vermilion/25 shadow-xs'
                           : isSelected

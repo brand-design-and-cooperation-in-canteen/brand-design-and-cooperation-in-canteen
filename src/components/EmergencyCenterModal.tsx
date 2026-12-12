@@ -113,7 +113,7 @@ export const EmergencyCenterModal: React.FC<EmergencyCenterModalProps> = React.m
         {/* Top Obsidian-Lacquer & Antique-Gold Command Masthead */}
         <div className="relative px-5 py-4 bg-gradient-to-r from-lacquer via-lacquer-mid to-lacquer text-on-lacquer flex items-center justify-between gap-3 overflow-hidden">
           <img
-            src={resolveAssetUrl('/assets/patterns/keyfret-crest.png')}
+            src={resolveAssetUrl('/assets/patterns/keyfret-crest.webp')}
             alt=""
             aria-hidden="true"
             decoding="async"
