@@ -43,6 +43,7 @@ import {
   isValidVoicePresetId,
   projectIncrementalDishSalesTrends,
   projectIncrementalOrderStatusDistribution,
+  projectIncrementalOverdueOrders,
   projectIncrementalOverviewMetrics,
   projectIncrementalStoreEfficiencyInsights,
   projectIncrementalStoreHeatmap,
@@ -61,6 +62,7 @@ import type {
   VoicePresetId,
 } from './lib/adminLogic';
 import { adminApi } from './lib/api';
+import { bumpScadaClock, useScadaClockTick } from './lib/scadaClockStore';
 import { IS_STATIC_DEMO, resolveAssetUrl } from './lib/assetUrl';
 import { showAppNotice } from './lib/toastStore';
 import { OverviewView } from './components/OverviewView';
@@ -353,9 +355,12 @@ export function App() {
   const snapshotRef = useRef<AdminSnapshot | null>(initialBootstrap);
   snapshotRef.current = snapshot;
   // Wired O(1) Incremental Analytics Engine (replaces O(N) full scans across Overview & Dishes)
-  const incrementalRef = useRef<IncrementalAnalyticsState | null>(
-    initialBootstrap ? createIncrementalAnalyticsState(initialBootstrap) : null,
-  );
+  // Lazily initialized exactly once: `useRef(createIncrementalAnalyticsState(...))`
+  // would rebuild the whole state on every render (the argument is evaluated each frame).
+  const incrementalRef = useRef<IncrementalAnalyticsState | null>(null);
+  if (incrementalRef.current === null && initialBootstrap) {
+    incrementalRef.current = createIncrementalAnalyticsState(initialBootstrap);
+  }
   const [analyticsEpoch, setAnalyticsEpoch] = useState<number>(0);
 
   const [loading, setLoading] = useState(() => !initialBootstrap);
@@ -440,7 +445,12 @@ export function App() {
   const voiceStateRef = useRef<VoiceAlertState>(voiceAlertState);
   voiceStateRef.current = voiceAlertState;
   const [lastAlertText, setLastAlertText] = useState('');
-  const [alertClockTick, setAlertClockTick] = useState(0);
+  // 15s SCADA alarm clock lives in an external store: while voice alerts are
+  // off / the snooze queue is empty its snapshot stays constant 0, so ticks
+  // never re-render the App tree.
+  const scadaClockTick = useScadaClockTick(
+    voiceAlertEnabled && voiceAlertState.snoozeQueue.length > 0,
+  );
   const [alertEvalNonce, setAlertEvalNonce] = useState(0);
   const [ordersOverdueOnly, setOrdersOverdueOnly] = useState(false);
   const [ordersFocusNonce, setOrdersFocusNonce] = useState(0);
@@ -469,6 +479,11 @@ export function App() {
   const syncRevision = useCallback((revision?: number) => {
     if (typeof revision === 'number' && Number.isFinite(revision) && revision > revisionRef.current) {
       revisionRef.current = revision;
+      // Stamp the visible snapshot too, otherwise overviewBundle/revision
+      // checks keep using the stale pre-write revision after a local mutation.
+      setSnapshot((prev) =>
+        prev && prev.revision !== revision ? { ...prev, revision } : prev,
+      );
     }
   }, []);
 
@@ -561,29 +576,8 @@ export function App() {
     fetchBootstrap(false);
   }, [fetchBootstrap, initialBootstrap]);
 
-  // Speculative idle prefetch of frequently visited view chunks after initial paint
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const idleCb = (window as unknown as { requestIdleCallback?: (fn: () => void) => number })
-      .requestIdleCallback;
-    const warm = () => {
-      prefetchTabChunk('orders');
-      prefetchTabChunk('dishes');
-      prefetchTabChunk('members');
-      prefetchTabChunk('content');
-      prefetchTabChunk('stores');
-    };
-    if (typeof idleCb === 'function') {
-      const handle = idleCb(warm);
-      return () => {
-        (window as unknown as { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback?.(
-          handle,
-        );
-      };
-    }
-    const timer = window.setTimeout(warm, 1200);
-    return () => window.clearTimeout(timer);
-  }, []);
+  // View chunks are prefetched ONLY on intent (nav onPointerEnter/onFocus below),
+  // never speculatively on idle after first paint.
 
   // Live SSE synchronization across multi-client terminals (rAF-coalesced delta-patch first, deadband clock sync)
   useEffect(() => {
@@ -1242,18 +1236,33 @@ export function App() {
 
   const handleRequestFullOverviewBundle = useCallback(() => {
     adminApi
-      .getOverviewView(storeFilter, overloadThresholdPct, trendMetric)
+      .getOverviewView(storeFilter, overloadThresholdPct, trendMetric, { includeDishTrends: false })
       .then((bundle) => {
         setOverviewBundle(bundle);
       })
       .catch(() => {});
   }, [storeFilter, overloadThresholdPct, trendMetric]);
 
+  // Key (revision:storeFilter:threshold:metric) of the SSR-bootstrapped bundle:
+  // when present, the first overview fetch for exactly that key is redundant.
+  const initialOverviewKeyRef = useRef<string | null>(
+    initialThinMeta?.precomputedAll
+      ? `${initialThinMeta.precomputedAll.revision}:${initialThinMeta.precomputedAll.storeFilter}:${initialThinMeta.precomputedAll.overloadThresholdPct}:${initialThinMeta.precomputedAll.metric}`
+      : null,
+  );
+
   useEffect(() => {
     if (!snapshot) return;
+    // Paused while another tab is active; re-entering overview re-runs this effect
+    if (activeTab !== 'overview') return;
+    const exactKey = `${snapshot.revision}:${storeFilter}:${overloadThresholdPct}:${trendMetric}`;
+    if (initialOverviewKeyRef.current === exactKey) {
+      initialOverviewKeyRef.current = null;
+      return;
+    }
     let cancelled = false;
     adminApi
-      .getOverviewView(storeFilter, overloadThresholdPct, trendMetric)
+      .getOverviewView(storeFilter, overloadThresholdPct, trendMetric, { includeDishTrends: false })
       .then((bundle) => {
         if (!cancelled) setOverviewBundle(bundle);
       })
@@ -1261,7 +1270,7 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [snapshot?.revision, storeFilter, overloadThresholdPct, trendMetric]);
+  }, [snapshot?.revision, storeFilter, overloadThresholdPct, trendMetric, activeTab]);
 
   const handleLoadMoreOrders = useCallback(async () => {
     if (!ordersPageMeta.hasMore || !ordersPageMeta.nextCursor) return;
@@ -1316,8 +1325,18 @@ export function App() {
   );
 
   // O(1) incremental projections powered by IncrementalAnalyticsState & server precomputed bundle
+  // Exact-match validation: a bundle is only reused when revision, store filter,
+  // overload threshold and trend metric all match the current view exactly.
   const matchingOverviewBundle =
-    overviewBundle && overviewBundle.storeFilter === storeFilter ? overviewBundle : null;
+    overviewBundle &&
+    overviewBundle.storeFilter === storeFilter &&
+    overviewBundle.overloadThresholdPct === overloadThresholdPct &&
+    overviewBundle.metric === trendMetric &&
+    (overviewBundle.revision === undefined ||
+      snapshot?.revision === undefined ||
+      overviewBundle.revision === snapshot.revision)
+      ? overviewBundle
+      : null;
 
   const heatmapRows = useMemo(() => {
     if (matchingOverviewBundle?.heatmapRows) return matchingOverviewBundle.heatmapRows;
@@ -1531,18 +1550,13 @@ export function App() {
     const msUntilExpiry = Math.max(50, earliestExpiry - nowMs + 50);
 
     const expiryTimer = window.setTimeout(() => {
-      setAlertClockTick((t) => t + 1);
+      bumpScadaClock();
       setAlertEvalNonce((n) => n + 1);
     }, msUntilExpiry);
 
-    const minuteTicker = window.setInterval(() => {
-      if (typeof document !== 'undefined' && document.hidden) return;
-      setAlertClockTick((t) => t + 1);
-    }, 15_000);
-
     const onVisibilityChange = () => {
       if (typeof document !== 'undefined' && !document.hidden) {
-        setAlertClockTick((t) => t + 1);
+        bumpScadaClock();
       }
     };
     if (typeof document !== 'undefined') {
@@ -1551,7 +1565,6 @@ export function App() {
 
     return () => {
       window.clearTimeout(expiryTimer);
-      window.clearInterval(minuteTicker);
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', onVisibilityChange);
       }
@@ -1570,10 +1583,10 @@ export function App() {
     if (!voiceAlertEnabled || voiceAlertState.snoozeQueue.length === 0) {
       return EMPTY_SNOOZE_QUEUE;
     }
-    void alertClockTick;
+    void scadaClockTick;
     const next = getActiveSnoozeQueue(voiceAlertState, Date.now() + serverOffsetMs);
     return next.length > 0 ? next : EMPTY_SNOOZE_QUEUE;
-  }, [voiceAlertEnabled, voiceAlertState, serverOffsetMs, alertClockTick]);
+  }, [voiceAlertEnabled, voiceAlertState, serverOffsetMs, scadaClockTick]);
 
   const unackedOverloadRows = useMemo(() => {
     const snoozedSet = new Set(activeSnoozeQueue.map((item) => item.storeId));
@@ -1782,6 +1795,30 @@ export function App() {
     );
   }, [heatmapRows]);
 
+  // Stable CommandPalette callbacks (no inline closures recreated per render)
+  const handlePaletteClose = useCallback(() => setCommandPaletteOpen(false), []);
+  const handlePaletteToggleDishSoldOut = useCallback(
+    (dish: AdminDish) => void handleUpdateDish(dish.id, { available: !dish.available }),
+    [handleUpdateDish],
+  );
+  const handlePaletteOpenNewOrder = useCallback(() => {
+    handleSelectNavTab('orders');
+    window.setTimeout(() => window.dispatchEvent(new CustomEvent('kds:new-order')), 40);
+  }, [handleSelectNavTab]);
+  const handlePaletteBatchUrge = useCallback(
+    () => void handleBatchUrgeOrders(storeFilterRef.current),
+    [handleBatchUrgeOrders],
+  );
+  const overdueCookingCount = useMemo(() => {
+    if (!snapshot || !incrementalRef.current) return 0;
+    void analyticsEpoch;
+    return projectIncrementalOverdueOrders(
+      incrementalRef.current,
+      storeFilter,
+      Date.now() + serverOffsetMs,
+    ).length;
+  }, [snapshot, incrementalRef.current, storeFilter, serverOffsetMs, analyticsEpoch]);
+
   useEffect(() => {
     const TAB_KEYS: Record<string, NavTab> = {
       '1': 'overview',
@@ -1936,7 +1973,7 @@ export function App() {
               className="flex items-center shrink-0 group py-1"
             >
               <img
-                src={resolveAssetUrl('/assets/heshiliu-gold-horizontal.png')}
+                src={resolveAssetUrl('/assets/heshiliu-gold-horizontal.webp')}
                 alt="何世榴"
                 width={699}
                 height={208}
@@ -2122,6 +2159,48 @@ export function App() {
         </div>
         <div className="yb-gold-rule absolute bottom-0 left-0 right-0 opacity-75" />
       </header>
+
+      {/* Inline Live-Load Store Pill Rail (Desktop/Tablet) — directly under the masthead */}
+      {snapshot && heatmapRows.length > 0 && (
+        <div className="hidden md:block border-b border-xuan-border bg-xuan-warm/90 px-4 py-1.5 relative z-20">
+          <div className="max-w-[1440px] mx-auto flex items-center gap-1.5 overflow-x-auto">
+            <button
+              type="button"
+              onClick={() => handleSelectStore('all')}
+              className={`px-2.5 py-0.5 rounded-full text-[11px] font-serif-sc font-bold whitespace-nowrap transition-colors ${
+                storeFilter === 'all'
+                  ? 'bg-lacquer text-gold-soft'
+                  : 'bg-xuan-paper border border-xuan-hairline text-ink-variant hover:text-ink'
+              }`}
+            >
+              全部门店
+            </button>
+            {heatmapRows.map((row) => {
+              const active = storeFilter === row.storeId;
+              const isOver = row.busyLevel === 'overload';
+              return (
+                <button
+                  key={row.storeId}
+                  type="button"
+                  onClick={() => handleSelectStore(row.storeId)}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-serif-sc font-bold whitespace-nowrap border transition-colors ${
+                    active
+                      ? 'bg-lacquer text-on-lacquer border-gold'
+                      : isOver
+                        ? 'bg-vermilion-soft text-vermilion border-vermilion/40'
+                        : 'bg-xuan-paper text-ink-variant border-xuan-hairline hover:text-ink'
+                  }`}
+                >
+                  <span>{row.shortName}</span>
+                  <span className="font-mono-num tabular-nums text-[10px] opacity-85">
+                    {row.loadPct}% · {row.activeCount}单
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Per-Store Alert Prompt Cards & Dynamic 15-Min Snooze Queue (Visible across ALL tabs) */}
       {voiceAlertEnabled && (unackedOverloadRows.length > 0 || activeSnoozeQueue.length > 0) && (
@@ -2528,69 +2607,24 @@ export function App() {
           </div>
         </div>
       )}
-      {/* Inline Live-Load Store Pill Rail (Desktop/Tablet) */}
-      {snapshot && heatmapRows.length > 0 && (
-        <div className="hidden md:block border-b border-xuan-border bg-xuan-warm/90 px-4 py-1.5 relative z-20">
-          <div className="max-w-[1440px] mx-auto flex items-center gap-1.5 overflow-x-auto">
-            <button
-              type="button"
-              onClick={() => handleSelectStore('all')}
-              className={`px-2.5 py-0.5 rounded-full text-[11px] font-serif-sc font-bold whitespace-nowrap transition-colors ${
-                storeFilter === 'all'
-                  ? 'bg-lacquer text-gold-soft'
-                  : 'bg-xuan-paper border border-xuan-hairline text-ink-variant hover:text-ink'
-              }`}
-            >
-              全部门店
-            </button>
-            {heatmapRows.map((row) => {
-              const active = storeFilter === row.storeId;
-              const isOver = row.busyLevel === 'overload';
-              return (
-                <button
-                  key={row.storeId}
-                  type="button"
-                  onClick={() => handleSelectStore(row.storeId)}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-serif-sc font-bold whitespace-nowrap border transition-colors ${
-                    active
-                      ? 'bg-lacquer text-on-lacquer border-gold'
-                      : isOver
-                        ? 'bg-vermilion-soft text-vermilion border-vermilion/40'
-                        : 'bg-xuan-paper text-ink-variant border-xuan-hairline hover:text-ink'
-                  }`}
-                >
-                  <span>{row.shortName}</span>
-                  <span className="font-mono-num tabular-nums text-[10px] opacity-85">
-                    {row.loadPct}% · {row.activeCount}单
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
       {/* Global Cmd/Ctrl+K Command Palette (Lazy-loaded on open) */}
       {commandPaletteOpen && snapshot && (
         <Suspense fallback={null}>
           <CommandPalette
             open={commandPaletteOpen}
-            onClose={() => setCommandPaletteOpen(false)}
+            onClose={handlePaletteClose}
             activeTab={activeTab}
             onSelectTab={handleSelectNavTab}
             storeFilter={storeFilter}
             stores={snapshot.stores}
             heatmapRows={heatmapRows}
             dishes={snapshot.dishes}
-            overdueCount={snapshot.orders.filter((o) => o.status === '炒制中').length}
+            overdueCount={overdueCookingCount}
             overloadedCount={overloadedStores.length}
             onSelectStore={handleSelectStore}
-            onToggleDishSoldOut={(dish) => void handleUpdateDish(dish.id, { available: !dish.available })}
-            onOpenNewOrder={() => {
-              handleSelectNavTab('orders');
-              window.setTimeout(() => window.dispatchEvent(new CustomEvent('kds:new-order')), 40);
-            }}
-            onBatchUrge={() => void handleBatchUrgeOrders(storeFilterRef.current)}
+            onToggleDishSoldOut={handlePaletteToggleDishSoldOut}
+            onOpenNewOrder={handlePaletteOpenNewOrder}
+            onBatchUrge={handlePaletteBatchUrge}
             onOpenEmergency={handleOpenEmergencyModal}
           />
         </Suspense>

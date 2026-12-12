@@ -8,7 +8,7 @@ import {
   sumOrderItemsExact,
   normalizeIdempotencyKey,
   BoundedIdempotencyStore,
-} from './money';
+} from './money.ts';
 import {
   createIncrementalAnalyticsState,
   applyDeltaToIncrementalAnalytics,
@@ -21,14 +21,14 @@ import {
   computeStoreSummaries,
   computeDishSalesTrends,
   applySnapshotDeltaPatch,
-} from './adminLogic';
+} from './adminLogic.ts';
 import {
   getDb,
   getSsrShellHtml,
   getSerializedOverviewViewAsync,
   resetDb,
-} from '../server/storeDb';
-import type { AdminOrder, StoreId } from '../types/admin';
+} from '../server/storeDb.ts';
+import type { AdminOrder, StoreId } from '../types/admin.ts';
 
 describe('money exact integer-cent arithmetic', () => {
   it('eliminates IEEE-754 floating-point drift on decimal sums', () => {

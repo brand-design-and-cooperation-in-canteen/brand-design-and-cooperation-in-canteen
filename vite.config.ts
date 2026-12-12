@@ -12,13 +12,15 @@ const PRECOMPRESS_EXTS = new Set(['.js', '.mjs', '.css', '.svg']);
 /**
  * Zero-dependency build-time Brotli-11 & Gzip-9 precompression plugin.
  * Saves ~16% transfer bytes over runtime br-q4 and eliminates server startup compression CPU.
+ * Skipped entirely for the static-demo (Pages) build, which emits to
+ * `pages-dist/admin` and must never write into the local `dist/`.
  */
-function buildTimePrecompressPlugin(): Plugin {
+function buildTimePrecompressPlugin(outDir: string): Plugin {
   return {
     name: 'heshiliu-build-precompress',
     apply: 'build',
     closeBundle() {
-      const assetsDir = path.resolve(__dirname, 'dist', 'assets');
+      const assetsDir = path.resolve(__dirname, outDir, 'assets');
       if (!fs.existsSync(assetsDir)) return;
       for (const entry of fs.readdirSync(assetsDir, { withFileTypes: true })) {
         if (!entry.isFile()) continue;
@@ -41,34 +43,44 @@ function buildTimePrecompressPlugin(): Plugin {
   };
 }
 
-export default defineConfig({
-  base: process.env.VITE_BASE_PATH || '/',
-  plugins: [react(), tailwindcss(), buildTimePrecompressPlugin()],
-  resolve: {
-    alias: {
-      '@': path.resolve(__dirname, './src'),
+export default defineConfig(() => {
+  const isStaticDemo = process.env.VITE_STATIC_DEMO === 'true';
+  const outDir = isStaticDemo ? 'pages-dist/admin' : 'dist';
+  return {
+    base: process.env.VITE_BASE_PATH || '/',
+    plugins: isStaticDemo
+      ? [react(), tailwindcss()]
+      : [react(), tailwindcss(), buildTimePrecompressPlugin(outDir)],
+    resolve: {
+      alias: {
+        '@': path.resolve(__dirname, './src'),
+      },
     },
-  },
-  server: {
-    port: 3000,
-    host: '0.0.0.0',
-    hmr: false,
-  },
-  build: {
-    rollupOptions: {
-      output: {
-        manualChunks(id) {
-          if (!id.includes('node_modules')) return undefined;
-          if (
-            id.includes('/react/') ||
-            id.includes('/react-dom/') ||
-            id.includes('/scheduler/')
-          ) {
-            return 'react-vendor';
-          }
-          return undefined;
+    server: {
+      port: 3000,
+      host: '0.0.0.0',
+      hmr: false,
+    },
+    build: {
+      outDir,
+      // Static demo builds straight into pages-dist/admin; never copy public
+      // assets (shared ../assets is assembled by scripts/build-pages.mjs).
+      copyPublicDir: !isStaticDemo,
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (!id.includes('node_modules')) return undefined;
+            if (
+              id.includes('/react/') ||
+              id.includes('/react-dom/') ||
+              id.includes('/scheduler/')
+            ) {
+              return 'react-vendor';
+            }
+            return undefined;
+          },
         },
       },
     },
-  },
+  };
 });
