@@ -327,11 +327,18 @@ function upsertOrderRow(db: SqliteDb, order: AdminOrder, seq?: number): void {
   );
 }
 
-function writeFullSnapshotToSqlite(snap: AdminSnapshot, revision: number, serverNow: string): void {
+function hasStoredData(db: SqliteDb): boolean {
+  return Boolean(db.prepare(`SELECT 1 WHERE EXISTS (SELECT 1 FROM meta)
+    OR EXISTS (SELECT 1 FROM collections) OR EXISTS (SELECT 1 FROM orders)`).get());
+}
+
+function writeFullSnapshotToSqlite(snap: AdminSnapshot, revision: number, serverNow: string, initializing = false): void {
   const startMs = performance.now();
   const db = ensureSqlite();
   db.exec('BEGIN IMMEDIATE');
   try {
+    // Another process may have initialized the store while we read legacy files.
+    if (initializing && hasStoredData(db)) throw new Error('Store changed during initialization. Retry startup.');
     writeAllCollections(db, snap);
     db.prepare('DELETE FROM orders').run();
     const orders = snap.orders ?? [];
@@ -400,24 +407,27 @@ function writePatchToSqlite(snap: AdminSnapshot, patch: SnapshotDeltaPatch, revi
 
 function loadSnapshotFromSqlite(): AdminSnapshot | null {
   const db = ensureSqlite();
-  if (metaGet('initialized') !== '1') return null;
+  if (metaGet('initialized') !== '1') {
+    if (hasStoredData(db)) throw new Error('SQLite data exists without a valid initialization marker');
+    return null;
+  }
   const collections = new Map<string, unknown>();
   const rows = db.prepare('SELECT name, payload FROM collections').all();
   for (const row of rows) {
-    try {
-      collections.set(String(row.name), JSON.parse(String(row.payload)));
-    } catch {
-      // Corrupt single collection row: treat as missing (defaults apply below)
+    const name = String(row.name);
+    const value = JSON.parse(String(row.payload));
+    if (name === 'themeSpec' ? !value || typeof value !== 'object' || Array.isArray(value) : !Array.isArray(value)) {
+      throw new Error('Invalid SQLite collection: ' + name);
     }
+    collections.set(name, value);
   }
-  const orderRows = db.prepare('SELECT payload FROM orders ORDER BY seq DESC').all();
+  if (!collections.has('stores') || !collections.has('dishes')) throw new Error('Missing core SQLite collections');
+  const orderRows = db.prepare('SELECT id, payload FROM orders ORDER BY seq DESC').all();
   const orders: AdminOrder[] = [];
   for (const row of orderRows) {
-    try {
-      orders.push(JSON.parse(String(row.payload)) as AdminOrder);
-    } catch {
-      // Skip corrupt order row
-    }
+    const order = JSON.parse(String(row.payload)) as AdminOrder;
+    if (order?.id !== row.id || !Array.isArray(order.items)) throw new Error('Invalid SQLite order: ' + row.id);
+    orders.push(order);
   }
   const revisionRaw = metaGet('revision');
   const revision = revisionRaw ? Number(revisionRaw) : undefined;
@@ -436,7 +446,6 @@ function loadSnapshotFromSqlite(): AdminSnapshot | null {
     revision: revision && Number.isFinite(revision) ? revision : 1,
     serverNow: metaGet('serverNow') ?? new Date().toISOString(),
   };
-  if (!Array.isArray(snap.stores) || !Array.isArray(snap.dishes)) return null;
   return snap;
 }
 
@@ -859,26 +868,10 @@ function normalizeLoadedSnapshot(parsed: AdminSnapshot): AdminSnapshot {
  * into SQLite. WAL entries are replayed in generation order through the
  * shared applySnapshotDeltaPatch semantics.
  */
-function migrateLegacySnapshot(): { snapshot: AdminSnapshot; replayed: number } | null {
+function migrateLegacySnapshot(): AdminSnapshot | null {
   const safeDbFile = assertInsideDataDir(getDbFilePath());
-  if (!fs.existsSync(safeDbFile)) return null;
-  const raw = fs.readFileSync(safeDbFile, 'utf-8');
-  const parsed = JSON.parse(raw) as AdminSnapshot;
-  if (!parsed || !Array.isArray(parsed.stores) || !Array.isArray(parsed.dishes)) return null;
-
-  const startMs = performance.now();
-  let snapshot = normalizeLoadedSnapshot(parsed);
-  if (typeof snapshot.revision === 'number' && snapshot.revision > currentRevision) {
-    currentRevision = snapshot.revision;
-  }
-
   const walFiles: Array<{ gen: number; filePath: string }> = [];
-  let entries: string[] = [];
-  try {
-    entries = fs.readdirSync(activeDataDir);
-  } catch {
-    entries = [];
-  }
+  const entries = fs.readdirSync(activeDataDir);
   for (const name of entries) {
     if (name === LEGACY_WAL_FILE_NAME) {
       walFiles.push({ gen: 0, filePath: assertInsideDataDir(path.join(activeDataDir, name)) });
@@ -894,6 +887,19 @@ function migrateLegacySnapshot(): { snapshot: AdminSnapshot; replayed: number } 
   }
   walFiles.sort((a, b) => a.gen - b.gen);
 
+  if (!entries.includes(DB_FILE_NAME)) {
+    if (walFiles.some(({ filePath }) => fs.statSync(filePath).size > 0)) {
+      throw new Error('Legacy WAL exists without its snapshot');
+    }
+    return null;
+  }
+  const startMs = performance.now();
+  const parsed = JSON.parse(fs.readFileSync(safeDbFile, 'utf-8')) as AdminSnapshot;
+  if (!parsed || !Array.isArray(parsed.stores) || !Array.isArray(parsed.dishes) || !Array.isArray(parsed.orders)) {
+    throw new Error('Invalid legacy snapshot');
+  }
+  let snapshot = normalizeLoadedSnapshot(parsed);
+
   let replayed = 0;
   for (const { filePath } of walFiles) {
     let rawWal: string;
@@ -901,7 +907,7 @@ function migrateLegacySnapshot(): { snapshot: AdminSnapshot; replayed: number } 
       rawWal = fs.readFileSync(filePath, 'utf-8');
     } catch (err) {
       recordPersistenceError('wal_replay', err, filePath);
-      continue;
+      throw err;
     }
     for (const line of rawWal.split('\n')) {
       const trimmed = line.trim();
@@ -911,26 +917,22 @@ function migrateLegacySnapshot(): { snapshot: AdminSnapshot; replayed: number } 
         rec = JSON.parse(trimmed) as { rev?: number; serverNow?: string; patch?: SnapshotDeltaPatch };
       } catch (err) {
         recordPersistenceError('wal_replay', err, filePath);
-        continue;
+        throw err;
       }
-      if (
-        typeof rec.rev === 'number' &&
-        rec.rev > (snapshot.revision ?? 0) &&
-        rec.patch &&
-        !rec.patch.fullReset
-      ) {
-        snapshot = applySnapshotDeltaPatch(snapshot, rec.patch, rec.rev, rec.serverNow);
-        replayed += 1;
+      if (typeof rec?.rev !== 'number' || !Number.isSafeInteger(rec.rev)) throw new Error('Invalid WAL revision');
+      if (rec.rev <= (snapshot.revision ?? 0)) continue;
+      if (!rec.patch || typeof rec.patch !== 'object' || Array.isArray(rec.patch) || rec.patch.fullReset ||
+          (snapshot.revision !== undefined && rec.rev !== snapshot.revision + 1)) {
+        throw new Error('Incomplete legacy WAL at revision ' + rec.rev);
       }
+      snapshot = applySnapshotDeltaPatch(snapshot, rec.patch, rec.rev, rec.serverNow);
+      replayed += 1;
     }
   }
 
   lastReplayedWalEntries = replayed;
   lastReplayDurationMs = Math.round((performance.now() - startMs) * 100) / 100;
-  if (typeof snapshot.revision === 'number' && snapshot.revision > currentRevision) {
-    currentRevision = snapshot.revision;
-  }
-  return { snapshot, replayed };
+  return snapshot;
 }
 
 function ensureLoaded(): AdminSnapshot {
@@ -939,50 +941,25 @@ function ensureLoaded(): AdminSnapshot {
   loadedFromDisk = false;
   usedSeedFallback = false;
   try {
-    ensureSqlite();
     const fromSqlite = loadSnapshotFromSqlite();
-    if (fromSqlite) {
-      const normalized = normalizeLoadedSnapshot(fromSqlite);
-      if (typeof normalized.revision === 'number' && normalized.revision > currentRevision) {
-        currentRevision = normalized.revision;
-      }
-      syncAllDomainRevs(currentRevision);
-      loadedFromDisk = true;
-      memoryDb = { ...normalized, revision: currentRevision, serverNow: new Date().toISOString() };
-      incrementalState = createIncrementalAnalyticsState(memoryDb);
-      return memoryDb;
-    }
-
-    const migrated = migrateLegacySnapshot();
-    if (migrated) {
-      syncAllDomainRevs(currentRevision);
-      loadedFromDisk = true;
-      memoryDb = {
-        ...migrated.snapshot,
-        revision: currentRevision,
-        serverNow: new Date().toISOString(),
-      };
-      writeFullSnapshotToSqlite(memoryDb, currentRevision, memoryDb.serverNow ?? new Date().toISOString());
-      incrementalState = createIncrementalAnalyticsState(memoryDb);
-      return memoryDb;
-    }
+    const existing = fromSqlite ? normalizeLoadedSnapshot(fromSqlite) : migrateLegacySnapshot();
+    const snapshot = existing ?? loadCreateInitialSnapshot()();
+    const revision = Math.max(currentRevision, snapshot.revision ?? 1);
+    const serverNow = new Date().toISOString();
+    const loaded = { ...snapshot, revision, serverNow };
+    const analytics = createIncrementalAnalyticsState(loaded);
+    if (!fromSqlite) writeFullSnapshotToSqlite(loaded, revision, serverNow, true);
+    currentRevision = revision;
+    syncAllDomainRevs(revision);
+    loadedFromDisk = existing !== null;
+    usedSeedFallback ||= !existing;
+    memoryDb = loaded;
+    incrementalState = analytics;
+    return loaded;
   } catch (err) {
     recordPersistenceError('snapshot_load', err, getSqliteFilePath());
+    throw err;
   }
-  usedSeedFallback = true;
-  syncAllDomainRevs(currentRevision);
-  memoryDb = {
-    ...loadCreateInitialSnapshot()(),
-    revision: currentRevision,
-    serverNow: new Date().toISOString(),
-  };
-  try {
-    writeFullSnapshotToSqlite(memoryDb, currentRevision, memoryDb.serverNow ?? new Date().toISOString());
-  } catch (err) {
-    recordPersistenceError('snapshot_write', err, getSqliteFilePath());
-  }
-  incrementalState = createIncrementalAnalyticsState(memoryDb);
-  return memoryDb;
 }
 
 /**
