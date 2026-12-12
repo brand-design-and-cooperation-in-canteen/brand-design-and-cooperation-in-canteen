@@ -496,6 +496,11 @@ h1 { margin: 7px 0 0; font-family: STKaiti, KaiTi, serif; font-size: clamp(23px,
 .studio-heading h2 { margin: 0; font: bold 26px STKaiti, KaiTi, serif; }
 .studio-edit { min-width: 0; }
 .studio-edit select, #adSettings input:not([type=range]) { padding: 10px; border: 1px solid #d6ccbf; border-radius: 3px; background: white; color: var(--ink); font-size: 14px; min-width: 0; }
+#adLive { grid-column: 1/-1; display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto; gap: 10px 16px; align-items: center; padding-block: 12px; border-block: 1px solid var(--line); font-size: 13px; color: var(--ink-soft); }
+#adSource { grid-column: 1/-1; overflow-wrap: anywhere; font-weight: 600; color: var(--ink); }
+#adLive input { display: block; width: 100%; accent-color: var(--red); }
+#adLive output { font-variant-numeric: tabular-nums; }
+@media (max-width: 600px) { #adLive { grid-template-columns: minmax(0,1fr) auto; } #adLive label:first-of-type { grid-column: 1/-1; } }
 #adStrip { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 7px; margin: 20px 0; }
 #adStrip button { padding: 3px; border: 2px solid transparent; background: transparent; color: var(--ink-soft); font-size: 12px; min-width: 0; }
 #adStrip button[aria-pressed=true] { border-color: var(--red); color: var(--red-dark); font-weight: bold; }

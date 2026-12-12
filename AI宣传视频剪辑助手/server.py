@@ -29,6 +29,10 @@ from yanhu.http_base import SafeHandler  # noqa: E402
 from yanhu.version import VERSION  # noqa: E402
 
 STUDIO_IMAGES = {
+    "seal": "heshiliu-gold-logo.webp",
+    "court": "stores/store-courtyard.webp",
+    "zigong": "stores/store-zigong.webp",
+    "soup": "dishes-studio/steaming-mushroom-bamboo-soup.webp",
     "table": "dishes-studio/flambe-braised-pork-belly.webp",
     "door": "stores/store-wood-door.webp",
     "kitchen": "dishes-studio/red-broth-chopstick-lift.webp",
