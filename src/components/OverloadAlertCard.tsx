@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useMemo, useRef, useSyncExternalStore } from 'react';
 import { BellOff, ChevronRight, Clock, Volume2 } from 'lucide-react';
 import {
   computeOverloadAlertCountdown,
@@ -8,6 +8,37 @@ import {
   type StoreHeatmapRow,
 } from '../lib/adminLogic';
 import type { AdminDish, AdminOrder, StoreId } from '../types/admin';
+
+// Single shared 1s visibility-aware clock across all OverloadAlertCard instances
+let sharedNowMs = Date.now();
+let sharedTimer: number | null = null;
+const clockListeners = new Set<() => void>();
+
+function notifyClock() {
+  if (typeof document !== 'undefined' && document.hidden) return;
+  sharedNowMs = Date.now();
+  clockListeners.forEach((cb) => cb());
+}
+
+function subscribeSharedClock(cb: () => void) {
+  clockListeners.add(cb);
+  if (sharedTimer === null && typeof window !== 'undefined') {
+    sharedTimer = window.setInterval(notifyClock, 1000);
+    document.addEventListener('visibilitychange', notifyClock);
+  }
+  return () => {
+    clockListeners.delete(cb);
+    if (clockListeners.size === 0 && sharedTimer !== null && typeof window !== 'undefined') {
+      window.clearInterval(sharedTimer);
+      sharedTimer = null;
+      document.removeEventListener('visibilitychange', notifyClock);
+    }
+  };
+}
+
+function getSharedNowMs() {
+  return sharedNowMs;
+}
 
 interface OverloadAlertCardProps {
   row: StoreHeatmapRow;
@@ -32,7 +63,8 @@ export const OverloadAlertCard: React.FC<OverloadAlertCardProps> = React.memo(({
   onInspect,
   onSnooze,
 }) => {
-  const [nowMs, setNowMs] = useState(() => Date.now() + serverOffsetMs);
+  const tickMs = useSyncExternalStore(subscribeSharedClock, getSharedNowMs, getSharedNowMs);
+  const nowMs = tickMs + serverOffsetMs;
   const workloadSignature = `${row.activeCount}:${row.activePortionCount}:${row.kitchenCapacity}:${row.rawLoadPct}:${overloadThresholdPct}`;
   const prevSignatureRef = useRef<string | null>(null);
   const anchorMsRef = useRef<number>(latchedAtMs ?? Date.now() + serverOffsetMs);
@@ -49,29 +81,6 @@ export const OverloadAlertCard: React.FC<OverloadAlertCardProps> = React.memo(({
   }
 
   const anchorMs = anchorMsRef.current;
-
-  // Visibility-aware isolated 1-second timer: zero background CPU while hidden, instant sync on return
-  useEffect(() => {
-    setNowMs(Date.now() + serverOffsetMs);
-    const timer = window.setInterval(() => {
-      if (typeof document !== 'undefined' && document.hidden) return;
-      setNowMs(Date.now() + serverOffsetMs);
-    }, 1000);
-    const onVisibilityChange = () => {
-      if (typeof document !== 'undefined' && !document.hidden) {
-        setNowMs(Date.now() + serverOffsetMs);
-      }
-    };
-    if (typeof document !== 'undefined') {
-      document.addEventListener('visibilitychange', onVisibilityChange);
-    }
-    return () => {
-      window.clearInterval(timer);
-      if (typeof document !== 'undefined') {
-        document.removeEventListener('visibilitychange', onVisibilityChange);
-      }
-    };
-  }, [serverOffsetMs, row.storeId]);
 
   // Expensive order-scan runs ONLY when orders/dishes/workload change, never on every 1-second tick
   const baseCountdown = useMemo(
@@ -114,14 +123,14 @@ export const OverloadAlertCard: React.FC<OverloadAlertCardProps> = React.memo(({
       role="alert"
       data-testid={`alert-card-${row.storeId}`}
       data-shaking={isShaking ? 'true' : undefined}
-      className={`yb-card-lacquer relative flex items-stretch justify-between gap-2 rounded-[12px] overflow-hidden border-[#E2C285]/30 ${
-        isShaking ? 'yb-alert-shake ring-2 ring-[#B53226]/70' : ''
+      className={`yb-card-lacquer relative flex items-stretch justify-between gap-2 rounded-[12px] overflow-hidden border-gold-soft/25 ${
+        isShaking ? 'yb-alert-shake ring-2 ring-vermilion/80' : ''
       }`}
     >
       {/* Left Vermilion Telemetry Rail */}
       <span
         aria-hidden="true"
-        className="w-[3px] shrink-0 bg-gradient-to-b from-[#DF5B4E] via-[#B53226] to-[#8C1F16]"
+        className="w-[3px] shrink-0 bg-gradient-to-b from-[#DF5B4E] via-vermilion to-[#8C1F16]"
       />
 
       <button
@@ -130,17 +139,17 @@ export const OverloadAlertCard: React.FC<OverloadAlertCardProps> = React.memo(({
         aria-label={`查看 ${row.shortName} 当前超时订单`}
         className="flex-1 min-w-0 px-3 py-2.5 text-left hover:bg-white/[0.04] transition cursor-pointer"
       >
-        <div className="flex items-center gap-1.5 text-xs font-serif-sc font-bold text-[#FAF7F2]">
+        <div className="flex items-center gap-1.5 text-xs font-serif-sc font-bold text-on-lacquer">
           <span
             aria-hidden="true"
             className="yb-live-dot shrink-0 bg-[#E05244] text-[#E05244]"
           />
-          <Volume2 className="w-3.5 h-3.5 text-[#E2C285] shrink-0" strokeWidth={2} />
+          <Volume2 className="w-3.5 h-3.5 text-gold-soft shrink-0" strokeWidth={2} />
           <span className="truncate tracking-[0.02em]">{row.shortName}</span>
-          <span className="px-1.5 py-0.5 rounded-full bg-[#B53226] text-[#FAF7F2] text-[10px] font-mono-num tabular-nums shrink-0 shadow-xs">
+          <span className="px-1.5 py-0.5 rounded-full bg-vermilion text-on-lacquer text-[10px] font-mono-num tabular-nums shrink-0 shadow-xs">
             {row.rawLoadPct}%
           </span>
-          <span className="ml-auto inline-flex items-center gap-0.5 text-[10px] font-normal text-[#E2C285] shrink-0">
+          <span className="ml-auto inline-flex items-center gap-0.5 text-[10px] font-normal text-gold-soft shrink-0">
             看超时单
             <ChevronRight className="w-3 h-3" />
           </span>
@@ -150,12 +159,12 @@ export const OverloadAlertCard: React.FC<OverloadAlertCardProps> = React.memo(({
           <span className="truncate font-mono-num tabular-nums">
             在厨 {row.activeCount} 单（{row.activePortionCount} 份）
           </span>
-          <span className="text-[#E2C285]/45">·</span>
+          <span className="text-gold-soft/50">·</span>
           <span className="inline-flex items-center gap-1">
             <span>剩余处理</span>
             <span
               data-testid={`alert-remaining-time-${row.storeId}`}
-              className="font-mono-num font-bold text-[#F3DFAF] tabular-nums"
+              className="font-mono-num font-bold text-gold-foil tabular-nums"
             >
               {countdown.remainingFormatted}
             </span>
@@ -164,10 +173,10 @@ export const OverloadAlertCard: React.FC<OverloadAlertCardProps> = React.memo(({
 
         <div
           data-testid={`alert-recovery-countdown-${row.storeId}`}
-          className="mt-2 px-2.5 py-1.5 rounded-[8px] bg-white/[0.055] border border-[#E2C285]/22 flex flex-wrap items-center justify-between gap-1.5 text-[11px]"
+          className="mt-2 px-2.5 py-1.5 rounded-[8px] bg-white/[0.055] border border-gold-soft/25 flex flex-wrap items-center justify-between gap-1.5 text-[11px]"
         >
           <span className="inline-flex items-center gap-1 text-[#CFC3B2] font-serif-sc">
-            <Clock className="w-3 h-3 text-[#E2C285] shrink-0" />
+            <Clock className="w-3 h-3 text-gold-soft shrink-0" />
             预计恢复正常时间
           </span>
           <span className="inline-flex items-center gap-1.5 font-mono-num tabular-nums">
@@ -177,7 +186,7 @@ export const OverloadAlertCard: React.FC<OverloadAlertCardProps> = React.memo(({
             >
               {countdown.recoveryFormatted}
             </span>
-            <span className="text-[10px] text-[#B6A896]">
+            <span className="text-[10px] text-on-lacquer-faint">
               (约 {countdown.estimatedNormalTimeLabel})
             </span>
           </span>
@@ -189,7 +198,7 @@ export const OverloadAlertCard: React.FC<OverloadAlertCardProps> = React.memo(({
           type="button"
           onClick={() => onSnooze(row.storeId, row.shortName)}
           aria-label={`暂时忽略 ${row.shortName}（静音 15 分钟）`}
-          className="craft-press inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-white/[0.07] hover:bg-[#B53226] border border-[#E2C285]/35 hover:border-[#B53226] text-[#F3DFAF] hover:text-[#FAF7F2] text-[11px] font-serif-sc font-bold transition whitespace-nowrap"
+          className="craft-press inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-white/[0.07] hover:bg-vermilion border border-gold-soft/25 hover:border-vermilion text-gold-foil hover:text-on-lacquer text-[11px] font-serif-sc font-bold transition whitespace-nowrap"
         >
           <BellOff className="w-3 h-3" />
           暂时忽略

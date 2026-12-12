@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useDeferredValue, useMemo, useState } from 'react';
 import {
   Award,
   Coins,
@@ -53,13 +53,13 @@ interface MembersViewProps {
 function getTierBadgeClass(level: 1 | 2 | 3 | 4): string {
   switch (level) {
     case 4:
-      return 'bg-lacquer text-gold-soft border border-gold/55 shadow-xs';
+      return 'bg-lacquer text-gold-soft border border-gold/50 shadow-xs';
     case 3:
       return 'yb-seal-gold';
     case 2:
-      return 'bg-xuan-sand text-[#6B4F25] border border-[#D4C09B]';
+      return 'bg-xuan-sand text-gold-deep border border-xuan-hairline';
     default:
-      return 'bg-[#F5F0E6] text-ink-variant border border-xuan-border';
+      return 'bg-xuan-sand text-ink-variant border border-xuan-border';
   }
 }
 
@@ -74,6 +74,7 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
   onAssignPlan,
 }) => {
   const [query, setQuery] = useState('');
+  const deferredQuery = useDeferredValue(query);
   const [planFilter, setPlanFilter] = useState<'all' | 'active' | 'none'>('all');
   const [selectedId, setSelectedId] = useState<string | null>(members[0]?.id ?? null);
   const [actionTab, setActionTab] = useState<'recharge' | 'coupon' | 'points'>('recharge');
@@ -154,7 +155,7 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
   }, [scopedMembers]);
 
   const filteredMembers = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = deferredQuery.trim().toLowerCase();
     return scopedMembers.filter((m) => {
       if (planFilter === 'active' && !m.activePlan) return false;
       if (planFilter === 'none' && m.activePlan) return false;
@@ -165,7 +166,7 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
         m.cardNo.toLowerCase().includes(q)
       );
     });
-  }, [scopedMembers, planFilter, query]);
+  }, [scopedMembers, planFilter, deferredQuery]);
 
   const selectedMember =
     filteredMembers.find((m) => m.id === selectedId) ?? filteredMembers[0] ?? null;
@@ -270,13 +271,13 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
       {/* Unified He Shi Liu Editorial Banner Header */}
       <div className="yb-card-elevated yb-paper-sheen relative overflow-hidden px-5 py-4 flex items-center justify-between gap-3">
         <img
-          src={resolveAssetUrl('/assets/cloud-arch-left.png')}
+          src={resolveAssetUrl('/assets/cloud-arch-left.webp')}
           alt=""
           decoding="async"
           className="pointer-events-none select-none absolute -left-3 -top-2 w-28 opacity-[0.14] mix-blend-multiply"
         />
         <img
-          src={resolveAssetUrl('/assets/cloud-arch-right.png')}
+          src={resolveAssetUrl('/assets/cloud-arch-right.webp')}
           alt=""
           decoding="async"
           className="pointer-events-none select-none absolute -right-3 -top-2 w-28 opacity-[0.14] mix-blend-multiply"
@@ -311,7 +312,7 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
         {/* Hero Obsidian-Lacquer Vault Anchor */}
         <div className="yb-card-lacquer yb-shimmer-accent yb-stagger-item relative overflow-hidden px-4 py-3.5">
           <img
-            src={resolveAssetUrl('/assets/patterns/pomegranate-line.png')}
+            src={resolveAssetUrl('/assets/patterns/pomegranate-line.webp')}
             alt=""
             decoding="async"
             className="pointer-events-none select-none absolute -right-3 -bottom-3 w-20 opacity-[0.11] invert"
@@ -496,7 +497,7 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
                               aria-hidden="true"
                               className={`w-9 h-9 rounded-full shrink-0 flex items-center justify-center font-serif-sc text-sm font-bold ${
                                 tier.level >= 3
-                                  ? 'bg-lacquer text-gold-soft ring-1 ring-gold/60'
+                                  ? 'bg-lacquer text-gold-soft ring-1 ring-gold/50'
                                   : 'bg-xuan-sand text-ink-strong ring-1 ring-[#D9CCB6]'
                               }`}
                             >
@@ -568,7 +569,7 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
                 return (
                   <div className="p-4 sm:p-5 space-y-4">
                     {/* Authentic He Shi Liu Obsidian-Lacquer & Brushed Salt-Gold Foil Salt Pass Card (No red stamp per UI guidelines) */}
-                    <div className="yb-card-lacquer yb-shimmer-accent relative overflow-hidden p-5 ring-1 ring-inset ring-gold-soft/28">
+                    <div className="yb-card-lacquer yb-shimmer-accent relative overflow-hidden p-5 ring-1 ring-inset ring-gold-soft/25">
                       {/* Diagonal matte-gold subtle sheen overlay (preserves .yb-card-lacquer dark gradient) */}
                       <div
                         aria-hidden="true"
@@ -581,10 +582,10 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
                       {/* Brushed gold inner double hairline frame */}
                       <div
                         aria-hidden="true"
-                        className="pointer-events-none absolute inset-2 rounded-[10px] border border-gold-soft/16"
+                        className="pointer-events-none absolute inset-2 rounded-[10px] border border-gold-soft/10"
                       />
                       <img
-                        src={resolveAssetUrl('/assets/patterns/pomegranate-line.png')}
+                        src={resolveAssetUrl('/assets/patterns/pomegranate-line.webp')}
                         alt=""
                         decoding="async"
                         className="pointer-events-none select-none absolute -right-4 -bottom-5 w-32 opacity-[0.11] invert"
@@ -592,7 +593,7 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
 
                       <div className="relative z-10 flex items-start justify-between gap-3">
                         <div className="min-w-0">
-                          <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-gold-soft/12 border border-gold-soft/35 text-[11px] font-serif-sc font-bold text-gold-soft">
+                          <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-gold-soft/10 border border-gold-soft/25 text-[11px] font-serif-sc font-bold text-gold-soft">
                             <Crown className="w-3 h-3 text-gold-soft" strokeWidth={1.9} />
                             <span className="font-mono-num tabular-nums">{tier.code}</span>
                             <span>
@@ -608,7 +609,7 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
                         </div>
 
                         <div className="text-right space-y-1 shrink-0">
-                          <div className="inline-block px-2 py-0.5 rounded-[5px] bg-white/[0.06] border border-gold-soft/20 text-[11px] text-[#EAE0D0]">
+                          <div className="inline-block px-2 py-0.5 rounded-[5px] bg-white/[0.06] border border-gold-soft/25 text-[11px] text-on-lacquer">
                             {storeMap[selectedMember.homeStoreId]}
                           </div>
                           <div className="text-[11px] font-serif-sc text-gold-soft">
@@ -661,7 +662,7 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
                         </div>
                         <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden ring-1 ring-inset ring-white/5">
                           <div
-                            className="h-full rounded-full bg-gradient-to-r from-[#9E7438] via-[#D8B472] to-[#F3DFAF] transition-all duration-500"
+                            className="h-full rounded-full bg-gradient-to-r from-[#9E7438] via-[#D8B472] to-gold-foil transition-all duration-500"
                             style={{ width: `${tier.progressPct}%` }}
                           />
                         </div>
@@ -713,7 +714,7 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
               })()}
 
               {/* Member Operations: Recharge / Coupon / Points */}
-              <div className="p-4 sm:p-5 space-y-4 bg-xuan-warm/45">
+              <div className="p-4 sm:p-5 space-y-4 bg-xuan-warm/50">
                 <div className="flex items-center p-1 bg-xuan-sand border border-xuan-hairline rounded-full">
                   {(
                     [
@@ -936,7 +937,7 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
                 {actionError && (
                   <p
                     role="alert"
-                    className="px-3 py-2 rounded-[8px] bg-[#FDECEB] border border-vermilion/30 text-xs text-[var(--status-danger)] font-medium"
+                    className="px-3 py-2 rounded-[8px] bg-[#FDECEB] border border-vermilion/25 text-xs text-[var(--status-danger)] font-medium"
                   >
                     {actionError}
                   </p>
@@ -944,7 +945,7 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
                 {actionNotice && (
                   <p
                     role="status"
-                    className="px-3 py-2 rounded-[8px] bg-jade-soft border border-jade/30 text-xs text-jade-deep font-medium"
+                    className="px-3 py-2 rounded-[8px] bg-jade-soft border border-jade/25 text-xs text-jade-deep font-medium"
                   >
                     {actionNotice}
                   </p>
@@ -1009,12 +1010,12 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
           role="dialog"
           aria-modal="true"
           aria-labelledby="add-member-title"
-          className="yb-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-lacquer-deep/55 backdrop-blur-sm p-4"
+          className="yb-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-lacquer-deep/50 backdrop-blur-sm p-4"
         >
           <div className="yb-card-elevated yb-modal-enter w-full max-w-md rounded-[var(--radius-dialog)] overflow-hidden shadow-2xl">
-            <div className="yb-card-lacquer rounded-none border-0 border-b border-gold/35 px-6 py-4 flex items-center justify-between">
+            <div className="yb-card-lacquer rounded-none border-0 border-b border-gold/25 px-6 py-4 flex items-center justify-between">
               <div className="flex items-center gap-2.5">
-                <span className="w-7 h-7 rounded-full bg-gold-soft/14 border border-gold-soft/35 flex items-center justify-center text-gold-soft">
+                <span className="w-7 h-7 rounded-full bg-gold-soft/14 border border-gold-soft/25 flex items-center justify-center text-gold-soft">
                   <Crown className="w-3.5 h-3.5" strokeWidth={1.9} />
                 </span>
                 <div>
@@ -1130,7 +1131,7 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
               {addError && (
                 <p
                   role="alert"
-                  className="px-3 py-2 rounded-[8px] bg-[#FDECEB] border border-vermilion/30 text-xs text-[var(--status-danger)] font-medium"
+                  className="px-3 py-2 rounded-[8px] bg-[#FDECEB] border border-vermilion/25 text-xs text-[var(--status-danger)] font-medium"
                 >
                   {addError}
                 </p>

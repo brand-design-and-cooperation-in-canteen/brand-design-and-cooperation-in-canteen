@@ -109,33 +109,33 @@ export const EmergencyCenterModal: React.FC<EmergencyCenterModalProps> = React.m
       onClick={(e) => e.target === e.currentTarget && onClose()}
       className="yb-backdrop-enter fixed inset-0 z-[60] flex items-center justify-center p-4 sm:p-6 bg-[#120F0D]/68 backdrop-blur-[6px]"
     >
-      <div className="yb-modal-enter relative w-full max-w-2xl max-h-[88vh] flex flex-col rounded-[18px] bg-[#FAF6EE] border border-[#C9A86A]/48 shadow-[0_14px_34px_rgba(10,8,6,0.38),0_32px_72px_-16px_rgba(10,8,6,0.68)] overflow-hidden text-[#1A1715]">
+      <div className="yb-modal-enter relative w-full max-w-2xl max-h-[88vh] flex flex-col rounded-[18px] bg-xuan-warm border border-[#C9A86A]/48 shadow-[0_14px_34px_rgba(10,8,6,0.38),0_32px_72px_-16px_rgba(10,8,6,0.68)] overflow-hidden text-lacquer">
         {/* Top Obsidian-Lacquer & Antique-Gold Command Masthead */}
-        <div className="relative px-5 py-4 bg-gradient-to-r from-[#1A1715] via-[#241D18] to-[#1A1715] text-[#FAF7F2] flex items-center justify-between gap-3 overflow-hidden">
+        <div className="relative px-5 py-4 bg-gradient-to-r from-lacquer via-lacquer-mid to-lacquer text-on-lacquer flex items-center justify-between gap-3 overflow-hidden">
           <img
-            src={resolveAssetUrl('/assets/patterns/keyfret-crest.png')}
+            src={resolveAssetUrl('/assets/patterns/keyfret-crest.webp')}
             alt=""
             aria-hidden="true"
             decoding="async"
             className="pointer-events-none select-none absolute -right-4 -top-4 w-36 opacity-[0.09] mix-blend-screen"
           />
           <div className="relative z-10 flex items-center gap-3.5 min-w-0">
-            <div className="w-10 h-10 rounded-full bg-gradient-to-br from-[#CA4032] to-[#982218] ring-2 ring-[#E2C285]/35 flex items-center justify-center shrink-0 shadow-md">
-              <AlertTriangle className="w-5 h-5 text-[#FAF7F2]" strokeWidth={2} />
+            <div className="w-10 h-10 rounded-full bg-gradient-to-br from-[#CA4032] to-[#982218] ring-2 ring-gold-soft/25 flex items-center justify-center shrink-0 shadow-md">
+              <AlertTriangle className="w-5 h-5 text-on-lacquer" strokeWidth={2} />
             </div>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <h2
                   id="emergency-center-title"
-                  className="font-serif-sc text-lg font-bold tracking-[0.05em] text-[#FAF7F2] truncate"
+                  className="font-serif-sc text-lg font-bold tracking-[0.05em] text-on-lacquer truncate"
                 >
                   门店紧急处理中心
                 </h2>
                 <span
                   className={`px-2.5 py-0.5 rounded-full text-[11px] font-mono-num tabular-nums font-bold ${
                     activeOverloadRows.length > 0
-                      ? 'bg-[#B53226] text-[#FAF7F2] ring-1 ring-[#F59B92]/30'
-                      : 'bg-[#2E7D5B] text-[#FAF7F2] ring-1 ring-[#98D9B8]/30'
+                      ? 'bg-vermilion text-on-lacquer ring-1 ring-[#F59B92]/30'
+                      : 'bg-jade text-on-lacquer ring-1 ring-[#98D9B8]/30'
                   }`}
                 >
                   {activeOverloadRows.length > 0
@@ -165,7 +165,7 @@ export const EmergencyCenterModal: React.FC<EmergencyCenterModalProps> = React.m
               type="button"
               onClick={onClose}
               aria-label="关闭紧急处理中心"
-              className="craft-press w-8 h-8 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-[#E2C285]/25 text-[#E2C285] flex items-center justify-center transition"
+              className="craft-press w-8 h-8 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-gold-soft/25 text-gold-soft flex items-center justify-center transition"
             >
               <X className="w-4 h-4" />
             </button>
@@ -174,11 +174,11 @@ export const EmergencyCenterModal: React.FC<EmergencyCenterModalProps> = React.m
         </div>
 
         {/* Body: Pending Abnormal Stores */}
-        <div className="flex-1 overflow-y-auto overscroll-contain p-5 space-y-3.5 bg-[#F7F3EB]">
+        <div className="flex-1 overflow-y-auto overscroll-contain p-5 space-y-3.5 bg-xuan">
           {dispatchError && (
             <div
               role="alert"
-              className="px-3.5 py-2.5 rounded-[10px] bg-[#FDF1F0] border border-[#B53226]/45 text-xs text-[#9E261C] font-medium shadow-xs"
+              className="px-3.5 py-2.5 rounded-[10px] bg-vermilion-soft border border-vermilion/50 text-xs text-vermilion-deep font-medium shadow-xs"
             >
               {dispatchError}
             </div>
@@ -190,8 +190,8 @@ export const EmergencyCenterModal: React.FC<EmergencyCenterModalProps> = React.m
               className="yb-card-elevated flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-[12px]"
             >
               <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="按门店繁忙状态筛选">
-                <span className="inline-flex items-center gap-1 text-[11px] text-[#786D61] mr-0.5 font-serif-sc">
-                  <ListFilter className="w-3.5 h-3.5 text-[#B68B4C]" />
+                <span className="inline-flex items-center gap-1 text-[11px] text-ink-muted mr-0.5 font-serif-sc">
+                  <ListFilter className="w-3.5 h-3.5 text-gold" />
                   筛选
                 </span>
                 <button
@@ -202,7 +202,7 @@ export const EmergencyCenterModal: React.FC<EmergencyCenterModalProps> = React.m
                   className={`craft-press px-2.5 py-1 rounded-full text-xs font-serif-sc font-bold transition ${
                     busyFilter === 'all'
                       ? 'yb-btn-lacquer'
-                      : 'bg-[#F3ECE0] text-[#5C5145] hover:bg-[#EAE1CF] border border-[#E2D9C8]'
+                      : 'bg-xuan-sand text-ink-soft hover:bg-[#EAE1CF] border border-xuan-border'
                   }`}
                 >
                   全部异常 ({rows.length})
@@ -215,7 +215,7 @@ export const EmergencyCenterModal: React.FC<EmergencyCenterModalProps> = React.m
                   className={`craft-press px-2.5 py-1 rounded-full text-xs font-serif-sc font-bold transition ${
                     busyFilter === 'overload'
                       ? 'yb-btn-vermilion'
-                      : 'bg-[#FDF1F0] text-[#B53226] hover:bg-[#F9E0DD] border border-[#B53226]/25'
+                      : 'bg-vermilion-soft text-vermilion hover:bg-[#F9E0DD] border border-vermilion/25'
                   }`}
                 >
                   超负荷 ({activeOverloadRows.length})
@@ -228,8 +228,8 @@ export const EmergencyCenterModal: React.FC<EmergencyCenterModalProps> = React.m
                     onClick={() => setBusyFilter('relieved')}
                     className={`craft-press px-2.5 py-1 rounded-full text-xs font-serif-sc font-bold transition ${
                       busyFilter === 'relieved'
-                        ? 'bg-[#2E7D5B] text-[#FAF7F2] shadow-xs'
-                        : 'bg-[#EEF7F2] text-[#1E5B41] hover:bg-[#DCEFE4] border border-[#2E7D5B]/25'
+                        ? 'bg-jade text-on-lacquer shadow-xs'
+                        : 'bg-jade-soft text-jade-deep hover:bg-[#DCEFE4] border border-jade/25'
                     }`}
                   >
                     已降载 ({relievedCount})
@@ -238,11 +238,11 @@ export const EmergencyCenterModal: React.FC<EmergencyCenterModalProps> = React.m
               </div>
 
               <div className="flex items-center gap-1.5" role="group" aria-label="告警门店排序方式">
-                <span className="inline-flex items-center gap-1 text-[11px] text-[#786D61] font-serif-sc">
-                  <ArrowUpDown className="w-3.5 h-3.5 text-[#B68B4C]" />
+                <span className="inline-flex items-center gap-1 text-[11px] text-ink-muted font-serif-sc">
+                  <ArrowUpDown className="w-3.5 h-3.5 text-gold" />
                   排序
                 </span>
-                <div className="inline-flex items-center p-0.5 rounded-full bg-[#EFE8D8] border border-[#DFD3BD] shadow-inner">
+                <div className="inline-flex items-center p-0.5 rounded-full bg-xuan-sand border border-xuan-hairline shadow-inner">
                   <button
                     type="button"
                     data-testid="emergency-sort-busyLevel"
@@ -250,8 +250,8 @@ export const EmergencyCenterModal: React.FC<EmergencyCenterModalProps> = React.m
                     onClick={() => setSortBy('busyLevel')}
                     className={`px-2.5 py-1 rounded-full text-xs font-serif-sc font-bold transition whitespace-nowrap ${
                       sortBy === 'busyLevel'
-                        ? 'bg-[#1A1715] text-[#FAF7F2] shadow-xs'
-                        : 'text-[#5C5145] hover:text-[#1A1715]'
+                        ? 'bg-lacquer text-on-lacquer shadow-xs'
+                        : 'text-ink-soft hover:text-lacquer'
                     }`}
                   >
                     按繁忙等级
@@ -263,8 +263,8 @@ export const EmergencyCenterModal: React.FC<EmergencyCenterModalProps> = React.m
                     onClick={() => setSortBy('overdueMinutes')}
                     className={`px-2.5 py-1 rounded-full text-xs font-serif-sc font-bold transition whitespace-nowrap ${
                       sortBy === 'overdueMinutes'
-                        ? 'bg-[#B53226] text-[#FAF7F2] shadow-xs'
-                        : 'text-[#5C5145] hover:text-[#1A1715]'
+                        ? 'bg-vermilion text-on-lacquer shadow-xs'
+                        : 'text-ink-soft hover:text-lacquer'
                     }`}
                   >
                     按预估超时时长
@@ -276,16 +276,16 @@ export const EmergencyCenterModal: React.FC<EmergencyCenterModalProps> = React.m
 
           {rows.length === 0 ? (
             <div className="yb-card-elevated p-8 rounded-[14px] text-center">
-              <div className="w-11 h-11 rounded-full bg-[#E7F3EC] border border-[#2E7D5B]/30 flex items-center justify-center mx-auto">
-                <CheckCircle2 className="w-6 h-6 text-[#2E7D5B]" />
+              <div className="w-11 h-11 rounded-full bg-jade-soft border border-jade/25 flex items-center justify-center mx-auto">
+                <CheckCircle2 className="w-6 h-6 text-jade" />
               </div>
-              <div className="mt-3 font-serif-sc font-bold text-sm text-[#1A1715]">
+              <div className="mt-3 font-serif-sc font-bold text-sm text-lacquer">
                 当前所有门店后厨负载均已恢复正常
               </div>
             </div>
           ) : sortedRows.length === 0 ? (
             <div className="yb-card-elevated p-6 rounded-[14px] text-center space-y-2.5">
-              <div className="font-serif-sc font-bold text-sm text-[#1A1715]">
+              <div className="font-serif-sc font-bold text-sm text-lacquer">
                 当前筛选条件下暂无匹配门店
               </div>
               <button
@@ -309,8 +309,8 @@ export const EmergencyCenterModal: React.FC<EmergencyCenterModalProps> = React.m
                   data-testid={`emergency-store-row-${row.storeId}`}
                   className={`relative rounded-[14px] border overflow-hidden transition shadow-[var(--shadow-xuan-md)] ${
                     isOverload
-                      ? 'bg-gradient-to-b from-[#FDFCF9] to-[#FAF5EC] border-[#B53226]/42'
-                      : 'bg-gradient-to-b from-[#F4FAF6] to-[#EAF5EE] border-[#2E7D5B]/40'
+                      ? 'bg-gradient-to-b from-xuan-paper to-[#FAF5EC] border-vermilion/50'
+                      : 'bg-gradient-to-b from-[#F4FAF6] to-[#EAF5EE] border-jade/50'
                   }`}
                 >
                   {/* Top Semantic Accent Strip */}
@@ -318,8 +318,8 @@ export const EmergencyCenterModal: React.FC<EmergencyCenterModalProps> = React.m
                     aria-hidden="true"
                     className={`h-[3px] w-full ${
                       isOverload
-                        ? 'bg-gradient-to-r from-[#B53226] via-[#D8604F] to-[#B68B4C]/40'
-                        : 'bg-gradient-to-r from-[#2E7D5B] via-[#4CA07B] to-[#B68B4C]/40'
+                        ? 'bg-gradient-to-r from-vermilion via-[#D8604F] to-gold/50'
+                        : 'bg-gradient-to-r from-jade via-[#4CA07B] to-gold/50'
                     }`}
                   />
 
@@ -327,22 +327,22 @@ export const EmergencyCenterModal: React.FC<EmergencyCenterModalProps> = React.m
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-serif-sc text-base font-bold text-[#1A1715] tracking-[0.02em]">
+                          <span className="font-serif-sc text-base font-bold text-lacquer tracking-[0.02em]">
                             {row.name}
                           </span>
                           <span
                             className={`px-2.5 py-0.5 rounded-full text-[11px] font-serif-sc font-bold font-mono-num tabular-nums ${
                               isOverload
-                                ? 'bg-[#B53226] text-[#FAF7F2] shadow-xs'
-                                : 'bg-[#2E7D5B] text-[#FAF7F2] shadow-xs'
+                                ? 'bg-vermilion text-on-lacquer shadow-xs'
+                                : 'bg-jade text-on-lacquer shadow-xs'
                             }`}
                           >
                             {isOverload ? `超负荷 ${row.rawLoadPct}%` : `已降载 ${row.rawLoadPct}%`}
                           </span>
                         </div>
 
-                        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#5C5145] font-mono-num tabular-nums">
-                          <span className="px-2 py-0.5 rounded-[6px] bg-[#EFE8D8]/75 text-[#3A3129]">
+                        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-soft font-mono-num tabular-nums">
+                          <span className="px-2 py-0.5 rounded-[6px] bg-xuan-sand/80 text-[#3A3129]">
                             在厨 {row.activeCount} 单 · {row.activePortionCount} 份
                           </span>
                           <span>后厨产能 {row.kitchenCapacity}</span>
@@ -350,8 +350,8 @@ export const EmergencyCenterModal: React.FC<EmergencyCenterModalProps> = React.m
                             data-testid={`emergency-row-overdue-${row.storeId}`}
                             className={
                               row.estimatedOverdueMinutes > 0
-                                ? 'text-[#B53226] font-bold'
-                                : 'text-[#2E7D5B] font-medium'
+                                ? 'text-vermilion font-bold'
+                                : 'text-jade font-medium'
                             }
                           >
                             {row.estimatedOverdueMinutes > 0
@@ -372,7 +372,7 @@ export const EmergencyCenterModal: React.FC<EmergencyCenterModalProps> = React.m
                           onClick={() => void onDispatchStaff(row.storeId, row.shortName)}
                           className={`craft-press inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-serif-sc font-bold transition whitespace-nowrap disabled:opacity-60 ${
                             dispatchRec && !isOverload
-                              ? 'bg-[#2E7D5B] text-[#FAF7F2] hover:bg-[#25674A] shadow-xs'
+                              ? 'bg-jade text-on-lacquer hover:bg-[#25674A] shadow-xs'
                               : 'yb-btn-vermilion'
                           }`}
                         >
@@ -387,9 +387,9 @@ export const EmergencyCenterModal: React.FC<EmergencyCenterModalProps> = React.m
                         <button
                           type="button"
                           onClick={() => onInspectOverdueOrders(row.storeId, row.shortName)}
-                          className="craft-press inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#EFE8D8] hover:bg-[#E5DCCB] border border-[#D7C9B0] text-xs font-serif-sc font-bold text-[#3F342A] transition whitespace-nowrap"
+                          className="craft-press inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-xuan-sand hover:bg-xuan-border border border-[#D7C9B0] text-xs font-serif-sc font-bold text-[#3F342A] transition whitespace-nowrap"
                         >
-                          <ChefHat className="w-3.5 h-3.5 text-[#B53226]" />
+                          <ChefHat className="w-3.5 h-3.5 text-vermilion" />
                           看超时订单
                         </button>
 
@@ -397,7 +397,7 @@ export const EmergencyCenterModal: React.FC<EmergencyCenterModalProps> = React.m
                           <button
                             type="button"
                             onClick={() => onSnoozeStore(row.storeId, row.shortName)}
-                            className="craft-press inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-[#FCFBF8] hover:bg-[#EFE8D8] border border-[#DFD3BD] text-xs font-serif-sc font-bold text-[#6E6050] transition whitespace-nowrap"
+                            className="craft-press inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-xuan-paper hover:bg-xuan-sand border border-xuan-hairline text-xs font-serif-sc font-bold text-ink-variant transition whitespace-nowrap"
                           >
                             <BellOff className="w-3.5 h-3.5" />
                             静音15m
@@ -407,13 +407,13 @@ export const EmergencyCenterModal: React.FC<EmergencyCenterModalProps> = React.m
                     </div>
 
                     {/* Capacity Bar */}
-                    <div className="mt-3.5 h-2 w-full rounded-full bg-[#E8DFCE] overflow-hidden shadow-inner">
+                    <div className="mt-3.5 h-2 w-full rounded-full bg-xuan-border overflow-hidden shadow-inner">
                       <div
                         style={{ transform: `scaleX(${Math.max(8, Math.min(100, row.loadPct)) / 100})` }}
                         className={`h-full w-full origin-left rounded-full transition-transform duration-300 will-change-transform ${
                           isOverload
-                            ? 'bg-gradient-to-r from-[#D45042] to-[#B53226]'
-                            : 'bg-gradient-to-r from-[#409A73] to-[#2E7D5B]'
+                            ? 'bg-gradient-to-r from-[#D45042] to-vermilion'
+                            : 'bg-gradient-to-r from-[#409A73] to-jade'
                         }`}
                       />
                     </div>
@@ -423,13 +423,13 @@ export const EmergencyCenterModal: React.FC<EmergencyCenterModalProps> = React.m
                       <div
                         role="status"
                         data-testid={`dispatch-feedback-${row.storeId}`}
-                        className="mt-3 px-3.5 py-2.5 rounded-[10px] bg-[#E7F3EC] border border-[#2E7D5B]/35 text-xs text-[#1E5B41] flex flex-wrap items-center justify-between gap-2"
+                        className="mt-3 px-3.5 py-2.5 rounded-[10px] bg-jade-soft border border-jade/25 text-xs text-jade-deep flex flex-wrap items-center justify-between gap-2"
                       >
                         <span className="inline-flex items-center gap-1.5 font-medium">
-                          <CheckCircle2 className="w-3.5 h-3.5 text-[#2E7D5B] shrink-0" />
+                          <CheckCircle2 className="w-3.5 h-3.5 text-jade shrink-0" />
                           已反馈调度中心：向 {dispatchRec.shortName} 增援 +{dispatchRec.addedStaff} 名机动厨师，后厨产能 {dispatchRec.previousCapacity} → {dispatchRec.newCapacity}
                         </span>
-                        <span className="font-mono-num tabular-nums text-[11px] text-[#2E7D5B]">
+                        <span className="font-mono-num tabular-nums text-[11px] text-jade">
                           {dispatchRec.dispatchedAt}
                         </span>
                       </div>
@@ -439,11 +439,11 @@ export const EmergencyCenterModal: React.FC<EmergencyCenterModalProps> = React.m
                     {prediction && (
                       <div
                         data-testid={`dispatch-impact-prediction-${row.storeId}`}
-                        className="yb-modal-enter mt-3 px-3.5 py-3 rounded-[12px] bg-[#FCFBF8] border border-[#DFD3BD] shadow-xs space-y-2.5"
+                        className="yb-modal-enter mt-3 px-3.5 py-3 rounded-[12px] bg-xuan-paper border border-xuan-hairline shadow-xs space-y-2.5"
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="inline-flex items-center gap-1.5 text-xs font-serif-sc font-bold text-[#1A1715]">
-                            <TrendingDown className="w-3.5 h-3.5 text-[#2E7D5B] shrink-0" />
+                          <span className="inline-flex items-center gap-1.5 text-xs font-serif-sc font-bold text-lacquer">
+                            <TrendingDown className="w-3.5 h-3.5 text-jade shrink-0" />
                             30 分钟后预计负荷趋势 · 决策评估
                           </span>
                           <span className="yb-seal-jade text-[11px] font-mono-num tabular-nums">
@@ -452,38 +452,38 @@ export const EmergencyCenterModal: React.FC<EmergencyCenterModalProps> = React.m
                         </div>
 
                         <div className="grid grid-cols-3 gap-2 pt-0.5 text-xs">
-                          <div className="px-2.5 py-2 rounded-[8px] bg-[#F7F3EB] border border-[#E6DCCB]">
-                            <div className="text-[10px] text-[#786D61] font-serif-sc">调配前原负荷</div>
-                            <div className="font-mono-num tabular-nums font-bold text-[#B53226] mt-0.5 text-sm">
+                          <div className="px-2.5 py-2 rounded-[8px] bg-xuan border border-[#E6DCCB]">
+                            <div className="text-[10px] text-ink-muted font-serif-sc">调配前原负荷</div>
+                            <div className="font-mono-num tabular-nums font-bold text-vermilion mt-0.5 text-sm">
                               {prediction.baselineLoadPct}%
                             </div>
                           </div>
-                          <div className="px-2.5 py-2 rounded-[8px] bg-[#F7F3EB] border border-[#E6DCCB]">
-                            <div className="text-[10px] text-[#786D61] font-serif-sc">调配后当前</div>
+                          <div className="px-2.5 py-2 rounded-[8px] bg-xuan border border-[#E6DCCB]">
+                            <div className="text-[10px] text-ink-muted font-serif-sc">调配后当前</div>
                             <div className="font-mono-num tabular-nums font-bold text-[#3F342A] mt-0.5 text-sm">
                               {prediction.immediateLoadPct}%
                             </div>
                           </div>
-                          <div className="px-2.5 py-2 rounded-[8px] bg-[#EEF7F2] border border-[#2E7D5B]/35">
-                            <div className="text-[10px] text-[#1E5B41] font-serif-sc">30 分钟后预计</div>
-                            <div className="font-mono-num tabular-nums font-bold text-[#1E5B41] mt-0.5 text-sm">
+                          <div className="px-2.5 py-2 rounded-[8px] bg-jade-soft border border-jade/25">
+                            <div className="text-[10px] text-jade-deep font-serif-sc">30 分钟后预计</div>
+                            <div className="font-mono-num tabular-nums font-bold text-jade-deep mt-0.5 text-sm">
                               {prediction.projectedLoadPct30m}% · {prediction.projectedBusyLabel}
                             </div>
                           </div>
                         </div>
 
                         <div className="space-y-1.5">
-                          <div className="relative h-2 w-full rounded-full bg-[#EFE8D8] overflow-hidden">
+                          <div className="relative h-2 w-full rounded-full bg-xuan-sand overflow-hidden">
                             <div
                               style={{ transform: `scaleX(${Math.min(100, Math.max(6, prediction.baselineLoadPct)) / 100})` }}
-                              className="absolute inset-0 origin-left bg-[#E2C285]/75 rounded-full"
+                              className="absolute inset-0 origin-left bg-gold-soft/80 rounded-full"
                             />
                             <div
                               style={{ transform: `scaleX(${Math.min(100, Math.max(6, prediction.projectedLoadPct30m)) / 100})` }}
-                              className="relative h-full w-full origin-left bg-gradient-to-r from-[#3D966F] to-[#2E7D5B] rounded-full transition-transform duration-500 will-change-transform"
+                              className="relative h-full w-full origin-left bg-gradient-to-r from-[#3D966F] to-jade rounded-full transition-transform duration-500 will-change-transform"
                             />
                           </div>
-                          <p className="text-[11px] text-[#6E6050] leading-relaxed">
+                          <p className="text-[11px] text-ink-variant leading-relaxed">
                             {prediction.summaryText}（含历史 {prediction.historicalRefSlot} 预计新进约 {prediction.historicalIncoming30mOrders} 单 / {prediction.historicalIncoming30mPortions} 份）
                           </p>
                         </div>
@@ -498,12 +498,12 @@ export const EmergencyCenterModal: React.FC<EmergencyCenterModalProps> = React.m
           {/* Persisted Dispatch Feedback Ledger */}
           {recentDispatches.length > 0 && (
             <div className="yb-card-elevated rounded-[14px] overflow-hidden">
-              <div className="px-4 py-2.5 bg-[#F4EDE0]/90 border-b border-[#E5DCCB] flex items-center justify-between text-xs font-serif-sc font-bold text-[#3F342A]">
+              <div className="px-4 py-2.5 bg-[#F4EDE0]/90 border-b border-xuan-border flex items-center justify-between text-xs font-serif-sc font-bold text-[#3F342A]">
                 <span className="inline-flex items-center gap-1.5">
-                  <Clock className="w-3.5 h-3.5 text-[#B68B4C]" />
+                  <Clock className="w-3.5 h-3.5 text-gold" />
                   人手调配反馈记录
                 </span>
-                <span className="font-mono-num tabular-nums text-[11px] text-[#786D61]">
+                <span className="font-mono-num tabular-nums text-[11px] text-ink-muted">
                   共 {recentDispatches.length} 条
                 </span>
               </div>
@@ -511,14 +511,14 @@ export const EmergencyCenterModal: React.FC<EmergencyCenterModalProps> = React.m
                 {recentDispatches.slice(0, 3).map((rec) => (
                   <li
                     key={rec.id}
-                    className="px-4 py-2.5 flex items-center justify-between gap-3 text-[#5C5145]"
+                    className="px-4 py-2.5 flex items-center justify-between gap-3 text-ink-soft"
                   >
                     <span className="truncate">
-                      <strong className="font-serif-sc text-[#1A1715]">{rec.shortName}</strong>
+                      <strong className="font-serif-sc text-lacquer">{rec.shortName}</strong>
                       {' · '}
                       增援 +{rec.addedStaff} 人（产能 {rec.previousCapacity} → {rec.newCapacity}）
                     </span>
-                    <span className="font-mono-num tabular-nums text-[11px] text-[#8E8173] shrink-0">
+                    <span className="font-mono-num tabular-nums text-[11px] text-ink-faint shrink-0">
                       {rec.dispatchedAt}
                     </span>
                   </li>
@@ -529,8 +529,8 @@ export const EmergencyCenterModal: React.FC<EmergencyCenterModalProps> = React.m
         </div>
 
         {/* Footer */}
-        <div className="relative px-5 py-3.5 bg-[#FAF6EE] border-t border-[#E2D9C8] flex items-center justify-between gap-3">
-          <span className="text-xs text-[#786D61] font-serif-sc">
+        <div className="relative px-5 py-3.5 bg-xuan-warm border-t border-xuan-border flex items-center justify-between gap-3">
+          <span className="text-xs text-ink-muted font-serif-sc">
             调配结果将实时写入门店调度台并同步至后厨终端
           </span>
           <button

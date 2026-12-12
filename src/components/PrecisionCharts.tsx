@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   StoreThroughputComparisonResult,
   StoreThroughputForecastResult,
@@ -55,6 +55,24 @@ export const LayeredTelemetryChart: React.FC<LayeredTelemetryChartProps> = React
   const [showStores, setShowStores] = useState(false);
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const svgRectRef = useRef<{ left: number; width: number }>({ left: 0, width: SVG_W });
+
+  useEffect(() => {
+    const el = svgRef.current;
+    if (!el) return;
+    const measure = () => {
+      const r = el.getBoundingClientRect();
+      if (r.width > 0) svgRectRef.current = { left: r.left, width: r.width };
+    };
+    measure();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
+    ro?.observe(el);
+    window.addEventListener('scroll', measure, { passive: true });
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('scroll', measure);
+    };
+  }, []);
 
   const unit = metric === 'portions' ? '份' : '单';
   const points = forecast.points;
@@ -174,10 +192,10 @@ export const LayeredTelemetryChart: React.FC<LayeredTelemetryChartProps> = React
 
   const handlePointerMove = useCallback(
     (e: React.PointerEvent<SVGSVGElement>) => {
-      if (count === 0 || !svgRef.current) return;
-      const rect = svgRef.current.getBoundingClientRect();
-      if (rect.width <= 0) return;
-      const relX = ((e.clientX - rect.left) / rect.width) * SVG_W;
+      if (count === 0) return;
+      const { left, width } = svgRectRef.current;
+      if (width <= 0) return;
+      const relX = ((e.clientX - left) / width) * SVG_W;
       const t = Math.max(0, Math.min(1, (relX - PAD.left) / PLOT_W));
       const idx = Math.round(t * (count - 1));
       setHoveredIdx((prev) => (prev === idx ? prev : idx));
