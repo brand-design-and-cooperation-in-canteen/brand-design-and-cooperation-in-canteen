@@ -524,6 +524,19 @@ export interface MemberTierInfo {
   progressPct: number;
 }
 
+/**
+ * 脱敏手机号展示：仅 11 位中国大陆手机号（允许前后空白）遮为前 3 + **** + 后 4；
+ * 门店固话、空串/短串/非标准字符串原样返回，不抛错。
+ */
+export function maskPhoneNumber(phone: string): string {
+  if (typeof phone !== 'string') return phone;
+  const trimmed = phone.trim();
+  if (/^1\d{10}$/.test(trimmed)) {
+    return `${trimmed.slice(0, 3)}****${trimmed.slice(7)}`;
+  }
+  return phone;
+}
+
 export function computeMemberTier(growth: number): MemberTierInfo {
   const safeGrowth = Math.max(0, Math.floor(growth));
   if (safeGrowth >= 3000) {

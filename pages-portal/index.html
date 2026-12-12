@@ -11,8 +11,8 @@
       --bg-mahogany: #432b27;
       --gold-foil: #d1ab66;
       --gold-bronze: #7a5e2e;
-      --gold-copy: rgba(209, 171, 102, 0.78);
-      --gold-muted: #847554;
+      --gold-copy: rgba(209, 171, 102, 0.84);
+      --gold-muted: #A89774;
       --seal-red: #eb1d25;
       --xuan-white: #faf7f2;
     }
@@ -126,7 +126,40 @@
       grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
       gap: 18px;
     }
+    @keyframes portalFadeUp {
+      from { opacity: 0; transform: translate3d(0, 10px, 0); }
+      to { opacity: 1; transform: translate3d(0, 0, 0); }
+    }
+    .timeline {
+      margin-top: 20px;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 12px;
+      padding: 16px 20px;
+      border-radius: 14px;
+      border: 1px solid rgba(209, 171, 102, 0.24);
+      background: linear-gradient(90deg, rgba(20, 17, 14, 0.9), rgba(10, 9, 8, 0.96));
+    }
+    .timeline-step {
+      position: relative;
+      padding-left: 14px;
+      border-left: 2px solid rgba(209, 171, 102, 0.42);
+    }
+    .timeline-step .step-tag {
+      font-size: 11px;
+      letter-spacing: 0.14em;
+      color: var(--gold-foil);
+      font-weight: 700;
+    }
+    .timeline-step .step-desc {
+      margin-top: 3px;
+      font-size: 12px;
+      color: var(--gold-muted);
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
     .card {
+      position: relative;
+      overflow: hidden;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
@@ -135,12 +168,40 @@
       border-radius: 14px;
       border: 1px solid rgba(209, 171, 102, 0.26);
       background: linear-gradient(180deg, #14110e, #090807);
-      transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+      animation: portalFadeUp 360ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+      transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), border-color 220ms ease, box-shadow 220ms ease;
     }
+    .card::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: 16px;
+      right: 16px;
+      height: 1px;
+      background: linear-gradient(90deg, transparent, rgba(209, 171, 102, 0.65), transparent);
+      opacity: 0.65;
+      pointer-events: none;
+    }
+    .card:nth-child(2) { animation-delay: 55ms; }
+    .card:nth-child(3) { animation-delay: 110ms; }
+    .card:nth-child(4) { animation-delay: 165ms; }
     .card:hover {
-      transform: translateY(-2px);
-      border-color: rgba(209, 171, 102, 0.65);
-      box-shadow: 0 18px 40px -20px rgba(209, 171, 102, 0.25);
+      transform: translate3d(0, -3px, 0);
+      border-color: rgba(209, 171, 102, 0.72);
+      box-shadow: 0 18px 40px -20px rgba(209, 171, 102, 0.32);
+    }
+    .status-dot {
+      display: inline-block;
+      width: 6px;
+      height: 6px;
+      border-radius: 9999px;
+      background: #46B883;
+      margin-right: 6px;
+      vertical-align: middle;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .card { animation: none !important; transition: none !important; }
+      .card:hover { transform: none; }
     }
     .card.featured {
       border-color: rgba(209, 171, 102, 0.52);
@@ -287,6 +348,21 @@
       </div>
     </header>
 
+    <section class="timeline" aria-label="十三年成长三幕">
+      <div class="timeline-step">
+        <div class="step-tag">01 · 30㎡ 三张台起家</div>
+        <div class="step-desc">自贡盐帮烈性与川味柔情淬炼，十三年坚守现炒锅气。</div>
+      </div>
+      <div class="timeline-step">
+        <div class="step-tag">02 · 三店风华 · 新派自贡菜</div>
+        <div class="step-desc">温江店、院子店、自贡店三店品质宴席，荣膺温江名店与央视出镜。</div>
+      </div>
+      <div class="timeline-step">
+        <div class="step-tag">03 · 五店协同 · 前厅后厨数字中台</div>
+        <div class="step-desc">何世榴与拾六井双线协同，实时 KDS、113 菜品与 83 张官方 WebP 图库贯通。</div>
+      </div>
+    </section>
+
     <div class="section-title">
       <span>四大在线可交互系统入口</span>
       <span>点选即可直达对应终端，刷新不丢失路径</span>
@@ -295,7 +371,7 @@
     <section class="grid-core" aria-label="核心在线交互入口">
       <article class="card featured">
         <div>
-          <span class="pill">运营中台 · 静态演示版</span>
+          <span class="pill"><span class="status-dot" aria-hidden="true"></span>运营中台 · 静态演示版</span>
           <h2>门店运营与品牌协同后台</h2>
           <p>覆盖总览监控、KDS 订单流、113 道官方菜品、83 张高清 WebP 图库、会员盐卡、宣纸/黑金水牌与五店 VI 调控。</p>
           <ul class="feats">
@@ -308,7 +384,7 @@
 
       <article class="card featured">
         <div>
-          <span class="pill">顾客终端 · 点餐与会员</span>
+          <span class="pill"><span class="status-dot" aria-hidden="true"></span>顾客终端 · 点餐与会员</span>
           <h2>何世榴 · 顾客端</h2>
           <p>面向堂食与到店宾客的移动端品牌点餐终端，直达五店切换、点单加购、盐商会员中心与订单查询。</p>
           <ul class="feats">
@@ -321,7 +397,7 @@
 
       <article class="card">
         <div>
-          <span class="pill">视觉 CMS · 编辑端</span>
+          <span class="pill"><span class="status-dot" aria-hidden="true"></span>视觉 CMS · 编辑端</span>
           <h2>顾客端内容编辑台</h2>
           <p>面向品牌与 UI 团队的可视化编辑工作台（AdminStudio），支持在线编辑文案、配图并实时预览顾客端与宣传页效果。</p>
           <ul class="feats">
@@ -334,7 +410,7 @@
 
       <article class="card">
         <div>
-          <span class="pill">品牌落地页 · 宣传页</span>
+          <span class="pill"><span class="status-dot" aria-hidden="true"></span>品牌落地页 · 宣传页</span>
           <h2>何世榴品牌宣传主页</h2>
           <p>沉浸式展现「千年盐都 · 传世盐帮味」的东方美学落地页，呈现五店风貌、品牌故事与一键进入点餐动线。</p>
           <ul class="feats">
@@ -369,6 +445,8 @@
         <span>院子店 028-82782033</span>
         <span>·</span>
         <span>自贡店 0813-2208898</span>
+        <span>·</span>
+        <span style="color: var(--gold-muted)">演示数据已脱敏 · AI 辅助内容均经人工核验</span>
       </div>
       <div class="docs">
         <a href="https://github.com/brand-design-and-cooperation-in-canteen/brand-design-and-cooperation-in-canteen/blob/main/docs/DESIGN_SYSTEM.md" target="_blank" rel="noreferrer">全项目设计宪法</a>

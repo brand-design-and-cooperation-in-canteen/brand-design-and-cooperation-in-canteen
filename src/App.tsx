@@ -569,6 +569,9 @@ export function App() {
     const warm = () => {
       prefetchTabChunk('orders');
       prefetchTabChunk('dishes');
+      prefetchTabChunk('members');
+      prefetchTabChunk('content');
+      prefetchTabChunk('stores');
     };
     if (typeof idleCb === 'function') {
       const handle = idleCb(warm);
@@ -2366,6 +2369,13 @@ export function App() {
           </WorkspaceErrorBoundary>
         )}
       </main>
+
+      <footer className="relative z-10 border-t border-xuan-hairline/70 pt-3 pb-[74px] md:pb-3 text-[11px] text-[#786D61]">
+        <div className="max-w-[1440px] mx-auto w-full px-4 sm:px-6 lg:px-8 text-center">
+          何世榴 · 让川味在时光里生长
+          {IS_STATIC_DEMO && ' · 当前为脱敏演示数据 · 改动保存于本地浏览器'}
+        </div>
+      </footer>
 
       {/* Mobile Bottom Dock Bar aligned with He Shi Liu Customer App (Frosted Xuan + Lacquer Capsule) */}
       <nav

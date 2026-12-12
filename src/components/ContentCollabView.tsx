@@ -525,6 +525,9 @@ export const ContentCollabView: React.FC<ContentCollabViewProps> = React.memo(({
                       )}
                       {activeBoard.activeOnScreen ? '正在门店屏幕展示' : '暂未投放'}
                     </span>
+                    <span className="yb-badge-ai !text-gold-soft !border-gold-soft/35 !bg-gold-soft/10">
+                      AI 辅助排版 · 人工核验后投放
+                    </span>
                   </div>
                 </div>
 

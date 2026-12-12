@@ -12,7 +12,9 @@ import {
   generateSignageFromSpeech,
   projectCompleteOverviewBundle,
   restoreDishAvailabilityBatch,
+  validateBrandThemeWcag,
 } from './adminLogic';
+import type { IncrementalAnalyticsState } from './adminLogic';
 import { resolveAssetUrl } from './assetUrl';
 import type {
   AdminDish,
@@ -41,6 +43,7 @@ const ACTIVE_STATUSES = new Set<OrderStatus>(['待接单', '炒制中', '待取�
 
 let memDb: AdminSnapshot | null = null;
 let memRevision = 1;
+let cachedDemoAnalytics: { revision: number; state: IncrementalAnalyticsState } | null = null;
 
 function formatNowStamp(): string {
   const now = new Date();
@@ -96,6 +99,7 @@ function loadDemoDb(): AdminSnapshot {
 }
 
 function saveDemoDb(next: AdminSnapshot): AdminSnapshot {
+  cachedDemoAnalytics = null;
   memRevision += 1;
   const committed: AdminSnapshot = {
     ...next,
@@ -118,6 +122,7 @@ export function resetStaticDemoDb(): AdminSnapshot {
     // ignore
   }
   memDb = null;
+  cachedDemoAnalytics = null;
   return loadDemoDb();
 }
 
@@ -127,7 +132,14 @@ function computeOverviewBundle(
   overloadThresholdPct = 85,
   metric: 'portions' | 'orders' = 'portions',
 ): OverviewPrecomputedBundle {
-  const inc = createIncrementalAnalyticsState(db);
+  const revision = db.revision ?? memRevision;
+  let inc: IncrementalAnalyticsState;
+  if (cachedDemoAnalytics && cachedDemoAnalytics.revision === revision) {
+    inc = cachedDemoAnalytics.state;
+  } else {
+    inc = createIncrementalAnalyticsState(db);
+    cachedDemoAnalytics = { revision, state: inc };
+  }
   return projectCompleteOverviewBundle(
     inc,
     db,
@@ -671,6 +683,10 @@ export const staticDemoApi = {
   ): Promise<{ themeSpec: BrandThemeSpec; revision?: number }> {
     const db = loadDemoDb();
     const themeSpec = deriveThemeSpec(seedColor, seedColorName);
+    const check = validateBrandThemeWcag(themeSpec);
+    if (!check.ok) {
+      throw new Error(check.reason || '主题色未通过 WCAG AA 4.5:1 对比度校验');
+    }
     const saved = saveDemoDb({ ...db, themeSpec });
     return { themeSpec, revision: saved.revision };
   },
