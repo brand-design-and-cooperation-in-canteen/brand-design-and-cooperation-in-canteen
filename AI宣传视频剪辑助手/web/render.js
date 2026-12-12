@@ -21,6 +21,8 @@
     score: document.querySelector("#scoreMode"),
     plan: document.querySelector("#directorPlan"),
     music: document.querySelector("#musicFile"),
+    ambience: document.querySelector("#ambienceFile"),
+    ambienceStart: document.querySelector("#ambienceStart"),
     progress: document.querySelector("#renderProgress"),
     progressText: document.querySelector("#renderProgressText"),
     log: document.querySelector("#renderLog"),
@@ -139,11 +141,20 @@
     try {
       const automatic = els.score.value === "auto";
       const track = els.music.files[0];
+      const ambient = els.ambience.files[0];
+      const ambience = ambient ? {asset: "room" + window.YH.utils.uid(), start: els.ambienceStart.valueAsNumber,
+        gain: Number(document.querySelector("#ambienceGain").value)} : null;
+      if (ambient && (!Number.isFinite(ambience.start) || !els.ambienceStart.checkValidity())) {
+        throw new Error("请填写有效的环境声进入时间");
+      }
       const gain = Number(document.querySelector("#musicGain").value);
       const duck = document.querySelector("#musicDuck").checked;
       const title = bridge.getProjectTitle();
       const payload = {
         session: state.session,
+        ambience,
+        soundBridge: document.querySelector("#soundBridge").checked,
+        transition: document.querySelector("#chapterTransition").value,
         motionPush: document.querySelector("#motionPush").checked,
         watermark: els.watermark.value.trim(),
         cleanSpeech: document.querySelector("#speechClean").checked
@@ -152,6 +163,9 @@
       const subtitles = els.subtitles.checked ? bridge.getSubtitles() : [];
       const edits = plans.map(plan => ({plan, edit: window.YH.director.arrange(
         plan.channel, clips, assets, subtitles, els.direct.checked)}));
+      if (ambience && edits.some(({edit}) => ambience.start >= edit.duration)) {
+        throw new Error("环境声进入时间超出成片，请提前到最短版本结束前");
+      }
       const byId = new Map(assets.map(asset => [asset.id, asset]));
       const needed = [...new Set(clips.map(clip => clip.assetId))];
       for (const assetId of needed) {
@@ -161,6 +175,10 @@
       }
 
       const trackId = "music" + window.YH.utils.uid();
+      if (ambient) {
+        const audio = await upload(ambience.asset, ambient, ambient.name);
+        if (!audio.hasAudio) throw new Error("环境声文件没有音轨");
+      }
       if (!automatic && track) {
         const audio = await upload(trackId, track, track.name);
         if (!audio.hasAudio) throw new Error("配乐文件没有音轨");
