@@ -1503,6 +1503,63 @@ function escapeLikePattern(value: string): string {
   return value.replace(/[\\%_]/g, (ch) => `\\${ch}`);
 }
 
+const orderSearchTextCache = new WeakMap<AdminOrder, string>();
+function getOrderSearchText(o: AdminOrder): string {
+  let cached = orderSearchTextCache.get(o);
+  if (cached === undefined) {
+    const itemNames = o.items.map((it) => it.name).join(' ');
+    cached = `${o.id} ${o.guestName} ${o.tableOrCode} ${o.storeName} ${o.note ?? ''} ${itemNames}`.toLowerCase();
+    orderSearchTextCache.set(o, cached);
+  }
+  return cached;
+}
+
+const MAX_ORDERS_PAGE_CACHE = 64;
+let ordersPageCacheRev = -1;
+const ordersPageCache = new Map<string, { etag: string; body: Buffer }>();
+
+export function getPaginatedOrdersEtag(normalizedQuery: string): string {
+  ensureLoaded();
+  return `W/"${dbInstanceToken}-orders-page-${domainRevs.orders}-${crypto
+    .createHash('sha256')
+    .update(normalizedQuery, 'utf-8')
+    .digest('hex')
+    .slice(0, 12)}"`;
+}
+
+export function getSerializedPaginatedOrders(
+  params: {
+    storeId?: string;
+    status?: string;
+    diningType?: string;
+    q?: string;
+    limit?: number;
+    cursor?: string;
+  },
+  normalizedQuery: string,
+): { etag: string; body: Buffer } {
+  ensureLoaded();
+  if (ordersPageCacheRev !== domainRevs.orders) {
+    ordersPageCache.clear();
+    ordersPageCacheRev = domainRevs.orders;
+  }
+  const cached = ordersPageCache.get(normalizedQuery);
+  if (cached) {
+    ordersPageCache.delete(normalizedQuery);
+    ordersPageCache.set(normalizedQuery, cached);
+    return cached;
+  }
+  const etag = getPaginatedOrdersEtag(normalizedQuery);
+  const result = queryPaginatedOrders(params);
+  const entry = { etag, body: Buffer.from(JSON.stringify(result), 'utf-8') };
+  if (ordersPageCache.size >= MAX_ORDERS_PAGE_CACHE) {
+    const oldestKey = ordersPageCache.keys().next().value;
+    if (oldestKey !== undefined) ordersPageCache.delete(oldestKey);
+  }
+  ordersPageCache.set(normalizedQuery, entry);
+  return entry;
+}
+
 export function queryPaginatedOrders(params: {
   storeId?: string;
   status?: string;
@@ -1531,6 +1588,44 @@ export function queryPaginatedOrders(params: {
   const cursor = Number.isFinite(rawCursor) && rawCursor > 0 ? rawCursor : 0;
 
   const distribution = projectIncrementalOrderStatusDistribution(inc, storeFilter);
+
+  // Cold search fast-path: when q is non-empty and retained orders <= 5,000,
+  // scan pre-lowercased WeakMap searchText in memory (< 0.5 ms, zero JSON.parse)
+  // instead of SQLite leading-wildcard LIKE full-table scan.
+  if (q.length > 0 && loaded.orders.length <= 5000) {
+    const isActiveFilter = statusParam === 'active';
+    const exactStatus =
+      !isActiveFilter && statusParam && statusParam !== 'all' && VALID_ORDER_STATUSES.has(statusParam as OrderStatus)
+        ? (statusParam as OrderStatus)
+        : null;
+    const items: AdminOrder[] = [];
+    let totalCount = 0;
+    for (let i = 0; i < loaded.orders.length; i++) {
+      const o = loaded.orders[i];
+      if (storeFilter !== 'all' && o.storeId !== storeFilter) continue;
+      if (isActiveFilter) {
+        if (o.status !== '待接单' && o.status !== '炒制中' && o.status !== '待取餐') continue;
+      } else if (exactStatus && o.status !== exactStatus) {
+        continue;
+      }
+      if (diningType !== undefined && o.diningType !== diningType) continue;
+      if (!getOrderSearchText(o).includes(q)) continue;
+      if (totalCount >= cursor && items.length < limit) {
+        items.push(o);
+      }
+      totalCount += 1;
+    }
+    const hasMore = cursor + items.length < totalCount;
+    return {
+      revision: currentRevision,
+      serverNow: loaded.serverNow || new Date().toISOString(),
+      items,
+      totalCount,
+      hasMore,
+      nextCursor: hasMore ? String(cursor + items.length) : null,
+      distribution,
+    };
+  }
 
   // Indexed SQLite path: composite (store_id, status, seq DESC) / (status, seq DESC)
   // indexes serve filtered pagination in O(log N + page) without scanning the

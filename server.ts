@@ -40,9 +40,11 @@ import {
   getDbIncrementalState,
   getDbRevision,
   getOverviewViewEtag,
+  getPaginatedOrdersEtag,
   getReadEndpointEtag,
   getSerializedBootstrapAsync,
   getSerializedOverviewViewAsync,
+  getSerializedPaginatedOrders,
   getSerializedReadEndpointAsync,
   getSsrShellHtml,
   getSerializedThinBootstrapAsync,
@@ -2717,8 +2719,6 @@ async function startServer() {
         );
         if (isPaginated) {
           const rawLimit = ordersParams.get('limit');
-          // ETag/revision checked BEFORE any DB query so a 304 never touches SQLite
-          const { token, revision } = getDbEtagState();
           const normalizedQuery = [
             ordersParams.get('storeId') ?? '',
             ordersParams.get('status') ?? '',
@@ -2727,28 +2727,28 @@ async function startServer() {
             rawLimit ?? '',
             ordersParams.get('cursor') ?? '',
           ].join('|');
-          const pageEtag = `W/"${token}-orders-page-${revision}-${crypto
-            .createHash('sha256')
-            .update(normalizedQuery, 'utf-8')
-            .digest('hex')
-            .slice(0, 12)}"`;
+          // ETag/domainRev checked BEFORE any DB query so a 304 never touches SQLite
+          const pageEtag = getPaginatedOrdersEtag(normalizedQuery);
           if (matchesIfNoneMatch(req.headers['if-none-match'], pageEtag)) {
             sendNotModified304(res, pageEtag, 'no-cache', 'Accept-Encoding');
             return true;
           }
-          const result = queryPaginatedOrders({
-            storeId: ordersParams.get('storeId') ?? undefined,
-            status: ordersParams.get('status') ?? undefined,
-            diningType: ordersParams.get('diningType') ?? undefined,
-            q: ordersParams.get('q') ?? undefined,
-            limit: rawLimit === null ? undefined : Number(rawLimit),
-            cursor: ordersParams.get('cursor') ?? undefined,
-          });
+          const cachedPage = getSerializedPaginatedOrders(
+            {
+              storeId: ordersParams.get('storeId') ?? undefined,
+              status: ordersParams.get('status') ?? undefined,
+              diningType: ordersParams.get('diningType') ?? undefined,
+              q: ordersParams.get('q') ?? undefined,
+              limit: rawLimit === null ? undefined : Number(rawLimit),
+              cursor: ordersParams.get('cursor') ?? undefined,
+            },
+            normalizedQuery,
+          );
           sendRawFastResponse(req, res, {
             contentType: 'application/json; charset=utf-8',
-            body: Buffer.from(JSON.stringify(result), 'utf-8'),
+            body: cachedPage.body,
             encoding: 'identity',
-            etag: pageEtag,
+            etag: cachedPage.etag,
             cacheControl: 'no-cache',
             isHead,
           });

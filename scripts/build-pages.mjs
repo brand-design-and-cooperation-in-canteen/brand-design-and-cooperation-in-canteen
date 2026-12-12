@@ -251,13 +251,38 @@ async function buildAdminDemo() {
     env: {
       VITE_STATIC_DEMO: 'true',
       VITE_BASE_PATH: adminBase,
-      VITE_ASSET_BASE: `${BASE_PREFIX}/`,
+      VITE_ASSET_BASE: `${BASE_PREFIX}/assets/`,
     },
   });
 
   const deadDir = path.join(PAGES_DIST, 'admin', 'assets-webp');
   if (fs.existsSync(deadDir)) {
     fs.rmSync(deadDir, { recursive: true, force: true });
+  }
+
+  // Validate that every shared /assets/<file> referenced by Admin JS bundles exists in pages-dist/assets/
+  const adminAssetsDir = path.join(PAGES_DIST, 'admin', 'assets');
+  if (fs.existsSync(adminAssetsDir)) {
+    const missingAdminAssets = [];
+    const prefix = `${BASE_PREFIX}/assets/`;
+    const escapedPrefix = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(`(?:"|')(${escapedPrefix}[^"'\\s?]+)(?:\\?[^"'\\s]*)?(?:"|')`, 'g');
+    for (const entry of fs.readdirSync(adminAssetsDir, { withFileTypes: true })) {
+      if (!entry.isFile() || !entry.name.endsWith('.js')) continue;
+      const content = fs.readFileSync(path.join(adminAssetsDir, entry.name), 'utf8');
+      let m;
+      while ((m = re.exec(content)) !== null) {
+        const rel = m[1].slice(prefix.length);
+        if (!rel || rel.endsWith('/')) continue;
+        if (!fs.existsSync(path.join(SHARED_ASSETS_DIST, rel))) {
+          missingAdminAssets.push(`${entry.name} -> ${rel}`);
+        }
+      }
+    }
+    if (missingAdminAssets.length > 0) {
+      throw new Error(`[build-pages] Admin JS references missing shared assets:\n  ${missingAdminAssets.slice(0, 12).join('\n  ')}`);
+    }
+    console.log('[build-pages] Admin JS shared-asset validation passed.');
   }
   console.log('[build-pages] Admin Console static demo assembled -> pages-dist/admin/');
 }

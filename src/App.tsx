@@ -1973,7 +1973,7 @@ export function App() {
               className="flex items-center shrink-0 group py-1"
             >
               <img
-                src={resolveAssetUrl('/assets/heshiliu-gold-horizontal.png')}
+                src={resolveAssetUrl('/assets/heshiliu-gold-horizontal.webp')}
                 alt="何世榴"
                 width={699}
                 height={208}
