@@ -229,6 +229,18 @@
   }
 
   ui.Dish.onchange = () => selectDish(dishes[ui.Dish.value]);
+  $("#promoAd").onclick = () => {
+    const plan = snapshot();
+    if (!plan.title || !plan.store || !plan.action) {
+      ui.Status.textContent = "请先填写片名、门店和片尾邀请";
+      return;
+    }
+    if (!frame) {
+      ui.Status.textContent = "请先选封面照片或取剪辑台当前帧";
+      return;
+    }
+    window.YH.studio.applyPromotion(plan, frame);
+  };
   ui.Channel.onchange = () => {
     $("#renderRatio").value = snapshot().ratio;
     refresh();

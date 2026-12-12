@@ -123,6 +123,7 @@
   }
   play.onclick = () => {
     if (timer) return pause();
+    window.YH.studio.stop();
     if (elapsed >= total()) seek(0);
     play.textContent = "暂停提词";
     lastTick = performance.now();
@@ -223,6 +224,6 @@
     speed.value = "1";
     refresh();
   }
-  window.YH.founder = {reset};
+  window.YH.founder = {reset, pause};
   reset();
 })();

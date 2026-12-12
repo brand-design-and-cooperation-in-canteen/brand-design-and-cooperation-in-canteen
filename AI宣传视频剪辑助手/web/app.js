@@ -55,7 +55,7 @@
   function saveLocal() {
     els.saveState.textContent = "保存中…";
     localStorage.setItem("yanhu-project", JSON.stringify({ brief: state.brief, script: state.script }));
-    setTimeout(() => { els.saveState.textContent = "已自动保存"; }, 350);
+    setTimeout(() => { els.saveState.textContent = "已保存剧本"; }, 350);
   }
 
   function remember() {
@@ -927,6 +927,7 @@
     if (!confirm("确定新建项目？当前素材与时间线会被清空。")) return;
     window.YH.promo.reset();
     window.YH.founder.reset();
+    window.YH.studio.reset();
     $("#musicFile").value = "";
     $("#directEdit").checked = false;
     $("#scoreMode").value = "file";
@@ -946,6 +947,7 @@
   $$(".workspace-section").forEach(section => observer.observe(section));
 
   document.addEventListener("keydown", event => {
+    if (event.target.closest?.("#studio")) return;
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z" && state.history.length) {
       event.preventDefault(); const previous = JSON.parse(state.history.pop()); state.timeline = previous.timeline; state.suggestions = previous.suggestions; renderTimeline(); renderSuggestions(); resetProgram(state.timeline.length > 0); toast("已撤销上一步操作");
     }
