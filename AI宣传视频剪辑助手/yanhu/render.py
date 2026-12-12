@@ -281,7 +281,7 @@ def build_command(payload: dict, job_dir: Path) -> tuple[list[str], float]:
                 f"fontsize={font_size}:fontcolor={color}{fade}:borderw={border}:"
                 f"bordercolor=black@0.85:box=1:boxcolor=black@0.25:boxborderw={round(font_size / 3)}:"
                 f"line_spacing={round(font_size / 5)}:x=(w-text_w)/2:y=h-text_h-{margin}:"
-                f"enable='between(t,{start:.2f},{end:.2f})'[caption{index}]"
+                f"enable='gte(t,{start:.6f})*lt(t,{end:.6f})'[caption{index}]"
             )
             label = f"caption{index}"
 

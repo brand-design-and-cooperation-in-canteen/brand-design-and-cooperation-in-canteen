@@ -472,7 +472,7 @@
       updateAnalysisBoard(`${asset.name}：分析第 ${current}/${total} 帧`));
     asset.thumbnail = result.thumbnail;
     asset.analysis = result.analysis;
-    asset.status = "ready"; renderAssets(); updateAnalysisBoard(`${asset.name}：分析完成，推荐 ${segments.length} 个片段`); return asset.analysis;
+    asset.status = "ready"; renderAssets(); updateAnalysisBoard(`${asset.name}：分析完成，推荐 ${asset.analysis.segments.length} 个片段`); return asset.analysis;
   }
 
   async function analyzeAll() {
@@ -611,6 +611,9 @@
       return { id: uid(), assetId: pick.asset.id, name: pick.asset.name, start: pick.start,
         end: index || matched.length ? pick.end : Math.min(pick.end, pick.start + 1.8),
         focus: moment?.focus || "center", locked: false,
+        // 保留匹配时的素材区间；后续裁剪、分割和调序不应重排整份剧本。
+        ...(state.script.storyCues ? { storyMatch: pick.shot
+          ? { name: pick.shot, start: pick.start, end: pick.end } : null } : {}),
         reason: [pick.shot, pick.semanticLabel, `质量 ${pick.score}`].filter(Boolean).join(" · ") };
     });
     state.suggestions = [
@@ -686,7 +689,7 @@
   }
 
   function renderCaptions() {
-    if (state.timeline.some(clip => state.assets.find(asset => asset.id === clip.assetId)?.offlineTranscript)) {
+    if (state.script?.storyCues || state.timeline.some(clip => state.assets.find(asset => asset.id === clip.assetId)?.offlineTranscript)) {
       state.captionsEnabled = true;
       els.captionTrack.innerHTML = window.YH.editor.getSubtitles().map(cue =>
         `<div class="caption-segment">${esc(cue.text)}</div>`).join("");
@@ -750,6 +753,9 @@
 
   function currentSubtitle(time) {
     if (!state.captionsEnabled || !state.timeline.length) return "";
+    if (state.script?.storyCues) {
+      return window.YH.editor.getSubtitles().find(cue => cue.start <= time && time < cue.end)?.text || "";
+    }
     const location = locateGlobal(time), clip = location && state.timeline[location.index], asset = clip && state.assets.find(item => item.id === clip.assetId);
     if (asset?.offlineTranscript) {
       const t = clip.start + location.offset;
@@ -759,9 +765,6 @@
     if (asset?.semantic?.transcript?.segments?.length) {
       const sourceTime = clip.start + location.offset, segment = asset.semantic.transcript.segments.find(item => sourceTime >= Number(item.start) && sourceTime <= Number(item.end));
       if (segment?.text) return segment.text;
-    }
-    if (state.script.storyCues) {
-      return window.YH.editor.getScriptSubtitles(totalDuration()).find(cue => time >= cue.start && time < cue.end)?.text || "";
     }
     const ratio = time / Math.max(totalDuration(), 1);
     const brand = window.YH?.brand?.brand || {};
@@ -955,7 +958,8 @@
       const cues = [];
       for (const clip of state.timeline) {
         const asset = state.assets.find(item => item.id === clip.assetId);
-        const transcript = asset?.offlineTranscript || asset?.semantic?.transcript;
+        const semantic = asset?.semantic?.transcript;
+        const transcript = asset?.offlineTranscript || (semantic?.segments?.length ? semantic : null);
         const sourceStart = transcript ? clip.start : offset;
         const sourceEnd = sourceStart + clipDuration(clip);
         for (const cue of transcript?.segments || scripted) {
@@ -972,6 +976,27 @@
     getScriptSubtitles(total) {
       if (!state.script) return [];
       if (state.script.storyCues) {
+        // 纯手工时间线沿用整稿配时。智能成片即使零匹配也不能借用缺失场次。
+        if (state.timeline.some(clip => "storyMatch" in clip)) {
+          const cues = [];
+          let offset = 0;
+          for (const clip of state.timeline) {
+            const match = clip.storyMatch;
+            const shot = match && state.script.shots.find(item => item.name === match.name);
+            if (shot && shot.duration > 0) {
+              const scale = (match.end - match.start) / shot.duration;
+              const project = t => offset + clamp(match.start + (t - shot.start) * scale - clip.start, 0, clipDuration(clip));
+              for (const cue of state.script.storyCues) {
+                if (cue.start < shot.start || cue.start >= shot.start + shot.duration) continue;
+                const start = project(cue.start);
+                const end = project(Math.min(cue.end, shot.start + shot.duration));
+                if (end > start) cues.push({ start, end, text: cue.text });
+              }
+            }
+            offset += clipDuration(clip);
+          }
+          return cues;
+        }
         const scale = total / Number(state.brief.duration);
         return state.script.storyCues.map(cue => ({...cue, start: cue.start * scale, end: cue.end * scale}));
       }
