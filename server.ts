@@ -13,17 +13,16 @@ import {
   batchUrgeCookingOrders,
   buildRestockOrderRecord,
   canTransitionOrderStatus,
-  computeAiStockingPlan,
   DEFAULT_OVERLOAD_THRESHOLD_PCT,
   deriveThemeSpec,
   estimateOrderCriticalPathMinutes,
   generateSignageFromSpeech,
+  projectIncrementalAiStockingPlan,
   restoreDishAvailabilityBatch,
   validateBrandThemeWcag,
 } from './src/lib/adminLogic.ts';
 import {
   addYuanExact,
-  BoundedIdempotencyStore,
   fromCents,
   normalizeIdempotencyKey,
   sumOrderItemsExact,
@@ -38,11 +37,14 @@ import {
   getBootstrapInlineScript,
   getDb,
   getDbEtagState,
+  getDbIncrementalState,
   getDbRevision,
   getOverviewViewEtag,
+  getPaginatedOrdersEtag,
   getReadEndpointEtag,
   getSerializedBootstrapAsync,
   getSerializedOverviewViewAsync,
+  getSerializedPaginatedOrders,
   getSerializedReadEndpointAsync,
   getSsrShellHtml,
   getSerializedThinBootstrapAsync,
@@ -87,7 +89,8 @@ const PORT = Number(process.env.PORT || 3000);
 const IS_PROD = process.env.NODE_ENV === 'production';
 
 // All-day bounded collection limits to prevent unbounded memory/disk growth over 24/7 operation
-const MAX_ORDERS_RETAINED = 2000;
+// NOTE: orders are no longer capped (SQLite retains 50,000+ history orders with
+// indexed O(log N) pagination); only the small satellite collections stay bounded.
 const MAX_SIGNAGE_BOARDS = 80;
 const MAX_MEMBER_LOGS = 100;
 const MAX_STAFF_DISPATCHES = 50;
@@ -242,16 +245,46 @@ function safeResolveUnderDir(baseDir: string, relPosix: string): string | null {
 }
 
 const MAX_NEGATIVE_STATIC_CACHE = 512;
+const MAX_PUBLIC_ASSET_CACHE_BYTES = 16 * 1024 * 1024;
 
 function createPublicAssetLoader(rootDir: string) {
   const cache = new Map<string, PreloadedPublicAsset>();
   const negativeCache = new Set<string>();
   const publicAssetsDir = path.resolve(rootDir, 'public', 'assets');
   const publicWebpDir = path.resolve(rootDir, 'public', 'assets-webp');
+  let cacheBytes = 0;
+
+  function entryBytes(entry: PreloadedPublicAsset): number {
+    return entry.raw.byteLength + (entry.webp ? entry.webp.byteLength : 0);
+  }
+
+  function setCacheEntry(pathname: string, entry: PreloadedPublicAsset): void {
+    const bytes = entryBytes(entry);
+    if (bytes > MAX_PUBLIC_ASSET_CACHE_BYTES) return; // oversized: serve uncached
+    const existing = cache.get(pathname);
+    if (existing) {
+      cacheBytes -= entryBytes(existing);
+      cache.delete(pathname);
+    }
+    cache.set(pathname, entry);
+    cacheBytes += bytes;
+    while (cacheBytes > MAX_PUBLIC_ASSET_CACHE_BYTES && cache.size > 1) {
+      const oldestKey = cache.keys().next().value;
+      if (oldestKey === undefined || oldestKey === pathname) break;
+      const oldest = cache.get(oldestKey);
+      if (oldest) cacheBytes -= entryBytes(oldest);
+      cache.delete(oldestKey);
+    }
+  }
 
   return function getOrLoadPublicAsset(pathname: string): PreloadedPublicAsset | null {
     const cached = cache.get(pathname);
-    if (cached) return cached;
+    if (cached) {
+      // LRU refresh
+      cache.delete(pathname);
+      cache.set(pathname, cached);
+      return cached;
+    }
     if (negativeCache.has(pathname)) return null;
     if (!pathname.startsWith('/assets/')) return null;
 
@@ -288,7 +321,7 @@ function createPublicAssetLoader(rootDir: string) {
                 webp: null,
                 webpEtag: null,
               };
-              cache.set(pathname, entry);
+              setCacheEntry(pathname, entry);
               return entry;
             }
           } catch {
@@ -328,7 +361,7 @@ function createPublicAssetLoader(rootDir: string) {
       webp,
       webpEtag,
     };
-    cache.set(pathname, entry);
+    setCacheEntry(pathname, entry);
     return entry;
   };
 }
@@ -522,75 +555,21 @@ function sendRawFastResponse(
   res.end(opts.isHead ? undefined : opts.body);
 }
 
-function isActiveOrderStatus(status: OrderStatus): boolean {
-  return status === '待接单' || status === '炒制中' || status === '待取餐';
-}
-
 /**
- * Keeps active/pending kitchen orders intact while bounding total retained orders across long shifts.
+ * Prepends one new order. History is retained unbounded in SQLite
+ * (indexed pagination), so nothing is ever evicted here.
  */
-function capOrdersList(orders: AdminOrder[]): { orders: AdminOrder[]; evictedOrderIds: string[] } {
-  if (orders.length <= MAX_ORDERS_RETAINED) return { orders, evictedOrderIds: [] };
-  const active: AdminOrder[] = [];
-  const terminal: AdminOrder[] = [];
-  for (const o of orders) {
-    if (isActiveOrderStatus(o.status)) {
-      active.push(o);
-    } else {
-      terminal.push(o);
-    }
-  }
-  const allowedTerminal = Math.max(0, MAX_ORDERS_RETAINED - active.length);
-  const evictedOrderIds = terminal.slice(allowedTerminal).map((o) => o.id);
-  return { orders: [...active, ...terminal.slice(0, allowedTerminal)], evictedOrderIds };
-}
-
-/**
- * Single-allocation O(1)-eviction fast path for prepending one new order to a capped list.
- * Scans backward from the tail to evict the oldest terminal order (typically index 1999)
- * without allocating 4 intermediate arrays on every POST /api/v1/orders.
- */
-function prependOrderCapped(
+function prependOrder(
   orders: readonly AdminOrder[],
   newOrder: AdminOrder,
 ): { orders: AdminOrder[]; evictedOrderIds: string[] } {
   const len = orders.length;
-  if (len < MAX_ORDERS_RETAINED) {
-    const next = new Array<AdminOrder>(len + 1);
-    next[0] = newOrder;
-    for (let i = 0; i < len; i++) {
-      next[i + 1] = orders[i];
-    }
-    return { orders: next, evictedOrderIds: [] };
+  const next = new Array<AdminOrder>(len + 1);
+  next[0] = newOrder;
+  for (let i = 0; i < len; i++) {
+    next[i + 1] = orders[i];
   }
-  if (len === MAX_ORDERS_RETAINED) {
-    let evictIdx = -1;
-    for (let i = len - 1; i >= 0; i--) {
-      if (!isActiveOrderStatus(orders[i].status)) {
-        evictIdx = i;
-        break;
-      }
-    }
-    if (evictIdx !== -1) {
-      const evictedId = orders[evictIdx].id;
-      const next = new Array<AdminOrder>(len);
-      next[0] = newOrder;
-      for (let i = 0; i < evictIdx; i++) {
-        next[i + 1] = orders[i];
-      }
-      for (let i = evictIdx + 1; i < len; i++) {
-        next[i] = orders[i];
-      }
-      return { orders: next, evictedOrderIds: [evictedId] };
-    }
-    const next = new Array<AdminOrder>(len + 1);
-    next[0] = newOrder;
-    for (let i = 0; i < len; i++) {
-      next[i + 1] = orders[i];
-    }
-    return { orders: next, evictedOrderIds: [] };
-  }
-  return capOrdersList([newOrder, ...orders]);
+  return { orders: next, evictedOrderIds: [] };
 }
 
 // --- Phase 1 Zero-Copy Coalesced SSE Hub Helpers ---
@@ -948,6 +927,16 @@ function sendJsonFast(
 ): void {
   if (res.writableEnded || res.destroyed) return;
   const body = Buffer.from(JSON.stringify(payload), 'utf-8');
+  sendBufferFast(res, status, body, extraHeaders);
+}
+
+function sendBufferFast(
+  res: http.ServerResponse,
+  status: number,
+  body: Buffer,
+  extraHeaders?: Record<string, string>,
+): void {
+  if (res.writableEnded || res.destroyed) return;
   const headers: Record<string, string | number> = {
     'Content-Type': 'application/json; charset=utf-8',
     'Content-Length': body.byteLength,
@@ -959,6 +948,63 @@ function sendJsonFast(
   }
   res.writeHead(status, headers);
   res.end(body);
+}
+
+/**
+ * Idempotency replay store holding PRE-ENCODED response Buffers (encoded once
+ * at store time, replayed byte-for-byte with zero re-stringification), with
+ * per-entry and total byte ceilings so replay memory stays bounded.
+ */
+const IDEMPOTENCY_MAX_ENTRIES = 2000;
+const IDEMPOTENCY_MAX_ENTRY_BYTES = 256 * 1024;
+const IDEMPOTENCY_MAX_TOTAL_BYTES = 16 * 1024 * 1024;
+const IDEMPOTENCY_TTL_MS = 10 * 60_000;
+
+interface BufferedIdempotentResponse {
+  status: number;
+  body: Buffer;
+  expiresAt: number;
+}
+
+class BufferIdempotencyStore {
+  private readonly map = new Map<string, BufferedIdempotentResponse>();
+  private totalBytes = 0;
+
+  get(key: string, nowMs = Date.now()): BufferedIdempotentResponse | null {
+    const hit = this.map.get(key);
+    if (!hit) return null;
+    if (hit.expiresAt <= nowMs) {
+      this.map.delete(key);
+      this.totalBytes -= hit.body.byteLength;
+      return null;
+    }
+    this.map.delete(key);
+    this.map.set(key, hit);
+    return hit;
+  }
+
+  set(key: string, status: number, payload: unknown, nowMs = Date.now()): void {
+    const body = Buffer.isBuffer(payload) ? payload : Buffer.from(JSON.stringify(payload), 'utf-8');
+    if (body.byteLength > IDEMPOTENCY_MAX_ENTRY_BYTES) return;
+    const existing = this.map.get(key);
+    if (existing) {
+      this.map.delete(key);
+      this.totalBytes -= existing.body.byteLength;
+    }
+    while (
+      this.map.size >= IDEMPOTENCY_MAX_ENTRIES ||
+      this.totalBytes + body.byteLength > IDEMPOTENCY_MAX_TOTAL_BYTES
+    ) {
+      const oldestKey = this.map.keys().next().value;
+      if (oldestKey === undefined) break;
+      const oldest = this.map.get(oldestKey);
+      if (oldest) this.totalBytes -= oldest.body.byteLength;
+      this.map.delete(oldestKey);
+    }
+    if (this.totalBytes + body.byteLength > IDEMPOTENCY_MAX_TOTAL_BYTES) return;
+    this.map.set(key, { status, body, expiresAt: nowMs + IDEMPOTENCY_TTL_MS });
+    this.totalBytes += body.byteLength;
+  }
 }
 
 type FastJsonReadResult =
@@ -1065,7 +1111,7 @@ async function startServer() {
     : path.resolve(__dirname, 'dist');
   const distStaticLoader = IS_PROD ? createDistStaticLoader(distDir) : null;
 
-  const idempotencyStore = new BoundedIdempotencyStore(2000, 10 * 60_000);
+  const idempotencyStore = new BufferIdempotencyStore();
 
   const app = express();
   app.disable('x-powered-by');
@@ -1110,7 +1156,9 @@ async function startServer() {
         const cached = idempotencyStore.get(scopedKey);
         if (cached) {
           res.setHeader('X-Idempotent-Replay', 'true');
-          res.status(cached.status).json(cached.body);
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          res.status(cached.status);
+          res.end(cached.body);
           return;
         }
         const origJson = res.json.bind(res);
@@ -1216,6 +1264,9 @@ async function startServer() {
   }
 
   function flushPendingSseBatch(): void {
+    // SSE frames are serialized with JSON.stringify only here, at flush time:
+    // coalesced batches keep event objects while merging, so bursts never pay
+    // per-event stringification for frames that get merged away.
     if (sseFlushTimer !== null) {
       clearTimeout(sseFlushTimer);
       sseFlushTimer = null;
@@ -1494,11 +1545,11 @@ async function startServer() {
         ? (rawScope as StoreId | 'all')
         : 'all';
 
-    const plan = computeAiStockingPlan(
+    // Incremental projection from the shared analytics state (no full order scan)
+    const plan = projectIncrementalAiStockingPlan(
+      getDbIncrementalState(),
       db.stores,
       db.dishes,
-      db.orders,
-      db.yesterdayOrders ?? [],
       scope,
     );
     if (plan.storePlans.length === 0 || plan.totalRestockPortions <= 0) {
@@ -1793,7 +1844,7 @@ async function startServer() {
     };
     draftOrder.prepMinutes = estimateOrderCriticalPathMinutes(draftOrder, db.dishes);
 
-    const { orders: nextOrders, evictedOrderIds } = prependOrderCapped(db.orders, draftOrder);
+    const { orders: nextOrders, evictedOrderIds } = prependOrder(db.orders, draftOrder);
     for (let i = 0; i < evictedOrderIds.length; i++) {
       knownOrderIds.delete(evictedOrderIds[i]);
     }
@@ -2511,7 +2562,7 @@ async function startServer() {
         if (scopedKey) {
           const cached = idempotencyStore.get(scopedKey);
           if (cached) {
-            sendJsonFast(res, cached.status, cached.body, { 'X-Idempotent-Replay': 'true' });
+            sendBufferFast(res, cached.status, cached.body, { 'X-Idempotent-Replay': 'true' });
             return;
           }
         }
@@ -2596,13 +2647,19 @@ async function startServer() {
         const rawThreshold = Number(params?.get('threshold') ?? DEFAULT_OVERLOAD_THRESHOLD_PCT);
         const threshold = Number.isFinite(rawThreshold) ? rawThreshold : DEFAULT_OVERLOAD_THRESHOLD_PCT;
         const metric: 'portions' | 'orders' = params?.get('metric') === 'orders' ? 'orders' : 'portions';
-        const earlyEtag = getOverviewViewEtag(storeFilter, threshold, metric);
+        // `?includeDishTrends=0` drops dishSalesTrends ({}), saving ~17 KB; absent = full bundle
+        const includeDishTrends = params?.get('includeDishTrends') !== '0';
+        const overviewNowMs = Date.now();
+        const earlyEtag = getOverviewViewEtag(storeFilter, threshold, metric, includeDishTrends, overviewNowMs);
         if (matchesIfNoneMatch(req.headers['if-none-match'], earlyEtag)) {
           sendNotModified304(res, earlyEtag, 'no-cache', 'Accept-Encoding');
           return true;
         }
         const enc = negotiateAcceptEncoding(req.headers['accept-encoding']);
-        void getSerializedOverviewViewAsync(storeFilter, threshold, enc, metric)
+        void getSerializedOverviewViewAsync(storeFilter, threshold, enc, metric, {
+          includeDishTrends,
+          nowMs: overviewNowMs,
+        })
           .then((payload) => {
             if (res.writableEnded || res.destroyed) return;
             sendRawFastResponse(req, res, {
@@ -2662,15 +2719,6 @@ async function startServer() {
         );
         if (isPaginated) {
           const rawLimit = ordersParams.get('limit');
-          const result = queryPaginatedOrders({
-            storeId: ordersParams.get('storeId') ?? undefined,
-            status: ordersParams.get('status') ?? undefined,
-            diningType: ordersParams.get('diningType') ?? undefined,
-            q: ordersParams.get('q') ?? undefined,
-            limit: rawLimit === null ? undefined : Number(rawLimit),
-            cursor: ordersParams.get('cursor') ?? undefined,
-          });
-          const { token, revision } = getDbEtagState();
           const normalizedQuery = [
             ordersParams.get('storeId') ?? '',
             ordersParams.get('status') ?? '',
@@ -2679,20 +2727,28 @@ async function startServer() {
             rawLimit ?? '',
             ordersParams.get('cursor') ?? '',
           ].join('|');
-          const pageEtag = `W/"${token}-orders-page-${revision}-${crypto
-            .createHash('sha256')
-            .update(normalizedQuery, 'utf-8')
-            .digest('hex')
-            .slice(0, 12)}"`;
+          // ETag/domainRev checked BEFORE any DB query so a 304 never touches SQLite
+          const pageEtag = getPaginatedOrdersEtag(normalizedQuery);
           if (matchesIfNoneMatch(req.headers['if-none-match'], pageEtag)) {
             sendNotModified304(res, pageEtag, 'no-cache', 'Accept-Encoding');
             return true;
           }
+          const cachedPage = getSerializedPaginatedOrders(
+            {
+              storeId: ordersParams.get('storeId') ?? undefined,
+              status: ordersParams.get('status') ?? undefined,
+              diningType: ordersParams.get('diningType') ?? undefined,
+              q: ordersParams.get('q') ?? undefined,
+              limit: rawLimit === null ? undefined : Number(rawLimit),
+              cursor: ordersParams.get('cursor') ?? undefined,
+            },
+            normalizedQuery,
+          );
           sendRawFastResponse(req, res, {
             contentType: 'application/json; charset=utf-8',
-            body: Buffer.from(JSON.stringify(result), 'utf-8'),
+            body: cachedPage.body,
             encoding: 'identity',
-            etag: pageEtag,
+            etag: cachedPage.etag,
             cacheControl: 'no-cache',
             isHead,
           });

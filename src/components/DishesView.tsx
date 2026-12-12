@@ -78,14 +78,14 @@ const SIDEBAR_CATEGORIES: {
 ];
 
 const PHOTO_PRESETS = [
-  { label: '鲜锅兔', path: '/assets/dishes/hsl-63.jpg' },
-  { label: '开水白菜', path: '/assets/dishes/hsl-01.jpg' },
-  { label: '脆皮乳鸽', path: '/assets/dishes/hsl-02.jpg' },
+  { label: '鲜锅兔', path: '/assets/dishes/hsl-63.webp' },
+  { label: '开水白菜', path: '/assets/dishes/hsl-01.webp' },
+  { label: '脆皮乳鸽', path: '/assets/dishes/hsl-02.webp' },
   { label: '宫保大虾球（新棚拍）', path: '/assets/dishes-studio/kung-pao-prawn-balls.webp' },
   { label: '香辣酥炒龙虾（新棚拍）', path: '/assets/dishes-studio/spicy-crispy-stir-fried-lobster.webp' },
   { label: '仔姜鲜椒牛肉丝（新棚拍）', path: '/assets/dishes-studio/ginger-chili-shredded-beef.webp' },
   { label: '招牌红烧肉（新棚拍）', path: '/assets/dishes-studio/braised-pork-belly-clean.webp' },
-  { label: '松茸鸡汤', path: '/assets/dishes/hsl-25.jpg' },
+  { label: '松茸鸡汤', path: '/assets/dishes/hsl-25.webp' },
 ];
 
 function formatDishUpdatedAt(raw: string): string {
@@ -98,13 +98,14 @@ function formatDishUpdatedAt(raw: string): string {
 
 const SPICY_SEAL_STYLE: Record<AdminDish['spicyLevel'], string> = {
   清鲜不辣: 'bg-[#EEF6F1] text-[#24664A] border border-jade/25',
-  微辛提鲜: 'bg-[#FBF4E4] text-[#8E6524] border border-gold/35',
-  盐帮鲜辣: 'bg-[#FEF3E6] text-[#A84D0C] border border-gold-deep/35',
-  自贡烈焰: 'bg-[#FDF0EE] text-vermilion-deep border border-vermilion/40',
+  微辛提鲜: 'bg-[#FBF4E4] text-[#8E6524] border border-gold/25',
+  盐帮鲜辣: 'bg-[#FEF3E6] text-[#A84D0C] border border-gold-deep/25',
+  自贡烈焰: 'bg-[#FDF0EE] text-vermilion-deep border border-vermilion/50',
 };
 
 const SPARKLINE_POS_GRAD_ID = 'hsl-spark-grad-pos';
 const SPARKLINE_NEG_GRAD_ID = 'hsl-spark-grad-neg';
+const EMPTY_SPARKLINE_VALUES: number[] = [0, 0, 0, 0, 0, 0];
 
 const Sparkline: React.FC<{
   values: number[];
@@ -481,13 +482,13 @@ export const DishesView: React.FC<DishesViewProps> = React.memo(({
       {/* Top Store Filter & Culinary Toolbar */}
       <div className="yb-card-elevated yb-paper-sheen relative px-4 py-3.5 overflow-hidden">
         <img
-          src={resolveAssetUrl('/assets/patterns/pomegranate-line.png')}
+          src={resolveAssetUrl('/assets/patterns/pomegranate-line.webp')}
           alt=""
           className="pointer-events-none select-none absolute -right-6 -top-8 w-40 opacity-[0.06] mix-blend-multiply"
         />
         <div className="flex flex-wrap items-center justify-between gap-2 relative z-10">
           <div className="flex items-center gap-2">
-            <div className="flex items-center gap-1 p-1 bg-xuan-sand/90 border border-xuan-hairline rounded-full shadow-[inset_0_1px_2px_rgba(26,23,21,0.06)]">
+            <div className="flex items-center gap-1 p-1 bg-xuan-sand/80 border border-xuan-hairline rounded-full shadow-[inset_0_1px_2px_rgba(26,23,21,0.06)]">
               {(
                 [
                   { id: 'all', label: '全部' },
@@ -515,7 +516,7 @@ export const DishesView: React.FC<DishesViewProps> = React.memo(({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-1.5 h-9 px-3 rounded-full bg-xuan-paper border border-xuan-hairline shadow-[inset_0_1px_2px_rgba(26,23,21,0.04)] focus-within:border-gold focus-within:ring-2 focus-within:ring-gold/20 transition flex-1 sm:flex-none sm:w-52">
+            <div className="flex items-center gap-1.5 h-9 px-3 rounded-full bg-xuan-paper border border-xuan-hairline shadow-[inset_0_1px_2px_rgba(26,23,21,0.04)] focus-within:border-gold focus-within:ring-2 focus-within:ring-gold/25 transition flex-1 sm:flex-none sm:w-52">
               <Search className="w-3.5 h-3.5 text-ink-faint shrink-0" />
               <input
                 type="search"
@@ -558,7 +559,7 @@ export const DishesView: React.FC<DishesViewProps> = React.memo(({
       {/* Main 3-Zone Culinary Catalog: Concave Sidebar + Gallery Dish Cards + Editorial Inspector */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         <section className="lg:col-span-8 flex rounded-[14px] border border-xuan-border bg-xuan shadow-[var(--shadow-xuan-md)] overflow-hidden min-h-[560px] max-h-[740px]">
-          <aside className="yb-sidebar shrink-0 flex flex-col border-r border-xuan-border/70">
+          <aside className="yb-sidebar shrink-0 flex flex-col border-r border-xuan-border/80">
             <div className="flex-1 py-3.5 overflow-y-auto">
               <div
                 className="relative flex flex-col gap-1.5"
@@ -593,15 +594,6 @@ export const DishesView: React.FC<DishesViewProps> = React.memo(({
                     </button>
                   );
                 })}
-                {filteredDishes.length > visibleLimit && (
-                  <button
-                    type="button"
-                    onClick={() => setVisibleLimit((n) => n + 20)}
-                    className="w-full py-2.5 text-xs font-serif-sc font-bold text-ink-variant hover:text-ink bg-xuan-paper border border-xuan-hairline rounded-[10px] transition-colors"
-                  >
-                    加载更多菜品（剩余 {filteredDishes.length - visibleLimit} 道）
-                  </button>
-                )}
               </div>
             </div>
           </aside>
@@ -629,7 +621,7 @@ export const DishesView: React.FC<DishesViewProps> = React.memo(({
                 <span className="hidden sm:inline font-serif-sc font-bold text-ink-variant">
                   今日销量趋势
                 </span>
-                <span className="font-mono-num tabular-nums px-2 py-0.5 rounded-full bg-xuan-sand/85 text-ink-soft">
+                <span className="font-mono-num tabular-nums px-2 py-0.5 rounded-full bg-xuan-sand/80 text-ink-soft">
                   共 {filteredDishes.length} 道
                 </span>
               </div>
@@ -674,7 +666,7 @@ export const DishesView: React.FC<DishesViewProps> = React.memo(({
               <div
                 role="region"
                 aria-label="批量操作栏"
-                className="yb-frost-light sticky top-0 z-20 mb-3 px-3.5 py-2.5 rounded-[12px] border-gold/45 flex flex-wrap items-center justify-between gap-2"
+                className="yb-frost-light sticky top-0 z-20 mb-3 px-3.5 py-2.5 rounded-[12px] border-gold/50 flex flex-wrap items-center justify-between gap-2"
               >
                 <div className="flex items-center gap-2 text-xs text-ink-strong">
                   <span className="font-serif-sc font-bold">
@@ -729,7 +721,7 @@ export const DishesView: React.FC<DishesViewProps> = React.memo(({
                         type="button"
                         disabled={batchBusy}
                         onClick={() => handleBatchAction(true)}
-                        className="craft-press h-7 px-3 rounded-full text-xs font-serif-sc font-bold bg-jade-soft text-jade-deep border border-jade/40 hover:bg-[#D8EDE1] disabled:opacity-60 whitespace-nowrap transition"
+                        className="craft-press h-7 px-3 rounded-full text-xs font-serif-sc font-bold bg-jade-soft text-jade-deep border border-jade/50 hover:bg-[#D8EDE1] disabled:opacity-60 whitespace-nowrap transition"
                       >
                         批量恢复
                       </button>
@@ -777,7 +769,7 @@ export const DishesView: React.FC<DishesViewProps> = React.memo(({
                     todayTotal: 0,
                     crossStoreTotal: 0,
                     showCrossStore: false,
-                    hourlySeries: [0, 0, 0, 0, 0, 0],
+                    hourlySeries: EMPTY_SPARKLINE_VALUES,
                     deltaPct: 0,
                   };
                   const trendPositive = trend.deltaPct >= 0;
@@ -786,12 +778,12 @@ export const DishesView: React.FC<DishesViewProps> = React.memo(({
                   return (
                     <div
                       key={dish.id}
-                      className={`yb-list-item-contain yb-list-row-opt yb-card-interactive group p-3 rounded-[12px] border flex flex-wrap sm:flex-nowrap gap-3 items-center relative overflow-hidden ${
+                      className={`yb-list-item-contain yb-card-interactive group p-3 rounded-[12px] border flex flex-wrap sm:flex-nowrap gap-3 items-center relative overflow-hidden ${
                         isChecked
-                          ? 'bg-[#FDF6F4] border-vermilion/55 ring-1 ring-vermilion/20 shadow-xs'
+                          ? 'bg-vermilion-soft border-vermilion/50 ring-1 ring-vermilion/25 shadow-xs'
                           : isSelected
-                            ? 'bg-gradient-to-r from-[#FDFCF9] to-[#FBF5E8] border-gold ring-1 ring-gold/30 shadow-[0_8px_20px_-12px_rgba(43,31,25,0.22)]'
-                            : 'bg-xuan-paper border-[#E6DEC9] shadow-[0_1px_2px_rgba(26,23,21,0.03)] hover:border-gold/70'
+                            ? 'bg-gradient-to-r from-xuan-paper to-xuan-warm border-gold ring-1 ring-gold/25 shadow-[0_8px_20px_-12px_rgba(43,31,25,0.22)]'
+                            : 'bg-xuan-paper border-xuan-border shadow-[0_1px_2px_rgba(26,23,21,0.03)] hover:border-gold/80'
                       }`}
                     >
                       {isSelected && (
@@ -816,7 +808,7 @@ export const DishesView: React.FC<DishesViewProps> = React.memo(({
                         {/* Gallery Culinary Photo Frame */}
                         <div className="relative w-[82px] h-[66px] sm:w-[90px] sm:h-[72px] rounded-[9px] shrink-0 overflow-hidden craft-photo-frame bg-xuan-sand">
                           <img
-                            src={dish.photo}
+                            src={resolveAssetUrl(dish.photo)}
                             alt={dish.name}
                             width={90}
                             height={72}
@@ -828,7 +820,7 @@ export const DishesView: React.FC<DishesViewProps> = React.memo(({
                             loading={idx < 8 ? 'eager' : 'lazy'}
                           />
                           {!dish.available && (
-                            <span className="absolute inset-x-1 bottom-1 py-0.5 rounded-[4px] bg-lacquer/82 text-on-lacquer text-[9px] font-serif-sc font-bold text-center tracking-[0.08em]">
+                            <span className="absolute inset-x-1 bottom-1 py-0.5 rounded-[4px] bg-lacquer/80 text-on-lacquer text-[9px] font-serif-sc font-bold text-center tracking-[0.08em]">
                               已估清
                             </span>
                           )}
@@ -836,7 +828,7 @@ export const DishesView: React.FC<DishesViewProps> = React.memo(({
                             className={`absolute top-1 left-1 px-1 py-0 rounded-[4px] text-[9px] font-bold leading-tight ${
                               dish.priceVerified
                                 ? 'bg-lacquer/78 text-gold-soft'
-                                : 'bg-xuan-warm/90 text-ink-muted border border-xuan-hairline'
+                                : 'bg-xuan-warm/80 text-ink-muted border border-xuan-hairline'
                             }`}
                           >
                             {dish.priceVerified ? '核价' : '待核'}
@@ -849,7 +841,7 @@ export const DishesView: React.FC<DishesViewProps> = React.memo(({
                             <div className="font-serif-sc font-bold text-[15px] leading-snug truncate text-lacquer group-hover:text-[var(--brand-primary)] transition-colors">
                               {dish.name}
                             </div>
-                            <span className="shrink-0 font-mono-num tabular-nums font-bold text-xs px-2 py-0.5 rounded-full bg-[#FDF3F1] border border-vermilion/20 text-[var(--brand-primary)]">
+                            <span className="shrink-0 font-mono-num tabular-nums font-bold text-xs px-2 py-0.5 rounded-full bg-[#FDF3F1] border border-vermilion/25 text-[var(--brand-primary)]">
                               ¥{dish.price}
                             </span>
                           </div>
@@ -923,7 +915,7 @@ export const DishesView: React.FC<DishesViewProps> = React.memo(({
                         className={`relative z-10 craft-press h-7.5 px-3 rounded-full text-[11px] font-serif-sc font-bold whitespace-nowrap shrink-0 transition ${
                           dish.available
                             ? 'bg-xuan-sand text-ink-soft border border-xuan-hairline hover:bg-[var(--brand-primary)] hover:border-[var(--brand-primary)] hover:text-on-lacquer'
-                            : 'bg-jade-soft text-jade-deep border border-jade/40 hover:bg-jade hover:text-on-lacquer'
+                            : 'bg-jade-soft text-jade-deep border border-jade/50 hover:bg-jade hover:text-on-lacquer'
                         }`}
                       >
                         {dish.available ? '估清' : '恢复'}
@@ -949,7 +941,7 @@ export const DishesView: React.FC<DishesViewProps> = React.memo(({
         <aside className="lg:col-span-4 lg:sticky lg:top-20 yb-card-elevated overflow-hidden">
           {selectedDish ? (
             <>
-              <div className="p-4 bg-xuan-warm/90 border-b border-xuan-border flex items-center justify-between gap-2.5">
+              <div className="p-4 bg-xuan-warm/80 border-b border-xuan-border flex items-center justify-between gap-2.5">
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5">
                     <span className="text-[11px] font-serif-sc font-semibold text-[#8E6D3B]">
@@ -1001,13 +993,13 @@ export const DishesView: React.FC<DishesViewProps> = React.memo(({
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-cover transition-transform duration-500 ease-out group-hover:scale-105"
                     />
-                    <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-lacquer/70 via-lacquer/20 to-transparent" />
+                    <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-lacquer/80 via-lacquer/25 to-transparent" />
                     <div className="absolute top-2.5 right-2.5">
                       <span
                         className={`text-[10px] font-serif-sc font-bold px-2.5 py-0.5 rounded-full ${
                           selectedDish.available
                             ? 'yb-frost-dark text-jade-soft'
-                            : 'bg-vermilion/90 text-on-lacquer border border-vermilion-blush/30'
+                            : 'bg-vermilion/80 text-on-lacquer border border-vermilion-blush/25'
                         }`}
                       >
                         {selectedDish.available ? '在售中' : '已估清'}
@@ -1120,7 +1112,7 @@ export const DishesView: React.FC<DishesViewProps> = React.memo(({
                           min="1"
                           value={editPrice}
                           onChange={(e) => setEditPrice(e.target.value)}
-                          className="w-full h-9 px-2.5 font-mono-num tabular-nums font-bold text-base sm:text-sm bg-xuan-paper border border-xuan-hairline rounded-[9px] text-center text-lacquer focus:outline-none focus:border-gold focus:ring-2 focus:ring-gold/20 transition"
+                          className="w-full h-9 px-2.5 font-mono-num tabular-nums font-bold text-base sm:text-sm bg-xuan-paper border border-xuan-hairline rounded-[9px] text-center text-lacquer focus:outline-none focus:border-gold focus:ring-2 focus:ring-gold/25 transition"
                         />
                         <button
                           type="button"
@@ -1148,7 +1140,7 @@ export const DishesView: React.FC<DishesViewProps> = React.memo(({
                         id="dish-spicy-select"
                         value={editSpicy}
                         onChange={(e) => setEditSpicy(e.target.value as AdminDish['spicyLevel'])}
-                        className="w-full px-3 py-2 text-base sm:text-xs bg-xuan-paper border border-xuan-hairline rounded-[9px] text-lacquer focus:outline-none focus:border-gold focus:ring-2 focus:ring-gold/20 transition"
+                        className="w-full px-3 py-2 text-base sm:text-xs bg-xuan-paper border border-xuan-hairline rounded-[9px] text-lacquer focus:outline-none focus:border-gold focus:ring-2 focus:ring-gold/25 transition"
                       >
                         <option value="清鲜不辣">清鲜不辣</option>
                         <option value="微辛提鲜">微辛提鲜</option>
@@ -1156,7 +1148,7 @@ export const DishesView: React.FC<DishesViewProps> = React.memo(({
                         <option value="自贡烈焰">自贡烈焰</option>
                       </select>
                     </div>
-                    <label className="flex items-center gap-2 self-end h-[34px] px-3 rounded-[9px] bg-xuan-warm border border-xuan-border text-xs font-serif-sc font-semibold text-ink-soft cursor-pointer hover:border-gold/60 transition">
+                    <label className="flex items-center gap-2 self-end h-[34px] px-3 rounded-[9px] bg-xuan-warm border border-xuan-border text-xs font-serif-sc font-semibold text-ink-soft cursor-pointer hover:border-gold/50 transition">
                       <input
                         type="checkbox"
                         checked={editPriceVerified}
@@ -1179,7 +1171,7 @@ export const DishesView: React.FC<DishesViewProps> = React.memo(({
                       rows={2}
                       value={editFohScript}
                       onChange={(e) => setEditFohScript(e.target.value)}
-                      className="w-full px-3 py-2 text-base sm:text-xs font-serif-sc leading-relaxed bg-xuan-paper border border-xuan-hairline rounded-[10px] text-lacquer focus:outline-none focus:border-gold focus:ring-2 focus:ring-gold/20 transition"
+                      className="w-full px-3 py-2 text-base sm:text-xs font-serif-sc leading-relaxed bg-xuan-paper border border-xuan-hairline rounded-[10px] text-lacquer focus:outline-none focus:border-gold focus:ring-2 focus:ring-gold/25 transition"
                     />
                   </div>
 
@@ -1195,14 +1187,14 @@ export const DishesView: React.FC<DishesViewProps> = React.memo(({
                       rows={2}
                       value={editDesc}
                       onChange={(e) => setEditDesc(e.target.value)}
-                      className="w-full px-3 py-2 text-base sm:text-xs leading-relaxed bg-xuan-paper border border-xuan-hairline rounded-[10px] text-lacquer focus:outline-none focus:border-gold focus:ring-2 focus:ring-gold/20 transition"
+                      className="w-full px-3 py-2 text-base sm:text-xs leading-relaxed bg-xuan-paper border border-xuan-hairline rounded-[10px] text-lacquer focus:outline-none focus:border-gold focus:ring-2 focus:ring-gold/25 transition"
                     />
                   </div>
 
                   {editError && (
                     <p
                       role="alert"
-                      className="px-3 py-2 rounded-[8px] bg-vermilion-soft border border-vermilion/30 text-xs text-[var(--status-danger)] font-medium"
+                      className="px-3 py-2 rounded-[8px] bg-vermilion-soft border border-vermilion/25 text-xs text-[var(--status-danger)] font-medium"
                     >
                       {editError}
                     </p>
@@ -1210,7 +1202,7 @@ export const DishesView: React.FC<DishesViewProps> = React.memo(({
                   {saveMessage && (
                     <p
                       role="status"
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-jade-soft border border-jade/30 text-xs text-jade-deep font-serif-sc font-bold"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-jade-soft border border-jade/25 text-xs text-jade-deep font-serif-sc font-bold"
                     >
                       <Check className="w-3.5 h-3.5" strokeWidth={2.2} />
                       {saveMessage}
@@ -1262,7 +1254,7 @@ export const DishesView: React.FC<DishesViewProps> = React.memo(({
                 type="button"
                 aria-label="关闭新增菜品弹窗"
                 onClick={() => setShowAddModal(false)}
-                className="craft-press w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 border border-gold-soft/25 flex items-center justify-center text-gold-soft transition"
+                className="craft-press w-8 h-8 rounded-full bg-white/10 hover:bg-white/25 border border-gold-soft/25 flex items-center justify-center text-gold-soft transition"
               >
                 <X className="w-4 h-4" strokeWidth={1.75} />
               </button>
@@ -1281,7 +1273,7 @@ export const DishesView: React.FC<DishesViewProps> = React.memo(({
                     id="new-dish-store"
                     value={newStoreId}
                     onChange={(e) => setNewStoreId(e.target.value as StoreId)}
-                    className="w-full px-3 py-2 text-base sm:text-xs bg-xuan-paper border border-xuan-hairline rounded-[10px] text-lacquer focus:outline-none focus:border-gold focus:ring-2 focus:ring-gold/20 transition"
+                    className="w-full px-3 py-2 text-base sm:text-xs bg-xuan-paper border border-xuan-hairline rounded-[10px] text-lacquer focus:outline-none focus:border-gold focus:ring-2 focus:ring-gold/25 transition"
                   >
                     {stores.map((s) => (
                       <option key={s.id} value={s.id}>
@@ -1298,7 +1290,7 @@ export const DishesView: React.FC<DishesViewProps> = React.memo(({
                     id="new-dish-cat"
                     value={newCategory}
                     onChange={(e) => setNewCategory(e.target.value as DishCategory)}
-                    className="w-full px-3 py-2 text-base sm:text-xs bg-xuan-paper border border-xuan-hairline rounded-[10px] text-lacquer focus:outline-none focus:border-gold focus:ring-2 focus:ring-gold/20 transition"
+                    className="w-full px-3 py-2 text-base sm:text-xs bg-xuan-paper border border-xuan-hairline rounded-[10px] text-lacquer focus:outline-none focus:border-gold focus:ring-2 focus:ring-gold/25 transition"
                   >
                     {(Object.keys(CATEGORY_LABELS) as DishCategory[]).map((cat) => (
                       <option key={cat} value={cat}>
@@ -1320,7 +1312,7 @@ export const DishesView: React.FC<DishesViewProps> = React.memo(({
                     value={newName}
                     onChange={(e) => setNewName(e.target.value)}
                     placeholder="如：嫩仔姜鲜椒兔肚"
-                    className="w-full px-3 py-2 text-base sm:text-xs bg-xuan-paper border border-xuan-hairline rounded-[10px] text-lacquer placeholder:text-ink-ghost focus:outline-none focus:border-gold focus:ring-2 focus:ring-gold/20 transition"
+                    className="w-full px-3 py-2 text-base sm:text-xs bg-xuan-paper border border-xuan-hairline rounded-[10px] text-lacquer placeholder:text-ink-ghost focus:outline-none focus:border-gold focus:ring-2 focus:ring-gold/25 transition"
                   />
                 </div>
                 <div>
@@ -1335,7 +1327,7 @@ export const DishesView: React.FC<DishesViewProps> = React.memo(({
                     value={newPrice}
                     onChange={(e) => setNewPrice(e.target.value)}
                     placeholder="如：78"
-                    className="w-full px-3 py-2 font-mono-num tabular-nums text-base sm:text-xs bg-xuan-paper border border-xuan-hairline rounded-[10px] text-lacquer placeholder:text-ink-ghost focus:outline-none focus:border-gold focus:ring-2 focus:ring-gold/20 transition"
+                    className="w-full px-3 py-2 font-mono-num tabular-nums text-base sm:text-xs bg-xuan-paper border border-xuan-hairline rounded-[10px] text-lacquer placeholder:text-ink-ghost focus:outline-none focus:border-gold focus:ring-2 focus:ring-gold/25 transition"
                   />
                 </div>
               </div>
@@ -1349,7 +1341,7 @@ export const DishesView: React.FC<DishesViewProps> = React.memo(({
                     id="new-dish-spicy"
                     value={newSpicy}
                     onChange={(e) => setNewSpicy(e.target.value as AdminDish['spicyLevel'])}
-                    className="w-full px-3 py-2 text-base sm:text-xs bg-xuan-paper border border-xuan-hairline rounded-[10px] text-lacquer focus:outline-none focus:border-gold focus:ring-2 focus:ring-gold/20 transition"
+                    className="w-full px-3 py-2 text-base sm:text-xs bg-xuan-paper border border-xuan-hairline rounded-[10px] text-lacquer focus:outline-none focus:border-gold focus:ring-2 focus:ring-gold/25 transition"
                   >
                     <option value="清鲜不辣">清鲜不辣</option>
                     <option value="微辛提鲜">微辛提鲜</option>
@@ -1373,7 +1365,7 @@ export const DishesView: React.FC<DishesViewProps> = React.memo(({
                       onChange={(e) => {
                         if (e.target.value !== '__custom__') setNewPhoto(e.target.value);
                       }}
-                      className="w-full px-3 py-2 text-base sm:text-xs bg-xuan-paper border border-xuan-hairline rounded-[10px] text-lacquer focus:outline-none focus:border-gold focus:ring-2 focus:ring-gold/20 transition"
+                      className="w-full px-3 py-2 text-base sm:text-xs bg-xuan-paper border border-xuan-hairline rounded-[10px] text-lacquer focus:outline-none focus:border-gold focus:ring-2 focus:ring-gold/25 transition"
                     >
                       {!PHOTO_PRESETS.some((p) => p.path === newPhoto) && (
                         <option value="__custom__">已选官方图库配图</option>
@@ -1406,14 +1398,14 @@ export const DishesView: React.FC<DishesViewProps> = React.memo(({
                   value={newFohScript}
                   onChange={(e) => setNewFohScript(e.target.value)}
                   placeholder="一句话介绍卖点"
-                  className="w-full px-3 py-2 text-base sm:text-xs bg-xuan-paper border border-xuan-hairline rounded-[10px] text-lacquer placeholder:text-ink-ghost focus:outline-none focus:border-gold focus:ring-2 focus:ring-gold/20 transition"
+                  className="w-full px-3 py-2 text-base sm:text-xs bg-xuan-paper border border-xuan-hairline rounded-[10px] text-lacquer placeholder:text-ink-ghost focus:outline-none focus:border-gold focus:ring-2 focus:ring-gold/25 transition"
                 />
               </div>
 
               {addError && (
                 <p
                   role="alert"
-                  className="px-3 py-2 rounded-[8px] bg-vermilion-soft border border-vermilion/30 text-xs text-[var(--status-danger)] font-medium"
+                  className="px-3 py-2 rounded-[8px] bg-vermilion-soft border border-vermilion/25 text-xs text-[var(--status-danger)] font-medium"
                 >
                   {addError}
                 </p>

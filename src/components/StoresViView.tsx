@@ -174,13 +174,13 @@ export const StoresViView: React.FC<StoresViViewProps> = React.memo(({
       {/* Unified Editorial Header */}
       <div className="yb-card-elevated yb-paper-sheen relative overflow-hidden px-5 py-4 flex items-center justify-between gap-3">
         <img
-          src={resolveAssetUrl('/assets/cloud-arch-left.png')}
+          src={resolveAssetUrl('/assets/cloud-arch-left.webp')}
           alt=""
           decoding="async"
           className="pointer-events-none select-none absolute -left-3 -top-2 w-28 opacity-[0.14] mix-blend-multiply"
         />
         <img
-          src={resolveAssetUrl('/assets/cloud-arch-right.png')}
+          src={resolveAssetUrl('/assets/cloud-arch-right.webp')}
           alt=""
           decoding="async"
           className="pointer-events-none select-none absolute -right-3 -top-2 w-28 opacity-[0.14] mix-blend-multiply"
@@ -225,7 +225,7 @@ export const StoresViView: React.FC<StoresViViewProps> = React.memo(({
       {exportMsg && (
         <p
           role="status"
-          className="px-4 py-2.5 rounded-[10px] bg-jade-soft border border-jade/30 text-xs font-medium text-jade-deep"
+          className="px-4 py-2.5 rounded-[10px] bg-jade-soft border border-jade/25 text-xs font-medium text-jade-deep"
         >
           {exportMsg}
         </p>
@@ -236,7 +236,7 @@ export const StoresViView: React.FC<StoresViViewProps> = React.memo(({
       <div className="space-y-6">
       <section className="yb-card-elevated overflow-hidden">
         {/* Obsidian-Lacquer Telemetry Bar */}
-        <div className="yb-card-lacquer rounded-none border-0 border-b border-gold/35 px-5 py-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div className="yb-card-lacquer rounded-none border-0 border-b border-gold/25 px-5 py-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <span
               aria-hidden="true"
@@ -248,7 +248,7 @@ export const StoresViView: React.FC<StoresViViewProps> = React.memo(({
                 <h2 className="font-serif-sc text-base font-bold tracking-[0.04em] text-on-lacquer">
                   品牌主题色
                 </h2>
-                <span className="font-mono-num tabular-nums text-[11px] px-2 py-0.5 rounded-full bg-gold-soft/14 border border-gold-soft/35 text-gold-soft">
+                <span className="font-mono-num tabular-nums text-[11px] px-2 py-0.5 rounded-full bg-gold-soft/14 border border-gold-soft/25 text-gold-soft">
                   {themeSpec.seedColorName} · {themeSpec.seedColor.toUpperCase()}
                 </span>
               </div>
@@ -259,7 +259,7 @@ export const StoresViView: React.FC<StoresViViewProps> = React.memo(({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono-num tabular-nums">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/[0.06] border border-gold-soft/28 text-[#EAE0D0]">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/[0.06] border border-gold-soft/25 text-on-lacquer">
               <ShieldCheck
                 className={`w-3.5 h-3.5 ${surfaceGrade.pass ? 'text-jade-bright' : 'text-gold-soft'}`}
                 strokeWidth={1.85}
@@ -267,7 +267,7 @@ export const StoresViView: React.FC<StoresViViewProps> = React.memo(({
               <span>宣纸对比度 {themeSpec.contrastOnSurface}:1</span>
               <span className="text-gold-soft font-semibold">{surfaceGrade.label}</span>
             </span>
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/[0.06] border border-gold-soft/28 text-[#EAE0D0]">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/[0.06] border border-gold-soft/25 text-on-lacquer">
               <span>白字对比度 {themeSpec.contrastOnPrimary}:1</span>
               <span className="text-gold-soft font-semibold">{primaryGrade.label}</span>
             </span>
@@ -288,8 +288,8 @@ export const StoresViView: React.FC<StoresViViewProps> = React.memo(({
                       onClick={() => handleApplyTheme(preset.hex, preset.name)}
                       className={`craft-press yb-card-interactive p-3.5 text-left rounded-[12px] border flex items-start gap-3.5 ${
                         active
-                          ? 'bg-gradient-to-br from-[#FAF3E6] to-xuan-paper border-gold ring-1 ring-gold/30 shadow-sm'
-                          : 'bg-xuan-paper border-xuan-border hover:border-gold/70'
+                          ? 'bg-gradient-to-br from-xuan-warm to-xuan-paper border-gold ring-1 ring-gold/25 shadow-sm'
+                          : 'bg-xuan-paper border-xuan-border hover:border-gold/80'
                       }`}
                     >
                       <span
@@ -409,8 +409,8 @@ export const StoresViView: React.FC<StoresViViewProps> = React.memo(({
                   data-testid="custom-vi-wcag-preview"
                   className={`px-2.5 py-1.5 rounded-[8px] text-[11px] font-mono-num tabular-nums border ${
                     customWcagCheck.ok
-                      ? 'bg-jade-soft border-jade/30 text-jade-deep'
-                      : 'bg-vermilion-soft border-vermilion/40 text-vermilion'
+                      ? 'bg-jade-soft border-jade/25 text-jade-deep'
+                      : 'bg-vermilion-soft border-vermilion/50 text-vermilion'
                   }`}
                 >
                   {customWcagCheck.ok
@@ -429,7 +429,7 @@ export const StoresViView: React.FC<StoresViViewProps> = React.memo(({
               {themeError && (
                 <p
                   role="alert"
-                  className="px-3 py-1.5 rounded-[8px] bg-[#FDECEB] border border-vermilion/30 text-xs text-[var(--status-danger)]"
+                  className="px-3 py-1.5 rounded-[8px] bg-[#FDECEB] border border-vermilion/25 text-xs text-[var(--status-danger)]"
                 >
                   {themeError}
                 </p>
@@ -437,7 +437,7 @@ export const StoresViView: React.FC<StoresViViewProps> = React.memo(({
               {themeStatus && (
                 <p
                   role="status"
-                  className="px-3 py-1.5 rounded-[8px] bg-jade-soft border border-jade/30 text-xs text-jade-deep"
+                  className="px-3 py-1.5 rounded-[8px] bg-jade-soft border border-jade/25 text-xs text-jade-deep"
                 >
                   {themeStatus}
                 </p>
@@ -448,39 +448,39 @@ export const StoresViView: React.FC<StoresViViewProps> = React.memo(({
       </section>
 
       {/* Official Print Menu Black-Gold VI & Brand Heritage Specimen (sourced from 何世榴.pdf P1–P27) */}
-      <section className="yb-card-elevated overflow-hidden border-[#8C7240]/45">
-        <div className="bg-[#010101] text-[#FAF7F2] px-5 py-4 border-b border-[#8C7240]/40 flex flex-wrap items-center justify-between gap-3">
+      <section className="yb-card-elevated overflow-hidden border-gold-deep/50">
+        <div className="bg-lacquer-deep text-on-lacquer px-5 py-4 border-b border-gold-deep/50 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <HeShiLiuSeal className="w-8 h-8 shrink-0" color="#EB1D25" />
             <div>
               <div className="flex flex-wrap items-center gap-2">
-                <h2 className="font-serif-sc text-base font-bold tracking-[0.06em] text-[#D1AB66]">
+                <h2 className="font-serif-sc text-base font-bold tracking-[0.06em] text-gold-soft">
                   官方黑金精装 VI 与品牌档案
                 </h2>
-                <span className="px-2 py-0.5 rounded-sm bg-[#7A5E2E] text-white text-[10px] font-serif-sc tracking-[0.06em]">
+                <span className="px-2 py-0.5 rounded-sm bg-gold-deep text-white text-[10px] font-serif-sc tracking-[0.06em]">
                   {OFFICIAL_BRAND_SPEC.cuisineTag}
                 </span>
               </div>
-              <p className="mt-0.5 text-[11px] text-[#A89774]">
+              <p className="mt-0.5 text-[11px] text-on-lacquer-faint">
                 同步自官方 27 页黑金精装菜谱（何世榴.pdf）实测色板、印章规范、品牌故事与荣誉背书
               </p>
             </div>
           </div>
-          <span className="font-serif-sc text-xs tracking-[0.08em] text-[#D1AB66]">
+          <span className="font-serif-sc text-xs tracking-[0.08em] text-gold-soft">
             {OFFICIAL_BRAND_SPEC.primarySlogan}
           </span>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-12">
           {/* Left: Authentic P2 Black-Gold Brand Specimen Card */}
-          <div className="lg:col-span-5 bg-[#010101] p-6 sm:p-7 flex flex-col justify-between gap-5 relative overflow-hidden border-b lg:border-b-0 lg:border-r border-[#8C7240]/30">
+          <div className="lg:col-span-5 bg-lacquer-deep p-6 sm:p-7 flex flex-col justify-between gap-5 relative overflow-hidden border-b lg:border-b-0 lg:border-r border-gold-deep/25">
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute -bottom-10 -right-10 w-44 h-44 rounded-full border border-[#D1AB66]/15"
+              className="pointer-events-none absolute -bottom-10 -right-10 w-44 h-44 rounded-full border border-gold-soft/10"
             />
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute -bottom-4 -right-4 w-28 h-28 rounded-full border border-[#D1AB66]/20"
+              className="pointer-events-none absolute -bottom-4 -right-4 w-28 h-28 rounded-full border border-gold-soft/25"
             />
 
             <div className="relative z-10 text-center space-y-2.5">
@@ -488,37 +488,37 @@ export const StoresViView: React.FC<StoresViViewProps> = React.memo(({
                 <HeShiLiuSeal className="w-12 h-12" color="#EB1D25" />
               </div>
               <div>
-                <div className="font-serif-sc text-2xl font-bold tracking-[0.2em] text-[#D1AB66]">
+                <div className="font-serif-sc text-2xl font-bold tracking-[0.2em] text-gold-soft">
                   {OFFICIAL_BRAND_SPEC.brandZh}
                 </div>
                 <div className="mt-0.5 font-serif-sc text-[11px] tracking-[0.28em] uppercase text-[#C4A874]">
                   {OFFICIAL_BRAND_SPEC.brandEn}
                 </div>
               </div>
-              <div className="mx-auto w-20 h-px bg-gradient-to-r from-transparent via-[#8C7240] to-transparent" />
-              <p className="font-serif-sc text-xs tracking-[0.12em] text-[#D1AB66]">
+              <div className="mx-auto w-20 h-px bg-gradient-to-r from-transparent via-gold-deep to-transparent" />
+              <p className="font-serif-sc text-xs tracking-[0.12em] text-gold-soft">
                 {OFFICIAL_BRAND_SPEC.primarySlogan}
               </p>
             </div>
 
             <div className="relative z-10 space-y-3 text-xs leading-relaxed text-[#B6A584]">
               <p>{OFFICIAL_BRAND_SPEC.originStory}</p>
-              <div className="pt-2 border-t border-[#8C7240]/25">
-                <div className="font-serif-sc text-xs font-bold tracking-[0.1em] text-[#D1AB66] mb-1">
+              <div className="pt-2 border-t border-gold-deep/25">
+                <div className="font-serif-sc text-xs font-bold tracking-[0.1em] text-gold-soft mb-1">
                   {OFFICIAL_BRAND_SPEC.secondarySlogan}
                 </div>
-                <p className="text-[11px] text-[#A89774]">{OFFICIAL_BRAND_SPEC.hospitalityPoem}</p>
+                <p className="text-[11px] text-on-lacquer-faint">{OFFICIAL_BRAND_SPEC.hospitalityPoem}</p>
               </div>
             </div>
 
-            <div className="relative z-10 pt-3 border-t border-[#8C7240]/30 grid grid-cols-1 sm:grid-cols-3 gap-2 text-center">
+            <div className="relative z-10 pt-3 border-t border-gold-deep/25 grid grid-cols-1 sm:grid-cols-3 gap-2 text-center">
               {[
                 { label: '温江店', phone: OFFICIAL_STORE_PHONES['wenjiang-yazhouwan'] },
                 { label: '院子店', phone: OFFICIAL_STORE_PHONES['wenjiang-yuanzi'] },
                 { label: '自贡店', phone: OFFICIAL_STORE_PHONES['zigong-yan'] },
               ].map((item) => (
-                <div key={item.label} className="rounded-[6px] bg-white/[0.04] border border-[#8C7240]/30 px-2 py-2">
-                  <div className="font-serif-sc text-[11px] text-[#D1AB66]">{item.label}</div>
+                <div key={item.label} className="rounded-[6px] bg-white/[0.04] border border-gold-deep/25 px-2 py-2">
+                  <div className="font-serif-sc text-[11px] text-gold-soft">{item.label}</div>
                   <div className="mt-0.5 font-mono-num tabular-nums text-[10px] text-[#D6C7AA] whitespace-nowrap">
                     {item.phone}
                   </div>
@@ -595,7 +595,7 @@ export const StoresViView: React.FC<StoresViViewProps> = React.memo(({
                 {OFFICIAL_BRAND_SPEC.honors.map((honor) => (
                   <span
                     key={honor}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-xuan-paper border border-gold/35 text-[11px] font-medium text-ink-strong"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-xuan-paper border border-gold/25 text-[11px] font-medium text-ink-strong"
                   >
                     <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-gold shrink-0" />
                     {honor}
@@ -623,7 +623,7 @@ export const StoresViView: React.FC<StoresViViewProps> = React.memo(({
                         {item.priceLabel}
                       </span>
                     </div>
-                    <div className="inline-block px-1.5 py-0.5 rounded bg-[#432B27] text-[#F3DFAF] text-[10px] font-medium">
+                    <div className="inline-block px-1.5 py-0.5 rounded bg-lacquer-mid text-gold-foil text-[10px] font-medium">
                       {item.sourceBadge}
                     </div>
                     <p className="text-[11px] text-ink-variant leading-relaxed">
@@ -678,8 +678,10 @@ export const StoresViView: React.FC<StoresViViewProps> = React.memo(({
                 {/* Cinematic Hero Photography with Pure CSS Frosted-Glass Overlays */}
                 <div className="relative aspect-[16/10] w-full overflow-hidden bg-lacquer">
                   <img
-                    src={store.heroImage}
+                    src={resolveAssetUrl(store.heroImage)}
                     alt={store.name}
+                    width={640}
+                    height={400}
                     referrerPolicy="no-referrer"
                     loading="lazy"
                     decoding="async"
@@ -689,7 +691,7 @@ export const StoresViView: React.FC<StoresViViewProps> = React.memo(({
                   {/* Soft Dark Vignette for Crisp Overlay Contrast */}
                   <div
                     aria-hidden="true"
-                    className="pointer-events-none absolute inset-0 bg-gradient-to-t from-lacquer-deep/75 via-lacquer-deep/15 to-transparent"
+                    className="pointer-events-none absolute inset-0 bg-gradient-to-t from-lacquer-deep/80 via-lacquer-deep/10 to-transparent"
                   />
 
                   {/* Top-Left High-Contrast Lacquer Seal & City Pill (Zero backdrop-filter) */}
@@ -722,7 +724,7 @@ export const StoresViView: React.FC<StoresViViewProps> = React.memo(({
                   {/* Bottom High-Contrast Lacquer Architectural Caption Placard (Zero backdrop-filter) */}
                   <div
                     style={{ backgroundColor: 'rgba(22,18,15,0.82)' }}
-                    className="absolute inset-x-3 bottom-3 rounded-[10px] px-3.5 py-2.5 flex items-end justify-between gap-2.5 border border-gold-soft/20"
+                    className="absolute inset-x-3 bottom-3 rounded-[10px] px-3.5 py-2.5 flex items-end justify-between gap-2.5 border border-gold-soft/25"
                   >
                     <div className="min-w-0">
                       <h3 className="font-serif-sc text-base font-bold tracking-[0.03em] text-on-lacquer truncate">

@@ -31,7 +31,7 @@ const STORE_ENRICHMENT: Record<
     hours: '11:30–14:30 · 17:30–21:30',
     perCapita: 238,
     privateRooms: 12,
-    heroImage: '/assets/stores/store-shiyuan-gate.jpg',
+    heroImage: '/assets/stores/store-shiyuan-gate.webp',
     seedColor: '#6D2D17',
     seedColorName: '枣木红褐',
     kitchenCapacity: 10,
@@ -41,7 +41,7 @@ const STORE_ENRICHMENT: Record<
     hours: '11:00–14:30 · 17:00–21:30',
     perCapita: 138,
     privateRooms: 10,
-    heroImage: '/assets/stores/store-yazhouwan.jpg',
+    heroImage: '/assets/stores/store-yazhouwan.webp',
     seedColor: '#6D2D17',
     seedColorName: '枣木红褐',
     kitchenCapacity: 9,
@@ -51,7 +51,7 @@ const STORE_ENRICHMENT: Record<
     hours: '11:00–15:00 · 17:00–21:30',
     perCapita: 120,
     privateRooms: 8,
-    heroImage: '/assets/stores/store-courtyard.jpg',
+    heroImage: '/assets/stores/store-courtyard.webp',
     seedColor: '#2E5A44',
     seedColorName: '竹韵青石',
     kitchenCapacity: 7,
@@ -61,7 +61,7 @@ const STORE_ENRICHMENT: Record<
     hours: '11:00–14:30 · 17:00–21:30',
     perCapita: 52,
     privateRooms: 4,
-    heroImage: '/assets/stores/store-wood-door.jpg',
+    heroImage: '/assets/stores/store-wood-door.webp',
     seedColor: '#A63A14',
     seedColorName: '井盐烟火',
     kitchenCapacity: 6,
@@ -71,7 +71,7 @@ const STORE_ENRICHMENT: Record<
     hours: '11:00–14:30 · 17:00–21:30',
     perCapita: 50,
     privateRooms: 5,
-    heroImage: '/assets/stores/store-zigong.jpg',
+    heroImage: '/assets/stores/store-zigong.webp',
     seedColor: '#A63A14',
     seedColorName: '井盐烟火',
     kitchenCapacity: 6,
@@ -399,9 +399,9 @@ export function createInitialSnapshot(): AdminSnapshot {
       prepMinutes: 16,
       note: '加急现炒，先上冷吃兔',
       items: [
-        { dishId: 'wenjiang-shiliujing-63', name: '鲜锅兔', photo: '/assets/dishes/hsl-63.jpg', spec: '盐帮鲜辣', price: 88, qty: 1 },
-        { dishId: 'wenjiang-shiliujing-64', name: '火爆腰花', photo: '/assets/dishes/hsl-64.jpg', spec: '猛火鲜炒', price: 62, qty: 1 },
-        { dishId: 'wenjiang-shiliujing-68', name: '豌豆洗手渣', photo: '/assets/dishes/hsl-68.jpg', spec: '清鲜解辣', price: 34, qty: 1 },
+        { dishId: 'wenjiang-shiliujing-63', name: '鲜锅兔', photo: '/assets/dishes/hsl-63.webp', spec: '盐帮鲜辣', price: 88, qty: 1 },
+        { dishId: 'wenjiang-shiliujing-64', name: '火爆腰花', photo: '/assets/dishes/hsl-64.webp', spec: '猛火鲜炒', price: 62, qty: 1 },
+        { dishId: 'wenjiang-shiliujing-68', name: '豌豆洗手渣', photo: '/assets/dishes/hsl-68.webp', spec: '清鲜解辣', price: 34, qty: 1 },
       ],
     },
     {
@@ -422,9 +422,9 @@ export function createInitialSnapshot(): AdminSnapshot {
       prepMinutes: 18,
       note: '寿宴家宴，开水白菜先上，乳鸽斩件',
       items: [
-        { dishId: 'zigong-yan-01', name: '开水白菜', photo: '/assets/dishes/hsl-01.jpg', spec: '清鲜不辣 · 位上', price: 68, qty: 2 },
-        { dishId: 'zigong-yan-02', name: '脆皮乳鸽', photo: '/assets/dishes/hsl-02.jpg', spec: '斩件 · 配椒盐', price: 78, qty: 1 },
-        { dishId: 'zigong-yan-06', name: '双味脆皮鱼', photo: '/assets/dishes/hsl-06.jpg', spec: '糖醋+泡椒双味', price: 128, qty: 1 },
+        { dishId: 'zigong-yan-01', name: '开水白菜', photo: '/assets/dishes/hsl-01.webp', spec: '清鲜不辣 · 位上', price: 68, qty: 2 },
+        { dishId: 'zigong-yan-02', name: '脆皮乳鸽', photo: '/assets/dishes/hsl-02.webp', spec: '斩件 · 配椒盐', price: 78, qty: 1 },
+        { dishId: 'zigong-yan-06', name: '双味脆皮鱼', photo: '/assets/dishes/hsl-06.webp', spec: '糖醋+泡椒双味', price: 128, qty: 1 },
       ],
     },
     {
@@ -446,9 +446,9 @@ export function createInitialSnapshot(): AdminSnapshot {
       demoElapsedMinutes: 11,
       note: '仔姜加量，少油',
       items: [
-        { name: '坛子肉', photo: '/assets/dishes/hsl-05.jpg', spec: '古法慢烧 · 标准份', price: 98, qty: 1 },
-        { name: '传统回锅肉', photo: '/assets/dishes/hsl-07.jpg', spec: '盐帮鲜辣 · 多蒜苗', price: 78, qty: 1 },
-        { name: '烟熏鳝鱼', photo: '/assets/dishes/hsl-03.jpg', spec: '微辛提鲜', price: 78, qty: 1 },
+        { name: '坛子肉', photo: '/assets/dishes/hsl-05.webp', spec: '古法慢烧 · 标准份', price: 98, qty: 1 },
+        { name: '传统回锅肉', photo: '/assets/dishes/hsl-07.webp', spec: '盐帮鲜辣 · 多蒜苗', price: 78, qty: 1 },
+        { name: '烟熏鳝鱼', photo: '/assets/dishes/hsl-03.webp', spec: '微辛提鲜', price: 78, qty: 1 },
       ],
     },
     {
@@ -470,9 +470,9 @@ export function createInitialSnapshot(): AdminSnapshot {
       demoElapsedMinutes: 18,
       note: '鲜锅兔微麻，不要香菜',
       items: [
-        { dishId: 'wenjiang-shiliujing-63', name: '鲜锅兔', photo: '/assets/dishes/hsl-63.jpg', spec: '盐帮鲜辣 · 嫩仔姜', price: 88, qty: 1 },
-        { dishId: 'wenjiang-shiliujing-68', name: '豌豆洗手渣', photo: '/assets/dishes/hsl-68.jpg', spec: '清鲜不辣', price: 38, qty: 1 },
-        { dishId: 'wenjiang-shiliujing-64', name: '火爆腰花', photo: '/assets/dishes/hsl-64.jpg', spec: '盐帮鲜辣', price: 62, qty: 1 },
+        { dishId: 'wenjiang-shiliujing-63', name: '鲜锅兔', photo: '/assets/dishes/hsl-63.webp', spec: '盐帮鲜辣 · 嫩仔姜', price: 88, qty: 1 },
+        { dishId: 'wenjiang-shiliujing-68', name: '豌豆洗手渣', photo: '/assets/dishes/hsl-68.webp', spec: '清鲜不辣', price: 38, qty: 1 },
+        { dishId: 'wenjiang-shiliujing-64', name: '火爆腰花', photo: '/assets/dishes/hsl-64.webp', spec: '盐帮鲜辣', price: 62, qty: 1 },
       ],
     },
     {
@@ -491,8 +491,8 @@ export function createInitialSnapshot(): AdminSnapshot {
       earnedPoints: 180,
       prepMinutes: 13,
       items: [
-        { dishId: 'wenjiang-yuanzi-54', name: '双椒美蛙', photo: '/assets/dishes/hsl-54.jpg', spec: '盐帮鲜辣 · 现烹', price: 88, qty: 1 },
-        { dishId: 'wenjiang-yuanzi-55', name: '怪味鲈鱼', photo: '/assets/dishes/hsl-55.jpg', spec: '招牌古法慢烧', price: 92, qty: 1 },
+        { dishId: 'wenjiang-yuanzi-54', name: '双椒美蛙', photo: '/assets/dishes/hsl-54.webp', spec: '盐帮鲜辣 · 现烹', price: 88, qty: 1 },
+        { dishId: 'wenjiang-yuanzi-55', name: '怪味鲈鱼', photo: '/assets/dishes/hsl-55.webp', spec: '招牌古法慢烧', price: 92, qty: 1 },
       ],
     },
     {
@@ -512,8 +512,8 @@ export function createInitialSnapshot(): AdminSnapshot {
       earnedPoints: 174,
       prepMinutes: 11,
       items: [
-        { dishId: 'zigong-shiliujing-85', name: '火爆脆鳝', photo: '/assets/dishes/hsl-85.jpg', spec: '自贡烈焰 · 打包分开装', price: 98, qty: 1 },
-        { dishId: 'zigong-shiliujing-84', name: '仔姜田鸡', photo: '/assets/dishes/hsl-84.jpg', spec: '标准嫩仔姜', price: 86, qty: 1 },
+        { dishId: 'zigong-shiliujing-85', name: '火爆脆鳝', photo: '/assets/dishes/hsl-85.webp', spec: '自贡烈焰 · 打包分开装', price: 98, qty: 1 },
+        { dishId: 'zigong-shiliujing-84', name: '仔姜田鸡', photo: '/assets/dishes/hsl-84.webp', spec: '标准嫩仔姜', price: 86, qty: 1 },
       ],
     },
     {
@@ -533,9 +533,9 @@ export function createInitialSnapshot(): AdminSnapshot {
       earnedPoints: 303,
       prepMinutes: 15,
       items: [
-        { dishId: 'wenjiang-yazhouwan-53', name: '葫芦八宝鸭', photo: '/assets/dishes/hsl-53.jpg', spec: '宴席主菜', price: 148, qty: 1 },
-        { dishId: 'wenjiang-yazhouwan-46', name: '惠灵顿假鱼海椒兔卷', photo: '/assets/dishes/hsl-46.jpg', spec: '门店招牌', price: 118, qty: 1 },
-        { dishId: 'wenjiang-yazhouwan-25', name: '松茸墨鱼鸡汤', photo: '/assets/dishes/hsl-25.jpg', spec: '老火文火炖', price: 78, qty: 1 },
+        { dishId: 'wenjiang-yazhouwan-53', name: '葫芦八宝鸭', photo: '/assets/dishes/hsl-53.webp', spec: '宴席主菜', price: 148, qty: 1 },
+        { dishId: 'wenjiang-yazhouwan-46', name: '惠灵顿假鱼海椒兔卷', photo: '/assets/dishes/hsl-46.webp', spec: '门店招牌', price: 118, qty: 1 },
+        { dishId: 'wenjiang-yazhouwan-25', name: '松茸墨鱼鸡汤', photo: '/assets/dishes/hsl-25.webp', spec: '老火文火炖', price: 78, qty: 1 },
       ],
     },
   ];
@@ -557,8 +557,8 @@ export function createInitialSnapshot(): AdminSnapshot {
       earnedPoints: 390,
       prepMinutes: 16,
       items: [
-        { dishId: 'zigong-yan-01', name: '开水白菜', photo: '/assets/dishes/hsl-01.jpg', spec: '清鲜不辣', price: 68, qty: 2 },
-        { dishId: 'zigong-yan-06', name: '双味脆皮鱼', photo: '/assets/dishes/hsl-06.jpg', spec: '糖醋+泡椒', price: 128, qty: 2 },
+        { dishId: 'zigong-yan-01', name: '开水白菜', photo: '/assets/dishes/hsl-01.webp', spec: '清鲜不辣', price: 68, qty: 2 },
+        { dishId: 'zigong-yan-06', name: '双味脆皮鱼', photo: '/assets/dishes/hsl-06.webp', spec: '糖醋+泡椒', price: 128, qty: 2 },
       ],
     },
     {
@@ -577,8 +577,8 @@ export function createInitialSnapshot(): AdminSnapshot {
       earnedPoints: 294,
       prepMinutes: 14,
       items: [
-        { dishId: 'zigong-yan-02', name: '脆皮乳鸽', photo: '/assets/dishes/hsl-02.jpg', spec: '斩件', price: 78, qty: 2 },
-        { name: '坛子肉', photo: '/assets/dishes/hsl-05.jpg', spec: '标准份', price: 98, qty: 1 },
+        { dishId: 'zigong-yan-02', name: '脆皮乳鸽', photo: '/assets/dishes/hsl-02.webp', spec: '斩件', price: 78, qty: 2 },
+        { name: '坛子肉', photo: '/assets/dishes/hsl-05.webp', spec: '标准份', price: 98, qty: 1 },
       ],
     },
     {
@@ -597,8 +597,8 @@ export function createInitialSnapshot(): AdminSnapshot {
       earnedPoints: 200,
       prepMinutes: 14,
       items: [
-        { dishId: 'wenjiang-yazhouwan-46', name: '惠灵顿假鱼海椒兔卷', photo: '/assets/dishes/hsl-46.jpg', spec: '门店招牌', price: 118, qty: 1 },
-        { name: '坛子肉', photo: '/assets/dishes/hsl-05.jpg', spec: '标准份', price: 98, qty: 1 },
+        { dishId: 'wenjiang-yazhouwan-46', name: '惠灵顿假鱼海椒兔卷', photo: '/assets/dishes/hsl-46.webp', spec: '门店招牌', price: 118, qty: 1 },
+        { name: '坛子肉', photo: '/assets/dishes/hsl-05.webp', spec: '标准份', price: 98, qty: 1 },
       ],
     },
     {
@@ -617,8 +617,8 @@ export function createInitialSnapshot(): AdminSnapshot {
       earnedPoints: 324,
       prepMinutes: 15,
       items: [
-        { dishId: 'wenjiang-yazhouwan-53', name: '葫芦八宝鸭', photo: '/assets/dishes/hsl-53.jpg', spec: '宴席主菜', price: 148, qty: 1 },
-        { name: '传统回锅肉', photo: '/assets/dishes/hsl-07.jpg', spec: '标准份', price: 78, qty: 2 },
+        { dishId: 'wenjiang-yazhouwan-53', name: '葫芦八宝鸭', photo: '/assets/dishes/hsl-53.webp', spec: '宴席主菜', price: 148, qty: 1 },
+        { name: '传统回锅肉', photo: '/assets/dishes/hsl-07.webp', spec: '标准份', price: 78, qty: 2 },
       ],
     },
     {
@@ -637,7 +637,7 @@ export function createInitialSnapshot(): AdminSnapshot {
       earnedPoints: 176,
       prepMinutes: 12,
       items: [
-        { name: '烟熏鳝鱼', photo: '/assets/dishes/hsl-03.jpg', spec: '微辛提鲜', price: 78, qty: 2 },
+        { name: '烟熏鳝鱼', photo: '/assets/dishes/hsl-03.webp', spec: '微辛提鲜', price: 78, qty: 2 },
       ],
     },
     {
@@ -656,8 +656,8 @@ export function createInitialSnapshot(): AdminSnapshot {
       earnedPoints: 250,
       prepMinutes: 13,
       items: [
-        { dishId: 'wenjiang-yuanzi-54', name: '双椒美蛙', photo: '/assets/dishes/hsl-54.jpg', spec: '盐帮鲜辣', price: 88, qty: 2 },
-        { dishId: 'wenjiang-yuanzi-55', name: '怪味鲈鱼', photo: '/assets/dishes/hsl-55.jpg', spec: '古法慢烧', price: 92, qty: 1 },
+        { dishId: 'wenjiang-yuanzi-54', name: '双椒美蛙', photo: '/assets/dishes/hsl-54.webp', spec: '盐帮鲜辣', price: 88, qty: 2 },
+        { dishId: 'wenjiang-yuanzi-55', name: '怪味鲈鱼', photo: '/assets/dishes/hsl-55.webp', spec: '古法慢烧', price: 92, qty: 1 },
       ],
     },
     {
@@ -676,7 +676,7 @@ export function createInitialSnapshot(): AdminSnapshot {
       earnedPoints: 176,
       prepMinutes: 12,
       items: [
-        { dishId: 'wenjiang-yuanzi-54', name: '双椒美蛙', photo: '/assets/dishes/hsl-54.jpg', spec: '盐帮鲜辣', price: 88, qty: 2 },
+        { dishId: 'wenjiang-yuanzi-54', name: '双椒美蛙', photo: '/assets/dishes/hsl-54.webp', spec: '盐帮鲜辣', price: 88, qty: 2 },
       ],
     },
     {
@@ -695,9 +695,9 @@ export function createInitialSnapshot(): AdminSnapshot {
       earnedPoints: 188,
       prepMinutes: 12,
       items: [
-        { dishId: 'wenjiang-shiliujing-63', name: '鲜锅兔', photo: '/assets/dishes/hsl-63.jpg', spec: '盐帮鲜辣', price: 88, qty: 1 },
-        { dishId: 'wenjiang-shiliujing-68', name: '豌豆洗手渣', photo: '/assets/dishes/hsl-68.jpg', spec: '清鲜', price: 38, qty: 1 },
-        { dishId: 'wenjiang-shiliujing-64', name: '火爆腰花', photo: '/assets/dishes/hsl-64.jpg', spec: '猛火', price: 62, qty: 1 },
+        { dishId: 'wenjiang-shiliujing-63', name: '鲜锅兔', photo: '/assets/dishes/hsl-63.webp', spec: '盐帮鲜辣', price: 88, qty: 1 },
+        { dishId: 'wenjiang-shiliujing-68', name: '豌豆洗手渣', photo: '/assets/dishes/hsl-68.webp', spec: '清鲜', price: 38, qty: 1 },
+        { dishId: 'wenjiang-shiliujing-64', name: '火爆腰花', photo: '/assets/dishes/hsl-64.webp', spec: '猛火', price: 62, qty: 1 },
       ],
     },
     {
@@ -716,8 +716,8 @@ export function createInitialSnapshot(): AdminSnapshot {
       earnedPoints: 140,
       prepMinutes: 10,
       items: [
-        { dishId: 'wenjiang-shiliujing-63', name: '鲜锅兔', photo: '/assets/dishes/hsl-63.jpg', spec: '微辣', price: 88, qty: 1 },
-        { dishId: 'wenjiang-shiliujing-64', name: '火爆腰花', photo: '/assets/dishes/hsl-64.jpg', spec: '标准', price: 62, qty: 1 },
+        { dishId: 'wenjiang-shiliujing-63', name: '鲜锅兔', photo: '/assets/dishes/hsl-63.webp', spec: '微辣', price: 88, qty: 1 },
+        { dishId: 'wenjiang-shiliujing-64', name: '火爆腰花', photo: '/assets/dishes/hsl-64.webp', spec: '标准', price: 62, qty: 1 },
       ],
     },
     {
@@ -736,8 +736,8 @@ export function createInitialSnapshot(): AdminSnapshot {
       earnedPoints: 184,
       prepMinutes: 11,
       items: [
-        { dishId: 'zigong-shiliujing-85', name: '火爆脆鳝', photo: '/assets/dishes/hsl-85.jpg', spec: '自贡烈焰', price: 98, qty: 1 },
-        { dishId: 'zigong-shiliujing-84', name: '仔姜田鸡', photo: '/assets/dishes/hsl-84.jpg', spec: '标准', price: 86, qty: 1 },
+        { dishId: 'zigong-shiliujing-85', name: '火爆脆鳝', photo: '/assets/dishes/hsl-85.webp', spec: '自贡烈焰', price: 98, qty: 1 },
+        { dishId: 'zigong-shiliujing-84', name: '仔姜田鸡', photo: '/assets/dishes/hsl-84.webp', spec: '标准', price: 86, qty: 1 },
       ],
     },
     {
@@ -756,8 +756,8 @@ export function createInitialSnapshot(): AdminSnapshot {
       earnedPoints: 170,
       prepMinutes: 12,
       items: [
-        { dishId: 'zigong-shiliujing-85', name: '火爆脆鳝', photo: '/assets/dishes/hsl-85.jpg', spec: '自贡烈焰', price: 98, qty: 1 },
-        { dishId: 'zigong-shiliujing-84', name: '仔姜田鸡', photo: '/assets/dishes/hsl-84.jpg', spec: '标准', price: 86, qty: 1 },
+        { dishId: 'zigong-shiliujing-85', name: '火爆脆鳝', photo: '/assets/dishes/hsl-85.webp', spec: '自贡烈焰', price: 98, qty: 1 },
+        { dishId: 'zigong-shiliujing-84', name: '仔姜田鸡', photo: '/assets/dishes/hsl-84.webp', spec: '标准', price: 86, qty: 1 },
       ],
     },
   ];
@@ -963,7 +963,7 @@ export function createInitialSnapshot(): AdminSnapshot {
       fohScript: '「这道鲜锅兔用的是今天刚到的鲜材，90 秒猛火配嫩仔姜与二荆条急炒，鲜辣回甜。」',
       priceNote: '温江拾六井核实单价 ¥88 · 单店独立定价',
       featuredDishName: '鲜锅兔',
-      featuredDishPhoto: '/assets/dishes/hsl-63.jpg',
+      featuredDishPhoto: '/assets/dishes/hsl-63.webp',
       activeOnScreen: true,
       createdAt: '2026-12-06 10:15',
     },
@@ -979,7 +979,7 @@ export function createInitialSnapshot(): AdminSnapshot {
       fohScript: '「老师您好，外面风大降温，先喝一碗刚熬好的热鸡汤暖暖胃，菜都是现炒马上就好。」',
       priceNote: '自贡宴 · 菜品单价以本店菜单为准',
       featuredDishName: '开水白菜',
-      featuredDishPhoto: '/assets/dishes/hsl-01.jpg',
+      featuredDishPhoto: '/assets/dishes/hsl-01.webp',
       activeOnScreen: true,
       createdAt: '2026-12-06 16:40',
     },
@@ -990,7 +990,7 @@ export function createInitialSnapshot(): AdminSnapshot {
       id: 'col-01',
       storeId: 'zigong-yan',
       dishName: '冬季松茸老鸡汤（宴席位上版）',
-      photo: '/assets/dishes/songrong-jitang.jpg',
+      photo: '/assets/dishes/songrong-jitang.webp',
       stage: 'design',
       owner: '王策划 · 品牌部',
       targetDate: '2026-12-10',
@@ -1004,7 +1004,7 @@ export function createInitialSnapshot(): AdminSnapshot {
       id: 'col-02',
       storeId: 'wenjiang-shiliujing',
       dishName: '嫩仔姜火爆脆鳝',
-      photo: '/assets/dishes/huobao-cuishan.jpg',
+      photo: '/assets/dishes/huobao-cuishan.webp',
       stage: 'kitchen_trial',
       owner: '刘厨师长 · 拾六井',
       targetDate: '2026-12-08',
@@ -1018,7 +1018,7 @@ export function createInitialSnapshot(): AdminSnapshot {
       id: 'col-03',
       storeId: 'wenjiang-yazhouwan',
       dishName: '脆皮兔卷（双语宴请卡升级）',
-      photo: '/assets/dishes/hsl-08.jpg',
+      photo: '/assets/dishes/hsl-08.webp',
       stage: 'foh_tasting',
       owner: '周店长 · 亚洲湾店',
       targetDate: '2026-12-07',
@@ -1032,7 +1032,7 @@ export function createInitialSnapshot(): AdminSnapshot {
       id: 'col-04',
       storeId: 'wenjiang-yuanzi',
       dishName: '双椒美蛙 · 庭院竹影版',
-      photo: '/assets/dishes/zijiang-tianji.jpg',
+      photo: '/assets/dishes/zijiang-tianji.webp',
       stage: 'published',
       owner: '林主管 · 院子店',
       targetDate: '2026-12-05',

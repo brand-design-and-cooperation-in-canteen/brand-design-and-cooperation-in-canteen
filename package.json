@@ -3,13 +3,17 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
+  "engines": {
+    "node": ">=24.0.0"
+  },
   "scripts": {
-    "dev": "tsx server.ts",
+    "dev": "node --watch server.ts",
     "build": "vite build",
-    "build:pages": "tsx scripts/build-pages.mjs",
+    "build:pages": "node scripts/build-pages.mjs",
     "lint": "tsc --noEmit",
     "preview": "vite preview --port 3000",
-    "start": "node server.ts"
+    "start": "node server.ts",
+    "test": "node --test src/lib/adminLogic.test.ts src/lib/money.test.ts src/lib/manualOrderDraft.test.ts src/server/phase1-sse.test.ts src/server/phase2.test.ts"
   },
   "dependencies": {
     "express": "^5.1.0",
@@ -25,7 +29,6 @@
     "@types/react-dom": "^19.1.2",
     "@vitejs/plugin-react": "^4.4.1",
     "tailwindcss": "^4.1.4",
-    "tsx": "^4.19.3",
     "typescript": "^5.8.3",
     "vite": "^6.3.2"
   }

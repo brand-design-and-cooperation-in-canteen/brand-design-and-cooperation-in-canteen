@@ -7,15 +7,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { createInitialSnapshot } from '../data/seedData';
-import { applySnapshotDeltaPatch } from '../lib/adminLogic';
-import type { AdminOrder, AdminSnapshot, SseSnapshotEvent } from '../types/admin';
+import { createInitialSnapshot } from '../data/seedData.ts';
+import { applySnapshotDeltaPatch } from '../lib/adminLogic.ts';
+import type { AdminOrder, AdminSnapshot, SseSnapshotEvent } from '../types/admin.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const SERVER_ENTRY = path.join(REPO_ROOT, 'server.ts');
-const TSX_CLI = path.join(REPO_ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs');
+// Native Node 24 TypeScript stripping: spawn `node server.ts` directly (no tsx)
 
 interface ParsedSseFrame {
   id?: string;
@@ -106,7 +106,7 @@ async function startIsolatedServer(
   extraEnv: Record<string, string> = {},
 ): Promise<{ port: number; proc: ChildProcess; stop: () => Promise<void> }> {
   const port = await getFreePort();
-  const proc = spawn(process.execPath, [TSX_CLI, SERVER_ENTRY], {
+  const proc = spawn(process.execPath, [SERVER_ENTRY], {
     cwd,
     env: {
       ...process.env,
@@ -783,7 +783,7 @@ describe('Phase 1 — Zero-Copy Coalesced SSE Hub, Last-Event-ID Ring Buffer, Ba
     }
   });
 
-  it('maintains 2,000-order cap without evicting active orders and caps oversized batch-urge frames in the ring buffer', async () => {
+  it('retains all orders without a hard cap and caps oversized batch-urge frames in the ring buffer', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hsl-p1-2000-cap-'));
     fs.mkdirSync(path.join(tmpDir, '.data'), { recursive: true });
 
@@ -830,7 +830,9 @@ describe('Phase 1 — Zero-Copy Coalesced SSE Hub, Last-Event-ID Ring Buffer, Ba
     try {
       srv = await startIsolatedServer(tmpDir);
 
-      // 1. Prepend new order at 2,000 cap: must evict index 1998 (oldest terminal), preserving index 1999 (active 待接单)
+      // 1. Prepend new order on top of 2,000 retained orders: no hard cap any
+      //    more (SQLite-backed retention), so nothing is evicted — neither the
+      //    active tail order (index 1999) nor the oldest terminal order (1998).
       const createRes = await httpRequest(srv.port, '/api/v1/orders', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -848,11 +850,11 @@ describe('Phase 1 — Zero-Copy Coalesced SSE Hub, Last-Event-ID Ring Buffer, Ba
       const { orders: retained } = JSON.parse(listRes.body.toString('utf-8')) as {
         orders: AdminOrder[];
       };
-      assert.equal(retained.length, 2000);
+      assert.equal(retained.length, 2001);
       const retainedIds = new Set(retained.map((o) => o.id));
       assert.ok(retainedIds.has(created.order.id), 'New order must be retained');
       assert.ok(retainedIds.has('HSL-261210-2000'), 'Active order at tail must NOT be evicted');
-      assert.ok(!retainedIds.has('HSL-261210-1999'), 'Oldest terminal order must be evicted');
+      assert.ok(retainedIds.has('HSL-261210-1999'), 'Oldest terminal order must be retained (no hard cap)');
 
       // 2. Oversized batch-urge (> 64 KB) still broadcasts live to connected clients,
       //    while Last-Event-ID replay crossing it safely falls back to compact fullReset

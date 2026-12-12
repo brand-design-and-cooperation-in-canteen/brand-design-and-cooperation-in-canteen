@@ -69,14 +69,14 @@ import {
   validateBrandThemeWcag,
   VI_PRESETS,
   VOICE_PRESETS,
-} from './adminLogic';
+} from './adminLogic.ts';
 import {
   buildLinearBandPath,
   buildMonotonePath,
   computeNiceAxisTicks,
-} from './chartMath';
-import type { AdminDish, AdminOrder, AdminSnapshot, MemberRecord, StoreId, StoreProfile } from '../types/admin';
-import { createInitialSnapshot } from '../data/seedData';
+} from './chartMath.ts';
+import type { AdminDish, AdminOrder, AdminSnapshot, MemberRecord, StoreId, StoreProfile } from '../types/admin.ts';
+import { createInitialSnapshot } from '../data/seedData.ts';
 import {
   buildYanhuExportPayload,
   flushDbNow,
@@ -88,7 +88,7 @@ import {
   persistDb,
   resetDb,
   subscribeDbChanges,
-} from '../server/storeDb';
+} from '../server/storeDb.ts';
 import zlib from 'node:zlib';
 import { gunzipSync } from 'node:zlib';
 

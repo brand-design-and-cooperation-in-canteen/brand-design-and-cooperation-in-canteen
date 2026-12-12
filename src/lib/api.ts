@@ -121,12 +121,14 @@ export const adminApi = {
     storeId: StoreId | 'all' = 'all',
     overloadThresholdPct = 85,
     metric: 'portions' | 'orders' = 'portions',
+    options?: { includeDishTrends?: boolean },
   ) => {
     if (import.meta.env.VITE_STATIC_DEMO === 'true') {
-      return loadStaticDemoApi().then((s) => s.getOverviewView(storeId, overloadThresholdPct, metric));
+      return loadStaticDemoApi().then((s) => s.getOverviewView(storeId, overloadThresholdPct, metric, options));
     }
+    const trendsQuery = options?.includeDishTrends === false ? '&includeDishTrends=0' : '';
     return requestJson<OverviewPrecomputedBundle>(
-      `/api/v1/views/overview?storeId=${encodeURIComponent(storeId)}&threshold=${overloadThresholdPct}&metric=${metric}`,
+      `/api/v1/views/overview?storeId=${encodeURIComponent(storeId)}&threshold=${overloadThresholdPct}&metric=${metric}${trendsQuery}`,
     );
   },
 

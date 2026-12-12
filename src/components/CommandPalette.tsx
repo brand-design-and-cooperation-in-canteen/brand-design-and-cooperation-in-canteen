@@ -264,10 +264,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = React.memo(({
       onKeyDown={handleKeyDown}
     >
       <div
-        className="w-full max-w-xl rounded-[16px] bg-xuan-paper border border-gold/45 shadow-[0_24px_60px_-16px_rgba(16,12,9,0.55)] overflow-hidden"
+        className="w-full max-w-xl rounded-[16px] bg-xuan-paper border border-gold/50 shadow-[0_24px_60px_-16px_rgba(16,12,9,0.55)] overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center gap-2.5 px-4 py-3 bg-lacquer text-on-lacquer border-b border-gold/30">
+        <div className="flex items-center gap-2.5 px-4 py-3 bg-lacquer text-on-lacquer border-b border-gold/25">
           <Search className="w-4 h-4 text-gold-soft shrink-0" />
           <input
             ref={inputRef}
@@ -337,7 +337,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = React.memo(({
                             : item.badgeTone === 'jade'
                               ? 'bg-jade-soft text-jade-deep'
                               : item.badgeTone === 'gold'
-                                ? 'bg-gold/20 text-gold-deep'
+                                ? 'bg-gold/25 text-gold-deep'
                                 : 'bg-xuan-sand text-ink-muted'
                         }`}
                       >
@@ -348,7 +348,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = React.memo(({
                       <kbd
                         className={`px-1.5 py-0.5 rounded text-[10px] font-mono-num border ${
                           active
-                            ? 'border-gold-soft/40 text-gold-soft'
+                            ? 'border-gold-soft/50 text-gold-soft'
                             : 'border-xuan-hairline text-ink-muted bg-xuan'
                         }`}
                       >

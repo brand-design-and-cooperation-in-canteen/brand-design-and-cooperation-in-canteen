@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import type { AdminDish } from '../types/admin';
+import type { AdminDish } from '../types/admin.ts';
 import {
   adjustManualDishQuantity,
   buildManualOrderDraftSummary,
   MAX_MANUAL_ORDER_QTY,
   setManualDishQuantity,
   toggleManualDishSelection,
-} from './manualOrderDraft';
+} from './manualOrderDraft.ts';
 
 const storeADishes: AdminDish[] = [
   {
