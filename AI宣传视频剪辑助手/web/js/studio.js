@@ -6,6 +6,8 @@
   const rate = 24000, duration = 15, fps = 24;
   const pictures = new Map();
   const footage = window.YH.liveShots;
+  const framing = window.YH.framing, focusMap = $("#adFocusMap"), fit = $("#adFit");
+  let tracking, anchor;
   const inPoint = $("#adIn"), liveGain = $("#adLiveGain");
   const visual = scene => scene.live?.video || scene.photo || pictures.get(scene.key);
   let singleEnd = null;
@@ -41,11 +43,30 @@
   const ease = t => .5 - .5 * Math.cos(Math.PI * Math.min(1, Math.max(0, t)));
   const endAt = i => scenes[i + 1]?.start ?? duration;
 
-  function picture(scene, t, target) {
+  function subject(scene, t) {
+    const box = scene.box || {x: .5, y: .5, w: .2, h: .25};
+    return scene.track ? {...box, ...framing.position(scene.track, t - scene.start)} : box;
+  }
+
+  function picture(scene, t, target, clock) {
     const image = visual(scene);
     if (!image) {
       target.fillStyle = "#382922";
       target.fillRect(0, 0, canvas.width, canvas.height);
+      return;
+    }
+    if (scene.fit === "contain") {
+      const scale = Math.min(canvas.width / image.width, canvas.height / image.height);
+      const w = image.width * scale, h = image.height * scale;
+      target.fillStyle = "#201a16";
+      target.fillRect(0, 0, canvas.width, canvas.height);
+      target.drawImage(image, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
+      return;
+    }
+    if (scene.fit === "follow") {
+      const frame = framing.crop(image, canvas.width / canvas.height, subject(scene, clock));
+      target.drawImage(image, frame.x * image.width, frame.y * image.height, frame.width * image.width,
+        frame.height * image.height, 0, 0, canvas.width, canvas.height);
       return;
     }
     const pan = scene.motion === "pan";
@@ -92,7 +113,7 @@
   function drawShot(i, t, target) {
     const start = scenes[i].start - overlap(scenes[i]);
     const end = endAt(i) + overlap(scenes[i + 1]);
-    picture(scenes[i], (t - start) / (end - start), target);
+    picture(scenes[i], (t - start) / (end - start), target, t);
   }
 
   function blend(i, t) {
@@ -155,6 +176,7 @@
     const enter = ease((t - scene.start - overlap(scene) * .45) / .34);
     const exit = scenes[i + 1] ? ease((endAt(i) - t - overlap(scenes[i+1]) * .55) / .22) : 1;
     lettering(scene, enter * exit, i === scenes.length - 1);
+    if (!exporting && !tracking && $("#adFraming").open) drawFocus(scene, t);
     return i;
   }
 
@@ -164,6 +186,10 @@
     $("#adTitle").value = scene.title;
     $("#adLine").value = scene.line;
     $("#adMotion").value = scene.motion;
+    fit.value = scene.fit || "manual";
+    $("#adMotion").disabled = fit.value !== "manual";
+    $("#adUndoFocus").disabled = !scene.undoFocus;
+    $("#adTrack").hidden = !scene.live;
     transition.disabled = i === 0;
     transition.value = scene.transition;
     length.disabled = scene.transition === "cut";
@@ -428,7 +454,7 @@
       footage.release(shot);
       Object.assign(shot, {live, x: .5, y: .5, motion: "still"});
       live.video.onseeked = () => {
-        if (!exporting && !player && !play.disabled && shot.live === live) {
+        if (!tracking && !exporting && !player && !play.disabled && shot.live === live) {
           draw(time);
           if (shot === scenes[index]) thumbnails();
         }
@@ -441,6 +467,7 @@
   inPoint.oninput = () => {
     const shot = scenes[index];
     shot.live.offset = Number(inPoint.value);
+    shot.track = shot.undoFocus = null;
     select(index);
     seek(shot.start);
   };
@@ -477,9 +504,85 @@
       status.textContent = "";
     } catch { status.textContent = "请选择 24 MB 以内的 JPG、PNG 或 WebP 照片"; }
   };
+  function drawFocus(scene, clock) {
+    const image = visual(scene);
+    if (!image) return;
+    const c = focusMap.getContext("2d");
+    const w = focusMap.width = Math.round(480 * Math.min(1, image.width / image.height));
+    const h = focusMap.height = Math.round(w * image.height / image.width);
+    focusMap.style.maxWidth = `${w}px`;
+    c.drawImage(image, 0, 0, w, h);
+    const box = subject(scene, clock);
+    const frame = framing.crop(image, Number($("#adRatioCheck").value), box);
+    if (scene.fit === "contain") Object.assign(frame, {x: 0, y: 0, width: 1, height: 1});
+    else if (scene.fit !== "follow") {
+      frame.x = (1 - frame.width) * scene.x;
+      frame.y = (1 - frame.height) * scene.y;
+    }
+    c.lineWidth = 2;
+    c.strokeStyle = "#71ffce";
+    c.strokeRect(frame.x*w, frame.y*h, frame.width*w, frame.height*h);
+    c.strokeStyle = "#ffbd55";
+    c.strokeRect((box.x-box.w/2)*w, (box.y-box.h/2)*h, box.w*w, box.h*h);
+    const lost = scene.track?.filter(point => point.lost).length || 0;
+    $("#adFocusInfo").textContent = `主体保留 ${framing.retention(box, frame)}%` + (lost ? ` · ${lost} 个采样点失跟，已保持位置` : "");
+  }
+  function rememberFocus(scene) {
+    const {fit, box, track, x, y} = scene;
+    scene.undoFocus = {fit, box, track, x, y};
+    cachedFilm = null;
+  }
+  function updateFocus() { select(index); draw(time); }
+  $("#adFraming").ontoggle = () => { if ($("#adFraming").open) drawFocus(scenes[index], time); };
+  $("#adRatioCheck").onchange = updateFocus;
+  fit.onchange = () => { rememberFocus(scenes[index]); scenes[index].fit = fit.value; updateFocus(); };
+  $("#adUndoFocus").onclick = () => {
+    const scene = scenes[index];
+    Object.assign(scene, scene.undoFocus, {undoFocus: null});
+    cachedFilm = null;
+    updateFocus();
+  };
+  function cursor(e) {
+    const r = focusMap.getBoundingClientRect();
+    return {x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height};
+  }
+  focusMap.onpointerdown = e => {
+    if (play.disabled) return;
+    stop();
+    anchor = cursor(e);
+    focusMap.setPointerCapture(e.pointerId);
+  };
+  focusMap.onpointerup = e => {
+    if (!anchor || !focusMap.hasPointerCapture(e.pointerId)) return;
+    const scene = scenes[index], end = cursor(e), {clamp} = window.YH.utils;
+    const w = clamp(Math.abs(end.x-anchor.x) || .2, .06, 1);
+    const h = clamp(Math.abs(end.y-anchor.y) || .25, .06, 1);
+    rememberFocus(scene);
+    scene.box = {x: clamp((end.x+anchor.x)/2, w/2, 1-w/2), y: clamp((end.y+anchor.y)/2, h/2, 1-h/2), w, h};
+    scene.track = anchor = null;
+    scene.fit = "follow";
+    updateFocus();
+  };
+  $("#adTrack").onclick = async () => {
+    const scene = scenes[index];
+    if (!scene.live || tracking) return;
+    stop();
+    tracking = new AbortController();
+    busy(true);
+    status.textContent = "正在跟随主体…";
+    try {
+      const points = await framing.track(scene, subject(scene, time), time, scene.start - overlap(scene),
+        endAt(index) + overlap(scenes[index+1]), tracking.signal);
+      rememberFocus(scene);
+      scene.track = points;
+      scene.fit = "follow";
+      status.textContent = `跟随完成 · ${points.length} 个采样点`;
+    } catch (error) { status.textContent = tracking.signal.aborted ? "已取消跟随" : error.message; }
+    finally { tracking = null; busy(false); select(index); seek(time); }
+  };
   let drag;
   canvas.onpointerdown = e => {
-    if (play.disabled) return;
+    if (play.disabled || fit.value !== "manual") return;
     stop();
     canvas.setPointerCapture(e.pointerId);
     const shot = scenes[index];
@@ -948,7 +1051,7 @@
   }
   $("#adExport").onclick = () => exportFilm(false);
   $("#adInsert").onclick = () => exportFilm(true);
-  $("#adCancel").onclick = () => speechJob ? cancelSpeech() : exporting?.abort();
+  $("#adCancel").onclick = () => speechJob ? cancelSpeech() : (tracking || exporting)?.abort();
   $("#adCover").onclick = async () => {
     window.YH.founder.recheck();
     stop();
