@@ -66,16 +66,26 @@ window.YH.liveShots = (() => {
     }
   }
 
+  function handle(previous, scene) {
+    if (!previous || !scene || scene.transition === "cut") return 0;
+    const requested = scene.length / 2;
+    if (scene.transition === "dip") return requested;
+    const outgoing = previous.live;
+    const tail = outgoing ? outgoing.video.duration - outgoing.offset - (scene.start - previous.start) : Infinity;
+    const available = Math.min(requested, scene.live?.offset ?? Infinity, tail);
+    return available < 1 / 24 ? 0 : available;
+  }
+
   function sourceTime(scene, t) {
     const {offset, video} = scene.live;
     // Seek just inside the frame so fractional timestamps do not resolve to its predecessor.
-    return Math.min(video.duration - .001, offset + Math.max(0, t - scene.start) + .0005);
+    return Math.min(video.duration - .001, Math.max(0, offset + t - scene.start) + .0005);
   }
 
   function sync(scene, t, playing) {
     const {video} = scene.live;
     const at = sourceTime(scene, t);
-    const run = playing && t >= scene.start && at < video.duration - .001;
+    const run = playing && at < video.duration - .001;
     if (!run) video.pause();
     if (Math.abs(video.currentTime - at) > (run ? .08 : .001)) video.currentTime = at;
     if (run && video.paused) video.play().catch(() => {});
@@ -106,5 +116,5 @@ window.YH.liveShots = (() => {
     voice.connect(gain).connect(audio.destination);
     voice.start(scene.start, offset, span);
   }
-  return {open, release, sync, frame, mix};
+  return {open, release, sync, frame, mix, handle};
 })();
