@@ -87,6 +87,9 @@ def main() -> int:
     check("状态接口不暴露模型与服务地址", not any(key in info for key in
           ("visionModel", "transcribeModel", "textModel", "engineReason")))
 
+    status, body = get("/api/presets")
+    check("GET /api/presets 提供本版本配置", status == 200 and json.loads(body) == presets)
+
     print("\n[2] 静态资源与目录安全")
     check("首页可访问", get("/")[0] == 200)
     check("app.js 可访问", get("/app.js")[0] == 200)
