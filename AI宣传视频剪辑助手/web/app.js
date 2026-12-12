@@ -53,9 +53,16 @@
     toastTimer = setTimeout(() => els.toast.classList.remove("show"), 2400);
   }
 
+  let scriptRevision = 0;
+  function withoutInterview(brief, words) {
+    let sellingPoint = brief.sellingPoint || "";
+    for (const part of words.split(/(?<=[。！？；])/u).filter(Boolean)) sellingPoint = sellingPoint.replaceAll(part.trim(), "");
+    return {...brief, sellingPoint: sellingPoint.trim()};
+  }
   function saveLocal() {
     els.saveState.textContent = "保存中…";
-    localStorage.setItem("yanhu-project", JSON.stringify({ brief: state.brief, script: state.script?.unquoted || state.script }));
+    const brief = withoutInterview(state.brief, window.YH.founder?.recheck() || "");
+    localStorage.setItem("yanhu-project", JSON.stringify({brief, script: state.script?.unquoted || state.script}));
     setTimeout(() => { els.saveState.textContent = "已保存剧本"; }, 350);
   }
 
@@ -184,11 +191,17 @@
 
   els.briefForm.addEventListener("submit", async event => {
     event.preventDefault();
+    const words = window.YH.founder.recheck();
+    const revision = ++scriptRevision;
     state.brief = getBrief();
+    const clean = withoutInterview(state.brief, words);
     const submitBtn = $(".generate", els.briefForm);
     if (submitBtn) { submitBtn.disabled = true; submitBtn.dataset.label = submitBtn.textContent; submitBtn.textContent = "生成中…"; }
     try {
-      state.script = await buildScript(state.brief);
+      const generated = await buildScript(state.brief);
+      if (revision !== scriptRevision) return;
+      if (words && clean.sellingPoint !== state.brief.sellingPoint) generated.unquoted = generateScript(clean);
+      state.script = generated;
       renderScript();
       updatePreviewRatio();
       saveLocal();
@@ -234,6 +247,7 @@
   els.dropZone.addEventListener("drop", event => handleFiles(event.dataTransfer.files));
 
   function renderAssets() {
+    document.dispatchEvent(new Event("yh:assets-updated"));
     refreshSpeechAssets();
     els.assetCount.textContent = `${state.assets.length} 个视频`;
     els.dropZone.classList.toggle("hidden", state.assets.length > 0);
@@ -716,6 +730,12 @@
     updateCoverage();
     document.dispatchEvent(new CustomEvent("yh:timeline-change"));
   }
+  const resetCutaways = window.YH.cutaways.init(state, () => {
+    state.history = state.history.filter(entry => !JSON.parse(entry).timeline.some(clip => clip.cutaway));
+    document.dispatchEvent(new Event("yh:cutaway-change"));
+    notifyTimeline();
+    updateProgramUI();
+  }, previewAsset);
 
   function renderTimeline() {
     const total = totalDuration();
@@ -977,7 +997,9 @@
 
   $("#newProjectBtn").addEventListener("click", () => {
     if (!confirm("确定新建项目？当前素材与时间线会被清空。")) return;
+    scriptRevision++;
     window.YH.promo.reset();
+    resetCutaways();
     window.YH.founder.reset();
     window.YH.studio.reset();
     $("#musicFile").value = "";
@@ -1021,13 +1043,14 @@
   }
 
   window.YH.editor = {
-    withdrawInterview() {
+    withdrawInterview(words) {
+      scriptRevision++;
+      state.brief = withoutInterview(state.brief, words);
       const affected = state.timeline.some(clip => clip.interview);
       state.history = state.history.filter(entry => !JSON.parse(entry).timeline.some(clip => clip.interview));
       if (state.script?.unquoted) {
         state.script = state.script.unquoted;
         renderScript();
-        saveLocal();
       }
       if (affected) {
         stopProgram();
@@ -1036,8 +1059,10 @@
       }
       renderTimeline();
       document.dispatchEvent(new Event("yh:interview-withdrawn"));
+      if (words) saveLocal();
     },
     useStory(brief, script) {
+      scriptRevision++;
       const clips = state.timeline.filter(c => !c.interview);
       if (script.interview) {
         if (clips.length >= 32 || clips.reduce((sum, c) => sum + clipDuration(c), 0) + script.interview.end - script.interview.start > 180) {
@@ -1071,7 +1096,7 @@
       return state.timeline.map(clip => ({
         id: clip.id, assetId: clip.assetId, name: clip.name,
         start: clip.start, end: clip.end, locked: clip.locked, focus: clip.focus,
-        role: clip.role, scene: clip.storyMatch?.name, interview: clip.interview
+        role: clip.role, scene: clip.storyMatch?.name, interview: clip.interview, cutaway: clip.cutaway
       }));
     },
     getAssets() {

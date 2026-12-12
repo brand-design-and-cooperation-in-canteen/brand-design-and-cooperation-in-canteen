@@ -431,9 +431,9 @@
   };
   $("#adSettings").onfocusin = () => { if (!speechJob) stop(); };
   $("#adSettings").oninput = event => {
-    if (scenes[index].quote && ["adTitle", "adLine"].includes(event.target.id)) {
-      delete scenes[index].quote;
-    }
+    const ref = scenes[index].quote;
+    if (ref && event.target.id === "adTitle") ref.titleEdited = true;
+    if (ref && event.target.id === "adLine") ref.lineEdited = true;
     Object.assign(scenes[index], {title: $("#adTitle").value, line: $("#adLine").value, motion: $("#adMotion").value});
     strip.children[index].title = scenes[index].title;
     draw(time);
@@ -607,8 +607,9 @@
     for (const scene of scenes) {
       if (!scene.quote) continue;
       if (!quote.hidden && scene.quote.source === source && scene.quote.words === words) continue;
-      scene.title = scene.quote.title;
-      scene.line = scene.quote.line;
+      const ref = scene.quote;
+      scene.title = ref.titleEdited ? scene.title.replaceAll(ref.words, "") : ref.title;
+      scene.line = ref.lineEdited ? scene.line.replaceAll(ref.words, "") : ref.line;
       delete scene.quote;
       changed = true;
     }
@@ -652,6 +653,7 @@
     }
     const shot = scenes[index];
     shot.quote ||= {source: $("#filmSource").value.trim(), words, title: shot.title, line: shot.line};
+    shot.quote.titleEdited = shot.quote.lineEdited = false;
     shot.title = "何世榴说";
     shot.line = `“${words}”`;
     thumbnails();

@@ -104,7 +104,7 @@ window.YH.director = (() => {
       }
       duration += span;
       return {asset: clip.assetId, start: clip.start, end: clip.start + span, focus: clip.focus,
-        steady: !!(clip.locked || speech), role, dialogue,
+        steady: !!(clip.locked || speech), role, dialogue, cutaway: clip.interview ? clip.cutaway : undefined,
         allowTail: !clip.locked && !speech && ["后厨", "菜品", "门店"].includes(role) &&
           !window.YH.subtitles.transcriptFor(media.get(clip.assetId))};
     });

@@ -304,6 +304,7 @@
               </div>
               <div id="programStage" class="program-stage ratio-vertical">
                 <video id="programVideo" playsinline preload="auto"></video>
+                <video id="cutawayPreview" hidden muted playsinline preload="metadata"></video>
                 <div id="promoOverlay" hidden><b></b><span></span></div>
                 <div id="programEmpty" class="program-empty"><span>▶</span><b>这里将连续播放最终成片</b><small>先分析素材，再让 AI 生成第一版剪辑</small></div>
                 <div id="programSubtitle" class="program-subtitle hidden"></div>
@@ -363,6 +364,18 @@
                 <div id="captionTrack" class="track caption-track"><span>尚未生成字幕轨</span></div>
               </div>
               <div id="clipInspector" class="clip-inspector hidden"></div>
+              <section id="cutaways" hidden>
+                <h3>采访配画</h3><p id="cutawayQuote"></p>
+                <div class="speech-controls"><select id="cutawayAsset" aria-label="配画素材"></select>
+                  <select id="cutawayStore" aria-label="素材门店"><option value="">核对门店</option><option>温江店</option><option>院子店</option><option>自贡店</option></select>
+                  <input id="cutawayTags" maxlength="100" placeholder="画面内容，如红烧肉、传菜口接盘" aria-label="画面标签">
+                  <label>入点（秒） <input type="number" id="cutawayStart" min="0" step="0.1" value="0"></label>
+                  <label><input type="checkbox" id="cutawayApproved"> 已核准此段配画</label>
+                  <button class="button ghost" id="cutawayAdd">登记片段</button>
+                </div>
+                <div id="cutawayChoices"></div><output id="cutawayInfo"></output>
+                <div class="speech-controls"><button id="cutawayRemove" class="button ghost" hidden>恢复采访画面</button><button id="cutawayList" class="button ghost">导出补拍清单</button></div>
+              </section>
               <div class="timeline-hint"><span>拖拽片段可排序 · 点击片段定位播放头 · 空格播放/暂停 · Ctrl+Z 撤销</span><label>时间线缩放 <input id="timelineZoom" type="range" min="16" max="60" value="28" /></label></div>
             </div>
 
@@ -617,6 +630,7 @@
     <script src="./js/studio.js"></script>
     <script src="./js/vision-analysis.js"></script>
     <script src="./brand.js"></script>
+    <script src="./js/cutaways.js"></script>
     <script src="./app.js"></script>
     <script src="./capture.js"></script>
     <script src="./menu.js"></script>

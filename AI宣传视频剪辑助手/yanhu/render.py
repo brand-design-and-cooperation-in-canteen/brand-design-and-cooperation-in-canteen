@@ -248,6 +248,7 @@ def build_command(payload: dict, job_dir: Path) -> tuple[list[str], float]:
     tails = []
     total = 0.0
     sources: dict[str, tuple[Path, dict]] = {}
+    cutaways = []
 
     for index, clip in enumerate(clips):
         name = _safe(clip.get("asset") or "", 40)
@@ -314,6 +315,8 @@ def build_command(payload: dict, job_dir: Path) -> tuple[list[str], float]:
                 f"anullsrc=channel_layout=stereo:sample_rate=48000,"
                 f"atrim=0:{duration:.3f},asetpts=PTS-STARTPTS[a{index}]"
             )
+        if clip.get("cutaway"):
+            cutaways.append((clip["cutaway"], total, duration))
         concat_parts.append(f"[v{index}][a{index}]")
         total += duration
 
@@ -378,6 +381,26 @@ def build_command(payload: dict, job_dir: Path) -> tuple[list[str], float]:
 
     font = _font_for_job(job_dir)
     label = "vcat"
+    for index, (cut, offset, length) in enumerate(cutaways):
+        if not isinstance(cut, dict) or cut.get("approved") is not True or not isinstance(cut.get("asset"), str):
+            raise media.MediaError("请确认配画授权")
+        start, span, at = (cut.get(key) for key in ("start", "duration", "at"))
+        if not all(type(t) in (int, float) and math.isfinite(t) for t in (start, span, at)) or not (
+                start >= 0 and span >= .1 and at >= 0 and at + span <= length + .001):
+            raise media.MediaError("配画时间超出采访范围")
+        name = _safe(cut["asset"], 40)
+        source = next((session / "media").glob(f"{name}.*"), None)
+        if not source or media.probe(source)["duration"] + .001 < start + span:
+            raise media.MediaError("配画素材不足，请重新选段")
+        stream = len(inputs) // 2
+        inputs.extend(["-i", str(source)])
+        begin = offset + at
+        filters.append(f"[{stream}:v]trim=start={start:.6f}:duration={span:.6f},setpts=PTS-STARTPTS,fps=30,"
+                       f"scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2,"
+                       f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,setpts=PTS+{begin:.6f}/TB[insert{index}]")
+        filters.append(f"[{label}][insert{index}]overlay=eof_action=pass:repeatlast=0:"
+                       f"enable='between(t,{begin:.6f},{begin+span:.6f})'[story{index}]")
+        label = f"story{index}"
     if payload.get("promotion"):
         layers = _promo_filters(payload["promotion"], job_dir, font, width, height, total)
         filters.append(f"[{label}]{','.join(layers)}[promoted]")
