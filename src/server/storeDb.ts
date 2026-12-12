@@ -1037,14 +1037,30 @@ export async function resetStoreRuntimeForTest(options: {
 
 export function persistDb(next: AdminSnapshot, patch?: SnapshotDeltaPatch): void {
   const prevRevision = currentRevision;
-  currentRevision += 1;
+  const nextRevision = currentRevision + 1;
   const serverNow = new Date().toISOString();
   const stamped: AdminSnapshot = {
     ...next,
-    revision: currentRevision,
+    revision: nextRevision,
     serverNow,
   };
   const prevDb = memoryDb;
+
+  // Commit to SQLite FIRST; if durable write fails, throw without mutating
+  // in-memory state, incrementing revision, or emitting SSE events.
+  try {
+    if (patch && !patch.fullReset && prevDb) {
+      writePatchToSqlite(stamped, patch, nextRevision, serverNow);
+    } else {
+      writeFullSnapshotToSqlite(stamped, nextRevision, serverNow);
+    }
+    walSyncCount += 1;
+  } catch (err) {
+    recordPersistenceError('snapshot_write', err, getSqliteFilePath());
+    throw err;
+  }
+
+  currentRevision = nextRevision;
   memoryDb = stamped;
   invalidateDerivedCaches(patch);
 
@@ -1059,17 +1075,6 @@ export function persistDb(next: AdminSnapshot, patch?: SnapshotDeltaPatch): void
     for (let i = 0; i < patch.ordersUpsert.length; i++) {
       stringifyItemCached(patch.ordersUpsert[i]);
     }
-  }
-
-  try {
-    if (patch && !patch.fullReset && prevDb) {
-      writePatchToSqlite(stamped, patch, currentRevision, serverNow);
-    } else {
-      writeFullSnapshotToSqlite(stamped, currentRevision, serverNow);
-    }
-    walSyncCount += 1;
-  } catch (err) {
-    recordPersistenceError('snapshot_write', err, getSqliteFilePath());
   }
 
   if (subscribers.size > 0) {
@@ -1247,12 +1252,14 @@ export function getOverviewViewEtag(
   overloadThresholdPct: number,
   metric: 'portions' | 'orders' = 'portions',
   includeDishTrends = true,
+  nowMs?: number,
 ): string {
   ensureLoaded();
   const clampedThreshold = clampOverloadThresholdPct(overloadThresholdPct);
   const metricSuffix = metric === 'orders' ? '-orders' : '';
   const trendsSuffix = includeDishTrends ? '' : '-nodishtrends';
-  return `W/"${dbInstanceToken}-ov-${domainRevs.overview}-${storeFilter}-${clampedThreshold}${metricSuffix}${trendsSuffix}"`;
+  const bucketSuffix = nowMs !== undefined ? `-b${getOverviewTimeBucketMs(nowMs)}` : '';
+  return `W/"${dbInstanceToken}-ov-${domainRevs.overview}-${storeFilter}-${clampedThreshold}${metricSuffix}${trendsSuffix}${bucketSuffix}"`;
 }
 
 function resolveReadEndpointMeta(
@@ -1459,7 +1466,7 @@ export async function getSerializedOverviewViewAsync(
     const includeDishTrends = options?.includeDishTrends !== false;
     const bucketMs = getOverviewTimeBucketMs(options?.nowMs ?? Date.now());
     const cacheKey = `overview:${storeFilter}:${clampedThreshold}:${metric}:${bucketMs}:${includeDishTrends ? 'trends' : 'notrends'}`;
-    const etag = getOverviewViewEtag(storeFilter, clampedThreshold, metric, includeDishTrends);
+    const etag = getOverviewViewEtag(storeFilter, clampedThreshold, metric, includeDishTrends, bucketMs);
     const entry = getOrBuildEndpointEntry(cacheKey, domainRevs.overview, etag, () =>
       JSON.stringify(
         projectCompleteOverviewBundle(inc, loaded, storeFilter, bucketMs, clampedThreshold, metric, {

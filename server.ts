@@ -2648,7 +2648,7 @@ async function startServer() {
         // `?includeDishTrends=0` drops dishSalesTrends ({}), saving ~17 KB; absent = full bundle
         const includeDishTrends = params?.get('includeDishTrends') !== '0';
         const overviewNowMs = Date.now();
-        const earlyEtag = getOverviewViewEtag(storeFilter, threshold, metric, includeDishTrends);
+        const earlyEtag = getOverviewViewEtag(storeFilter, threshold, metric, includeDishTrends, overviewNowMs);
         if (matchesIfNoneMatch(req.headers['if-none-match'], earlyEtag)) {
           sendNotModified304(res, earlyEtag, 'no-cache', 'Accept-Encoding');
           return true;

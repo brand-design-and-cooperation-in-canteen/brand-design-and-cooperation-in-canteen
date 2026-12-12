@@ -2222,7 +2222,7 @@ export function applySnapshotDeltaPatch(
         nextOrders.push(o);
       }
     }
-    if (nextOrders.length !== next.orders.length || orderMap) {
+    if (nextOrders.length !== next.orders.length || orderMap || evictedSet) {
       ensureCopy();
       if (orderMap && matchedOrderIds) {
         const addedOrders = patch.ordersUpsert!.filter(

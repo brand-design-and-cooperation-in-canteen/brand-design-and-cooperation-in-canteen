@@ -561,7 +561,7 @@ describe('Phase 2B — GET /api/v1/views/overview full bundle, metric & ETag', (
       const resAll = await httpRequest(srv.port, '/api/v1/views/overview');
       assert.equal(resAll.statusCode, 200);
       const etagAll = String(resAll.headers.etag || '');
-      assert.ok(etagAll.includes('-ov-100-all-85"'), `portions ETag must keep legacy format, got: ${etagAll}`);
+      assert.ok(/-ov-100-all-85-b\d+"$/.test(etagAll), `portions ETag must include 30s time bucket, got: ${etagAll}`);
       const bundleAll = JSON.parse(resAll.body.toString('utf-8')) as OverviewPrecomputedBundle;
       assert.equal(bundleAll.storeFilter, 'all');
       assert.equal(bundleAll.overloadThresholdPct, 85);
@@ -600,7 +600,7 @@ describe('Phase 2B — GET /api/v1/views/overview full bundle, metric & ETag', (
       );
       assert.equal(resOrders.statusCode, 200);
       const etagOrders = String(resOrders.headers.etag || '');
-      assert.ok(etagOrders.includes('-ov-100-zigong-yan-75-orders"'), `orders ETag must append -orders, got: ${etagOrders}`);
+      assert.ok(/-ov-100-zigong-yan-75-orders-b\d+"$/.test(etagOrders), `orders ETag must append -orders and 30s bucket, got: ${etagOrders}`);
       const bundleOrders = JSON.parse(resOrders.body.toString('utf-8')) as OverviewPrecomputedBundle;
       assert.equal(bundleOrders.storeFilter, 'zigong-yan');
       assert.equal(bundleOrders.overloadThresholdPct, 75);
@@ -620,6 +620,14 @@ describe('Phase 2B — GET /api/v1/views/overview full bundle, metric & ETag', (
         { headers: { 'If-None-Match': etagOrders } },
       );
       assert.equal(resOrders304.statusCode, 304);
+
+      // Cross-30s-bucket stale ETag (same revision, previous 30s bucket) must return 200, NOT 304
+      const staleBucketEtag = etagAll.replace(/-b(\d+)"$/, (_m, b) => `-b${Number(b) - 30_000}"`);
+      assert.notEqual(staleBucketEtag, etagAll);
+      const resCrossBucket200 = await httpRequest(srv.port, '/api/v1/views/overview', {
+        headers: { 'If-None-Match': staleBucketEtag },
+      });
+      assert.equal(resCrossBucket200.statusCode, 200, 'cross-30s-bucket If-None-Match must return 200, not stale 304');
     } finally {
       if (srv) await srv.stop();
     }
@@ -649,12 +657,13 @@ describe('Phase 2B — GET /api/v1/views/overview full bundle, metric & ETag', (
     const first = await getSerializedOverviewViewAsync('all', 85, 'identity', 'portions', { nowMs: t0 });
     assert.ok(first.body.equals(sameBucket.body), 'same 30s bucket must serialize/cache identically');
     assert.equal(first.etag, sameBucket.etag);
-    assert.ok(first.etag.includes('-ov-100-all-85"'), `legacy ETag format preserved, got: ${first.etag}`);
+    assert.ok(first.etag.includes(`-ov-100-all-85-b${getOverviewTimeBucketMs(t0)}"`), `ETag must include 30s bucket, got: ${first.etag}`);
 
     const nextBucket = await getSerializedOverviewViewAsync('all', 85, 'identity', 'portions', {
       nowMs: t0 + 30_000,
     });
-    assert.ok(nextBucket.etag.includes('-ov-100-all-85"'), 'ETag format stays stable across buckets');
+    assert.ok(nextBucket.etag.includes(`-ov-100-all-85-b${getOverviewTimeBucketMs(t0 + 30_000)}"`), 'ETag must advance across 30s buckets');
+    assert.notEqual(nextBucket.etag, first.etag, 'cross-30s-bucket ETag must differ so clients never receive stale 304');
 
     const noTrends = await getSerializedOverviewViewAsync('all', 85, 'identity', 'portions', {
       nowMs: t0,
@@ -662,7 +671,7 @@ describe('Phase 2B — GET /api/v1/views/overview full bundle, metric & ETag', (
     });
     const noTrendsBundle = JSON.parse(noTrends.body.toString('utf-8')) as OverviewPrecomputedBundle;
     assert.deepEqual(noTrendsBundle.dishSalesTrends, {}, 'includeDishTrends=0 returns empty trends');
-    assert.ok(noTrends.etag.includes('-nodishtrends"'), `no-trends ETag variant, got: ${noTrends.etag}`);
+    assert.ok(noTrends.etag.includes(`-nodishtrends-b${getOverviewTimeBucketMs(t0)}"`), `no-trends ETag variant, got: ${noTrends.etag}`);
   });
 });
 

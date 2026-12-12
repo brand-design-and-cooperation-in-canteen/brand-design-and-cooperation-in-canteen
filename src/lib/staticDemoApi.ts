@@ -96,6 +96,7 @@ let idbDbPromise: Promise<IDBDatabase | null> | null = null;
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
 let pendingPersistValue: string | null = null;
 let persistChain: Promise<void> = Promise.resolve();
+let persistEpoch = 0;
 
 function openDemoIdb(): Promise<IDBDatabase | null> {
   if (!idbDbPromise) {
@@ -181,14 +182,21 @@ async function persistValue(value: string): Promise<void> {
 }
 
 function schedulePersist(committed: AdminSnapshot): void {
+  const epoch = persistEpoch;
   pendingPersistValue = JSON.stringify(committed);
   if (persistTimer) clearTimeout(persistTimer);
   persistTimer = setTimeout(() => {
     persistTimer = null;
+    if (epoch !== persistEpoch) return;
     const value = pendingPersistValue;
     pendingPersistValue = null;
     if (value !== null) {
-      persistChain = persistChain.then(() => persistValue(value)).catch(() => {});
+      persistChain = persistChain
+        .then(async () => {
+          if (epoch !== persistEpoch) return;
+          await persistValue(value);
+        })
+        .catch(() => {});
     }
   }, PERSIST_DEBOUNCE_MS);
 }
@@ -266,11 +274,13 @@ function saveDemoDb(next: AdminSnapshot, patch?: SnapshotDeltaPatch): AdminSnaps
 }
 
 export async function resetStaticDemoDb(): Promise<AdminSnapshot> {
+  persistEpoch += 1;
   if (persistTimer) {
     clearTimeout(persistTimer);
     persistTimer = null;
   }
   pendingPersistValue = null;
+  await persistChain;
   try {
     window.localStorage.removeItem(STORAGE_KEY);
   } catch {
