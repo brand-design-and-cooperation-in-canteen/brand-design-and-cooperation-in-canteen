@@ -2,6 +2,52 @@
   const { $, $$, formatTime } = window.YH.utils;
   const interview = $("#filmInterview"), source = $("#filmSource"), consent = $("#filmConsent");
   const store = $("#filmStore"), play = $("#filmPlay"), speed = $("#filmSpeed");
+  const raw = $("#interviewRaw"), extract = $("#extractQuotes"), quoteStatus = $("#quoteStatus");
+  let extraction;
+  function clearQuotes() {
+    extraction?.abort();
+    extraction = null;
+    extract.disabled = false;
+    $("#quoteList").replaceChildren();
+    quoteStatus.textContent = "";
+  }
+  raw.oninput = clearQuotes;
+  extract.onclick = async () => {
+    if (!raw.value.trim()) return quoteStatus.textContent = "请先填写采访原文";
+    clearQuotes();
+    const controller = new AbortController();
+    extraction = controller;
+    extract.disabled = true;
+    try {
+      const status = await fetch("/api/status", {signal: controller.signal}).then(r => r.json());
+      const cloud = status.aiConfigured && !status.mockMode;
+      if (cloud && !confirm("本次整理将把采访原文发给已配置的模型服务，继续吗？")) return;
+      quoteStatus.textContent = "正在整理…";
+      const response = await fetch("/api/interview", {method: "POST", signal: controller.signal,
+        headers: {"Content-Type": "application/json"}, body: JSON.stringify({text: raw.value, cloud})});
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "整理失败");
+      quoteStatus.textContent = result.engine;
+      for (const role of ["动机", "难关", "选择", "转折"]) {
+        const quote = result.excerpts[role];
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = `${role} · ${quote || "待补访"}`;
+        button.disabled = !quote;
+        button.onclick = () => {
+          const next = interview.value + quote;
+          if (next.length > interview.maxLength) return quoteStatus.textContent = "超过 60 字，请精简后再添加";
+          interview.value = next;
+          interview.dispatchEvent(new Event("input"));
+        };
+        $("#quoteList").append(button);
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) quoteStatus.textContent = error.message;
+    } finally {
+      if (extraction === controller) extract.disabled = false;
+    }
+  };
   const versions = {
     main: {title: "从三张台开始", ratio: "16:9", platform: "视频号", audience: "品牌介绍 · 给想开一家店的年轻人", question: "如果只摆得下三张台，你会把第一桌留给谁？"},
     store: {title: "这一桌，等谁来？", ratio: "16:9", platform: "视频号", audience: "门店候餐屏 · 静音可读，面向同桌家人", question: "下次来，你想给谁添一副碗筷？"},
@@ -167,6 +213,8 @@
     $("#filmTip").textContent = "已更新分镜、封面和字幕。更改后需重新应用，原声字幕优先。";
   };
   function reset() {
+    clearQuotes();
+    raw.value = "";
     mode = "main";
     interview.value = source.value = "";
     consent.checked = false;

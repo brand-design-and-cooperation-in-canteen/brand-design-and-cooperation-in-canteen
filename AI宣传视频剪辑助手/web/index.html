@@ -76,6 +76,11 @@
               </div>
               <div class="film-form field">
                 <label>门店落点<select id="filmStore"><option>品牌通用</option><option>温江店</option><option>院子店</option><option>自贡店</option></select></label>
+                <details class="interview-desk"><summary>从采访原文提取故事线</summary>
+                  <textarea rows="5" id="interviewRaw" maxlength="6000" aria-label="采访原文" placeholder="粘贴已获准处理的采访原文"></textarea>
+                  <button type="button" id="extractQuotes" class="button ghost">整理采访</button>
+                  <small id="quoteStatus" role="status"></small><div id="quoteList"></div>
+                </details>
                 <label>采访整理 · 为什么开始、遇到什么难题、做了什么选择<textarea rows="3" id="filmInterview" maxlength="60" placeholder="由主理人确认后填写，保留她的用词"></textarea></label>
                 <label>出处与时间码<input id="filmSource" placeholder="访谈日期、录音或视频位置" maxlength="100"></label>
                 <label class="film-consent"><input type="checkbox" id="filmConsent"> 原话和使用范围已确认</label>
@@ -481,9 +486,14 @@
                 </label>
                 <label class="checkbox"><input id="renderSubtitles" type="checkbox" checked /> 烧录字幕</label>
                 <label class="checkbox"><input id="speechClean" type="checkbox" /> 原声轻降噪与音量均衡</label>
+                <label class="checkbox"><input type="checkbox" id="motionPush" /> 主体缓推与字幕强调</label>
+                <label>背景音乐<input type="file" id="musicFile" accept="audio/*" /></label>
+                <label>配乐音量 <input id="musicGain" type="range" min="0" max="100" value="20" /></label>
+                <label class="checkbox"><input id="musicDuck" type="checkbox" checked /> 有原声时压低配乐</label>
               </div>
               <div class="render-actions">
                 <button id="renderBtn" class="button primary" disabled>▶ 渲染成片 MP4</button>
+                <button id="batchRender" class="button dark" disabled>导出五个渠道版本</button>
                 <div class="render-progress"><i id="renderProgress"></i></div>
                 <span id="renderProgressText">等待渲染</span>
               </div>

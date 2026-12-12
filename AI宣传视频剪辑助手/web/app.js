@@ -547,12 +547,34 @@
 
   els.semanticAllBtn.addEventListener("click", semanticAnalyzeAll);
 
+  function matchStory(candidates, shots) {
+    const roles = {
+      开场: /碗筷|开场|餐桌/, 悬念: /碗筷|开场|餐桌/, 入席: /顾客|餐桌/,
+      起步: /门头|旧照|开门/, 起点: /门头|旧照|开门/,
+      选择: /主理人|采访|人物|口述/, 手艺: /后厨|烹饪|厨师|炒锅/, 上菜: /菜品|成品|装盘/,
+      传递: /传菜|上菜|员工|互动|顾客/, 三店: /门店|招牌|店面|环境/, 成长: /门店|环境/,
+      落点: /顾客|餐桌|收尾|成品/, 邀请: /顾客|餐桌|互动/, 记忆: /成品|餐桌|菜品/
+    };
+    const ordered = [];
+    for (const shot of shots) {
+      const best = candidates.find(item => {
+        const meta = item.asset.semantic || {};
+        const context = [item.semanticLabel, meta.category, meta.tags, item.asset.name];
+        return roles[shot.name]?.test(context.join(" ")) && !ordered.some(c =>
+          c.asset === item.asset && c.start < item.end && c.end > item.start);
+      });
+      if (best) ordered.push({...best, end: Math.min(best.end, best.start + shot.duration), shot: shot.name});
+    }
+    return ordered;
+  }
+
   async function autoCut() {
     if (!state.assets.length) { document.querySelector("#material").scrollIntoView(); return toast("请先导入至少一个视频片段"); }
     if (!state.script) {
       state.brief = getBrief(); state.script = generateScript(state.brief); renderScript(); saveLocal(); updateAnalysisBoard();
     }
     if (state.assets.some(asset => asset.status !== "ready")) { toast("先进行本地内容分析，再生成合理选段"); await analyzeAll(); }
+    if (state.timeline.some(clip => clip.locked)) return toast("请先解除镜头锁定再重新粗剪");
     remember(); stopProgram();
     const target = Number(state.brief.duration), style = state.brief.style;
     const candidates = state.assets.flatMap(asset => {
@@ -582,14 +604,24 @@
       if (duration > .35) { selected.push(pick); usage.set(pick.asset.id, (usage.get(pick.asset.id) || 0) + 1); elapsed += duration; } else break;
     }
     if (style === "菜品冲击") selected.sort((a, b) => b.motion - a.motion); else if (style === "精致东方") selected.sort((a, b) => a.motion - b.motion); else selected.sort((a, b) => b.score - a.score);
-    state.timeline = selected.map((pick, index) => ({ id: uid(), assetId: pick.asset.id, name: pick.asset.name, start: pick.start, end: Math.min(pick.end, pick.start + (index === 0 ? Math.min(1.8, pick.end - pick.start) : pick.end - pick.start)), locked: false, reason: pick.semanticLabel ? `AI：${pick.semanticLabel} · 质量 ${pick.score}` : `质量 ${pick.score} · ${pick.motion > 15 ? "动作高点" : "稳定画面"}` }));
+    const matched = state.script.storyCues ? matchStory(candidates, state.script.shots) : [];
+    const picks = matched.length ? matched : selected;
+    state.timeline = picks.map((pick, index) => {
+      const moment = pick.asset.semantic?.moments?.find(m => m.time >= pick.start && m.time < pick.end);
+      return { id: uid(), assetId: pick.asset.id, name: pick.asset.name, start: pick.start,
+        end: index || matched.length ? pick.end : Math.min(pick.end, pick.start + 1.8),
+        focus: moment?.focus || "center", locked: false,
+        reason: [pick.shot, pick.semanticLabel, `质量 ${pick.score}`].filter(Boolean).join(" · ") };
+    });
     state.suggestions = [
       { id: uid(), type: "节奏", title: "压缩开场停顿", text: "前三秒建议使用动作最强的镜头，并将单镜头控制在 1.5 秒以内。", action: "speed-opening", status: "open" },
       { id: uid(), type: "品牌", title: "保留一处人物温度", text: "在连续菜品特写后加入主理人或厨师镜头，避免成片像普通菜品广告。", action: "lock-character", status: "open" },
       { id: uid(), type: "字幕", title: "生成重点字幕", text: `建议将“${state.script.hook}”作为开场字幕，品牌名在结尾停留。`, action: "captions", status: "open" }
     ];
     state.captionsEnabled = true; renderTimeline(); renderCaptions(); renderSuggestions(); resetProgram(true);
-    toast(`已按内容质量生成 ${state.timeline.length} 个片段，可连续预览成片`);
+    const missing = state.script.storyCues ? state.script.shots.filter(s => !matched.some(c => c.shot === s.name)) : [];
+    if (missing.length) updateAnalysisBoard(`建议补拍：${missing.map(s => s.name).join("、")}`);
+    toast(matched.length ? `已匹配 ${matched.length} 个镜头，待补 ${missing.length} 场` : `已按内容质量生成 ${state.timeline.length} 个片段`);
   }
 
   $("#autoCutBtn").addEventListener("click", autoCut);
@@ -858,6 +890,10 @@
     if (!confirm("确定新建项目？当前素材与时间线会被清空。")) return;
     window.YH.promo.reset();
     window.YH.founder.reset();
+    $("#musicFile").value = "";
+    $("#motionPush").checked = false;
+    $("#musicGain").value = "20";
+    $("#musicDuck").checked = true;
     state.assets.forEach(asset => URL.revokeObjectURL(asset.url));
     stopProgram(); Object.assign(state, { brief: { ...initialBrief }, script: null, assets: [], timeline: [], suggestions: [], selectedClipId: null, history: [], analysisRunning: false, captionsEnabled: false, program: { playing: false, currentTime: 0, clipIndex: 0, raf: 0, switching: false } });
     Object.entries(initialBrief).forEach(([key, value]) => { els.briefForm.elements[key].value = value; });
@@ -896,7 +932,7 @@
     getTimeline() {
       return state.timeline.map(clip => ({
         id: clip.id, assetId: clip.assetId, name: clip.name,
-        start: clip.start, end: clip.end, locked: clip.locked
+        start: clip.start, end: clip.end, locked: clip.locked, focus: clip.focus
       }));
     },
     getAssets() {
