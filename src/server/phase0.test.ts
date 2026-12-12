@@ -8,20 +8,19 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { createInitialSnapshot } from '../data/seedData';
-import { DEFAULT_OVERLOAD_THRESHOLD_PCT } from '../lib/adminLogic';
+import { createInitialSnapshot } from '../data/seedData.ts';
+import { DEFAULT_OVERLOAD_THRESHOLD_PCT } from '../lib/adminLogic.ts';
 import {
   allocateNextOrderId,
   formatShanghaiDateYYMMDD,
   resetOrderSeqCounter,
-} from './storeDb';
+} from './storeDb.ts';
 import type { AdminOrder } from '../types/admin';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const SERVER_ENTRY = path.join(REPO_ROOT, 'server.ts');
-const TSX_CLI = path.join(REPO_ROOT, 'node_modules', 'tsx', 'dist', 'cli.mjs');
 
 function makeOrder(id: string): AdminOrder {
   return {
@@ -130,7 +129,7 @@ async function startIsolatedServer(
   extraEnv: Record<string, string> = {},
 ): Promise<{ port: number; proc: ChildProcess; stop: () => Promise<void> }> {
   const port = await getFreePort();
-  const proc = spawn(process.execPath, [TSX_CLI, SERVER_ENTRY], {
+  const proc = spawn(process.execPath, [SERVER_ENTRY], {
     cwd,
     env: {
       ...process.env,
@@ -240,7 +239,7 @@ describe('Phase 0 — Dynamic Vite import & lazy seed snapshot skipping', () => 
       const cleanProbe = spawnSync(
         process.execPath,
         [
-          TSX_CLI,
+          '--input-type=module',
           '-e',
           `import { getDb, getStoreStartupStats } from ${JSON.stringify(storeDbUrl)}; const db = getDb(); console.log(JSON.stringify({ stats: getStoreStartupStats(), rev: db.revision, storeCount: db.stores.length }));`,
         ],
@@ -274,7 +273,7 @@ describe('Phase 0 — Dynamic Vite import & lazy seed snapshot skipping', () => 
       const legacyProbe = spawnSync(
         process.execPath,
         [
-          TSX_CLI,
+          '--input-type=module',
           '-e',
           `import { getDb, getStoreStartupStats } from ${JSON.stringify(storeDbUrl)}; const db = getDb(); console.log(JSON.stringify({ stats: getStoreStartupStats(), minCap: Math.min(...db.stores.map(s => s.kitchenCapacity)), yestLen: db.yesterdayOrders.length }));`,
         ],
@@ -346,7 +345,7 @@ describe('Phase 0 — Live HTTP early 304, restart ETag safety, HTML hash & orde
       assert.equal(overviewRes.statusCode, 200);
       const overviewEtag = String(overviewRes.headers.etag || '');
       assert.ok(
-        overviewEtag.includes(`-ov-15-all-${DEFAULT_OVERLOAD_THRESHOLD_PCT}"`),
+        new RegExp(`-ov-15-all-${DEFAULT_OVERLOAD_THRESHOLD_PCT}-b\\d+"$`).test(overviewEtag),
         `Unexpected overview ETag: ${overviewEtag}`,
       );
 
