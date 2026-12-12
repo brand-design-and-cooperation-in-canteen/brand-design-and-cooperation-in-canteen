@@ -507,7 +507,7 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
                                 {member.name}
                               </div>
                               <div className="font-mono-num tabular-nums text-[11px] text-ink-muted mt-0.5">
-                                {member.phone} · {member.cardNo}
+                                {member.phone.replace(/^(\d{3})\d{4}(\d{4})$/, '$1****$2')} · {member.cardNo}
                               </div>
                             </div>
                           </button>
@@ -568,7 +568,13 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
                 return (
                   <div className="p-4 sm:p-5 space-y-4">
                     {/* Authentic He Shi Liu Obsidian-Lacquer & Brushed Salt-Gold Foil Salt Pass Card (No red stamp per UI guidelines) */}
-                    <div className="yb-card-lacquer yb-shimmer-accent relative overflow-hidden p-5 ring-1 ring-inset ring-gold-soft/22">
+                    <div
+                      className="yb-card-lacquer yb-shimmer-accent relative overflow-hidden p-5 ring-1 ring-inset ring-gold-soft/28"
+                      style={{
+                        backgroundImage:
+                          'linear-gradient(135deg, rgba(226, 194, 133, 0.08) 0%, transparent 48%, rgba(182, 139, 76, 0.06) 100%)',
+                      }}
+                    >
                       {/* Brushed gold inner double hairline frame */}
                       <div
                         aria-hidden="true"
@@ -594,7 +600,7 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
                             {selectedMember.name}
                           </h2>
                           <div className="mt-0.5 text-[11px] text-on-lacquer-muted font-mono-num tabular-nums tracking-[0.04em]">
-                            {selectedMember.cardNo} · {selectedMember.phone}
+                            {selectedMember.cardNo} · {selectedMember.phone.replace(/^(\d{3})\d{4}(\d{4})$/, '$1****$2')}
                           </div>
                         </div>
 

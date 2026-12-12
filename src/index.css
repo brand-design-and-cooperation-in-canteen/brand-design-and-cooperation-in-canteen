@@ -297,7 +297,7 @@
     color: var(--on-dark);
   }
 
-  /* Tactile Hover Lift for Interactive Cards */
+  /* Tactile Hover Lift for Interactive Cards (GPU transform + gold border sheen, no transition:all) */
   .yb-card-interactive {
     transition:
       transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
@@ -307,12 +307,31 @@
 
   .yb-card-interactive:hover {
     transform: translate3d(0, -2px, 0);
-    border-color: rgba(182, 139, 76, 0.55);
-    box-shadow: var(--shadow-xuan-lg);
+    border-color: rgba(182, 139, 76, 0.62);
+    box-shadow:
+      var(--shadow-xuan-lg),
+      0 0 0 1px rgba(226, 194, 133, 0.24);
   }
 
   .yb-card-interactive:active {
     transform: translate3d(0, 0, 0) scale(0.992);
+  }
+
+  /* Restrained Antique-Gold AI Compliance Badge */
+  .yb-badge-ai {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    padding: 0.125rem 0.55rem;
+    border-radius: 9999px;
+    font-size: 10px;
+    line-height: 1.4;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    color: #7A5E2E;
+    background-color: rgba(226, 194, 133, 0.14);
+    border: 1px solid rgba(182, 139, 76, 0.38);
+    white-space: nowrap;
   }
 
   /* Delicate Silk Paper Sheen Overlay (apply on hero paper panels) */
@@ -616,7 +635,7 @@
 
 /* Smooth Sliding Capsule Indicator (Masthead Nav & Mobile Dock) */
 .yb-dock-pill {
-  transition: transform 0.48s cubic-bezier(0.34, 0.96, 0.6, 0.99);
+  transition: transform 0.36s cubic-bezier(0.22, 1, 0.36, 1);
   will-change: transform;
 }
 
@@ -728,8 +747,24 @@
   }
 }
 
+@keyframes ybViewEnter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
 .yb-view-enter {
-  opacity: 1;
+  animation: ybViewEnter 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.yb-list-row-opt {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 76px;
 }
 
 .yb-modal-enter {

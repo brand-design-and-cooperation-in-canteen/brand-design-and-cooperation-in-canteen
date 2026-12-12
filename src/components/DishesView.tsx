@@ -786,12 +786,12 @@ export const DishesView: React.FC<DishesViewProps> = React.memo(({
                   return (
                     <div
                       key={dish.id}
-                      className={`yb-list-item-contain group p-3 rounded-[12px] border transition-all duration-200 flex flex-wrap sm:flex-nowrap gap-3 items-center relative overflow-hidden ${
+                      className={`yb-list-item-contain yb-list-row-opt yb-card-interactive group p-3 rounded-[12px] border flex flex-wrap sm:flex-nowrap gap-3 items-center relative overflow-hidden ${
                         isChecked
                           ? 'bg-[#FDF6F4] border-vermilion/55 ring-1 ring-vermilion/20 shadow-xs'
                           : isSelected
                             ? 'bg-gradient-to-r from-[#FDFCF9] to-[#FBF5E8] border-gold ring-1 ring-gold/30 shadow-[0_8px_20px_-12px_rgba(43,31,25,0.22)]'
-                            : 'bg-xuan-paper border-[#E6DEC9] shadow-[0_1px_2px_rgba(26,23,21,0.03)] hover:border-gold/70 hover:shadow-[0_6px_16px_-10px_rgba(43,31,25,0.16)]'
+                            : 'bg-xuan-paper border-[#E6DEC9] shadow-[0_1px_2px_rgba(26,23,21,0.03)] hover:border-gold/70'
                       }`}
                     >
                       {isSelected && (
@@ -832,6 +832,15 @@ export const DishesView: React.FC<DishesViewProps> = React.memo(({
                               已估清
                             </span>
                           )}
+                          <span
+                            className={`absolute top-1 left-1 px-1 py-0 rounded-[4px] text-[9px] font-bold leading-tight ${
+                              dish.priceVerified
+                                ? 'bg-lacquer/78 text-gold-soft'
+                                : 'bg-xuan-warm/90 text-ink-muted border border-xuan-hairline'
+                            }`}
+                          >
+                            {dish.priceVerified ? '核价' : '待核'}
+                          </span>
                         </div>
 
                         {/* Editorial Dish Identity & Culinary Seals */}
