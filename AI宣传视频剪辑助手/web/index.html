@@ -70,11 +70,18 @@
               <div class="ad-tools"><button class="button ghost" id="adReplace">更换照片</button><input type="file" id="adPhoto" accept="image/jpeg,image/png,image/webp" hidden><button class="button ghost" id="adCenter">构图居中</button><button class="button ghost" id="adQuote" hidden>带入已确认原话</button></div>
               <label>门店落款<input id="adLocation" maxlength="28" value="温江 · 自贡"></label>
               <label>封面与片中署名<input id="adCredit" maxlength="20" value="图文示意 · AI 辅助策划"></label>
-              <label>配乐音量<input id="adVolume" type="range" min="0" max="100" value="23"></label>
+              <label>配乐音量<input id="adVolume" type="range" min="0" max="100" value="0"></label>
               <label>旁白音量<input id="adSpeechLevel" type="range" min="0" max="150" value="100"></label>
               <div class="ad-tools"><button class="button ghost" id="adVoiceBtn">导入旁白</button><input type="file" id="adVoice" accept="audio/*" hidden><button class="button dark" id="adRecord">录制旁白</button><button class="button ghost" id="adClearVoice" hidden>移除旁白</button><small id="adVoiceInfo">15 秒内</small></div>
-              <details id="adDubbing"><summary>分镜配音</summary><div id="adScript"></div>
-                <div class="ad-tools"><select id="adSpeaker" aria-label="中文音色"><option value="16">女声 01</option><option value="3">女声 02</option><option value="58">男声 01</option><option value="68">男声 02</option></select><button class="button primary" id="adSpeak" disabled>生成并试听</button><small id="adEngine"></small></div>
+              <details id="adDubbing"><summary>中文旁白</summary>
+                <div class="ad-tools">
+                  <select id="adReading" aria-label="配音方式"><option value="flow">整段连读</option><option value="shots">逐镜配音</option></select>
+                  <select id="adSpeaker" aria-label="中文音色"><option value="31">女声 · 舒缓</option><option value="16">女声 01</option><option value="3">女声 02</option><option value="58">男声 01</option><option value="68">男声 02</option></select>
+                  <select id="adSpeed" aria-label="语速"><option value="0.92">慢读 0.92×</option><option value="1" selected>原速 1×</option><option value="1.08">快读 1.08×</option></select>
+                </div>
+                <textarea id="adParagraph" aria-label="整段旁白" maxlength="96" rows="4" placeholder="写下 15 秒内能说完的一段话"></textarea>
+                <div id="adScript" hidden></div>
+                <div class="ad-tools"><button class="button primary" id="adSpeak" disabled>生成并试听</button><button class="button ghost" id="adSaveVoice" hidden>下载纯人声 WAV</button><small id="adEngine"></small></div>
               </details>
             </fieldset>
             <div class="ad-tools" id="adRecording" hidden><strong id="adTimer"></strong><button class="button primary" id="adStop">结束录音</button><button class="button ghost" id="adDiscard">放弃录音</button></div>

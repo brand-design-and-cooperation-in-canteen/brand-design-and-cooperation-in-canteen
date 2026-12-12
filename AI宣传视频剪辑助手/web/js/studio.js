@@ -11,20 +11,24 @@
   incoming.height = canvas.height;
   const layer = incoming.getContext("2d");
   const names = {table: "桌边上菜", door: "木门与光影", kitchen: "筷尖特写", store: "温江门头", pork: "红烧肉", garden: "院落入口"};
+  const scripts = {
+    origin: "何世榴刚开店时，三十平米的小店里只摆了三张桌子。十三年过去了，她开了三家店。这个周末，来温江尝尝自贡菜吧。",
+    gather: "小时候，每次吃红烧肉，妈妈总把第一块夹到我碗里。今天我请妈妈来何世榴吃饭，这第一块，换我夹给她。"
+  };
   const reels = {
     origin: [
-      [0, "table", "何世榴的第一家店", "只摆了三张桌子。", "in", .48, "cut", 0, "何世榴开店那会儿，"],
-      [3, "door", "三十平方米", "是她开店的起点。", "out", .55, "wipe", .75, "就三张桌子。"],
-      [6.5, "store", "十三年，三家店", "温江店 · 院子店 · 自贡店", "still", .54, "dissolve", .5, "十三年，开到了三家店。"],
-      [9.5, "kitchen", "自贡味，端上桌", "这一次，想先夹给谁？", "in", .46, "cut", .25, "来，趁热吃。"],
-      [12, "pork", "何世榴", "约上家人，来吃一桌新派自贡菜。", "out", .36, "dissolve", .75, "这一桌，想请谁呀？"]
+      [0, "table", "何世榴的第一家店", "从三张桌子开始", "in", .48, "cut", 0, "何世榴的第一家店有多大？"],
+      [3, "door", "三十平方米", "小店里只摆了三张桌子。", "out", .55, "wipe", .75, "三十平米，三张桌子。"],
+      [6.5, "store", "十三年，三家店", "温江店 · 院子店 · 自贡店", "still", .54, "dissolve", .5, "十三年后，开了三家店。"],
+      [9.5, "kitchen", "这个周末", "和家人一起，来温江坐坐。", "in", .46, "cut", .25, "周末来温江吧。"],
+      [12, "pork", "何世榴", "带上家人，尝尝新派自贡菜。", "out", .36, "dissolve", .75, "一起尝尝自贡菜。"]
     ],
     gather: [
-      [0, "pork", "这一筷，先夹给谁？", "何世榴 · 新派自贡菜", "out", .36, "cut", 0, "你先吃。"],
-      [2.5, "garden", "找个院子，坐下来", "把一家人的时间凑在一起。", "in", .52, "dissolve", .75, "这话，听着耳熟吧？"],
-      [5.5, "table", "热菜上桌", "筷子先往对面伸。", "still", .46, "wipe", .5, "小时候，妈总这么说。"],
-      [8.5, "kitchen", "这回，换我夹给她", "何世榴 · 新派自贡菜", "out", .48, "cut", .25, "今天，换我给她夹一筷子。"],
-      [12, "door", "这顿饭，约好了", "把这条片子发给想见的人。", "in", .5, "dissolve", .75, "妈，咱去何世榴吧。"]
+      [0, "pork", "第一块红烧肉", "小时候，妈妈总留给我。", "out", .36, "cut", 0, "第一块肉。"],
+      [2.5, "kitchen", "每次一上桌", "第一块就到了我碗里。", "in", .52, "dissolve", .75, "妈总留给我。"],
+      [5.5, "garden", "今天我请妈妈吃饭", "何世榴 · 新派自贡菜", "still", .46, "wipe", .5, "今天我请客。"],
+      [8.5, "table", "何世榴的红烧肉", "这回，换我给她夹。", "out", .48, "cut", .25, "妈，这块给你。"],
+      [12, "door", "下次，带妈妈来", "何世榴 · 新派自贡菜", "in", .5, "dissolve", .75, "来何世榴聚聚。"]
     ]
   };
   let scenes, index, time, request, sound, started, player, voice, exporting;
@@ -217,14 +221,9 @@
     return bed;
   }
 
-  async function mix() {
-    const audio = new OfflineAudioContext(1, duration * rate, rate);
-    const take = voice;
+  function addMusic(audio, speech, speechLevel, level) {
     const bed = audio.createBufferSource(), volume = audio.createGain();
     bed.buffer = underscore(audio);
-    const level = Number($("#adVolume").value) / 100;
-    const speechLevel = Number($("#adSpeechLevel").value) / 100;
-    const speech = take?.getChannelData(0);
     // Look ahead one short window. Let the bed return gradually between sentences.
     let duck = 1;
     for (let step = 0; step <= duration * 40; step++) {
@@ -241,23 +240,42 @@
     }
     bed.connect(volume).connect(audio.destination);
     bed.start();
+  }
+
+  async function mix() {
+    const audio = new OfflineAudioContext(1, duration * rate, rate);
+    const take = voice;
+    const level = Number($("#adVolume").value) / 100;
+    const speechLevel = Number($("#adSpeechLevel").value) / 100;
+    if (level) addMusic(audio, take?.getChannelData(0), speechLevel, level);
     if (take) {
       const narration = audio.createBufferSource();
       narration.buffer = take;
-      const rumble = audio.createBiquadFilter();
-      rumble.type = "highpass";
-      rumble.frequency.value = 70;
-      const compressor = audio.createDynamicsCompressor();
-      compressor.threshold.value = -16;
-      compressor.ratio.value = 2.4;
-      compressor.attack.value = .012;
-      compressor.release.value = .18;
       const gain = audio.createGain();
       gain.gain.value = speechLevel;
-      narration.connect(rumble).connect(compressor).connect(gain).connect(audio.destination);
+      gain.connect(audio.destination);
+      if (synthesized) {
+        narration.connect(gain);
+      } else {
+        const rumble = audio.createBiquadFilter();
+        rumble.type = "highpass";
+        rumble.frequency.value = 70;
+        const compressor = audio.createDynamicsCompressor();
+        compressor.threshold.value = -16;
+        compressor.ratio.value = 2.4;
+        compressor.attack.value = .012;
+        compressor.release.value = .18;
+        narration.connect(rumble).connect(compressor).connect(gain);
+      }
       narration.start();
     }
-    return audio.startRendering();
+    const mixed = await audio.startRendering();
+    const data = mixed.getChannelData(0);
+    const peak = data.reduce((max, sample) => Math.max(max, Math.abs(sample)), 0);
+    if (peak > .94) {
+      for (let i = 0; i < data.length; i++) data[i] *= .94 / peak;
+    }
+    return mixed;
   }
 
   play.onclick = async () => {
@@ -412,8 +430,17 @@
   };
   const clearVoice = $("#adClearVoice"), voiceInfo = $("#adVoiceInfo");
   const speak = $("#adSpeak"), record = $("#adRecord"), speaker = $("#adSpeaker");
-  let recording, synthesized = false;
-  function renderScript() {
+  const reading = $("#adReading"), paragraph = $("#adParagraph"), speed = $("#adSpeed"), saveVoice = $("#adSaveVoice");
+  let recording, synthesized;
+  function invalidateVoice() {
+    if (synthesized) clearVoice.onclick();
+  }
+  function renderScript(text = scripts[activePreset]) {
+    paragraph.value = text;
+    reading.value = "flow";
+    reading.onchange();
+    speaker.value = activePreset === "gather" ? "31" : "68";
+    speed.value = "1";
     $("#adScript").replaceChildren(...scenes.map(scene => {
       const row = document.createElement("label");
       const input = document.createElement("input");
@@ -421,7 +448,7 @@
       input.maxLength = 32;
       input.oninput = () => {
         scene.words = input.value;
-        if (synthesized) clearVoice.onclick();
+        invalidateVoice();
       };
       row.append(`${scene.start} s`, input);
       return row;
@@ -434,7 +461,8 @@
     if (id !== revision) return;
     if (decoded.duration > duration + .05 && !recording) throw new Error("旁白超过 15 秒，请先精简");
     voice = decoded;
-    synthesized = generated;
+    synthesized = generated ? blob : null;
+    saveVoice.hidden = !generated;
     clearVoice.hidden = false;
     voiceInfo.textContent = `${label} · ${Math.min(duration, voice.duration).toFixed(1)}s`;
     status.textContent = "";
@@ -443,16 +471,24 @@
     speak.disabled = !info.narration;
     $("#adEngine").textContent = info.narration ? "Kokoro · 本机合成" : "本机未配置 Kokoro";
   }).catch(() => { $("#adEngine").textContent = "本地配音服务未连接"; });
-  speaker.onchange = () => { if (synthesized) clearVoice.onclick(); };
+  speaker.onchange = speed.onchange = paragraph.oninput = invalidateVoice;
+  reading.onchange = () => {
+    paragraph.hidden = reading.value !== "flow";
+    $("#adScript").hidden = !paragraph.hidden;
+    invalidateVoice();
+  };
+  saveVoice.onclick = () => window.YH.subtitles.download(synthesized, "纯人声.wav", "audio/wav");
   speak.onclick = async () => {
     stop();
     const id = revision;
     busy(true);
     $("#adCancel").hidden = true;
-    status.textContent = "正在为五个镜头配音…";
+    const continuous = reading.value === "flow";
+    const script = continuous ? {text: paragraph.value} : {lines: scenes.map(s => s.words)};
+    status.textContent = continuous ? "正在整段朗读…" : "正在为五个镜头配音…";
     try {
       const response = await fetch("/api/studio/voice", {method: "POST", headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({preset: activePreset, speaker: Number(speaker.value), lines: scenes.map(s => s.words)})});
+        body: JSON.stringify({preset: activePreset, speaker: Number(speaker.value), speed: Number(speed.value), ...script})});
       if (!response.ok) throw new Error((await response.json()).error || "配音失败");
       await loadVoice(await response.blob(), speaker.selectedOptions[0].text, id, true);
       if (id === revision) { seek(0); await play.onclick(); }
@@ -528,7 +564,8 @@
   };
   clearVoice.onclick = () => {
     voice = null;
-    synthesized = false;
+    synthesized = null;
+    saveVoice.hidden = true;
     clearVoice.hidden = true;
     voiceInfo.textContent = "15 秒内";
   };
@@ -646,8 +683,10 @@
       line: [plan.detail, plan.price].filter(Boolean).join(" · ").slice(0, 32)});
     if (plan.beat) scenes[2].title = plan.beat;
     Object.assign(scenes[4], {title: plan.title, line: plan.action});
-    scenes.forEach(s => { s.words = s.title; });
-    renderScript();
+    const dish = plan.hook && plan.hook !== plan.title ? plan.title : "";
+    const cues = [plan.hook || plan.title, plan.detail, plan.beat, [dish, plan.price].filter(Boolean).join("，"), plan.action];
+    scenes.forEach((s, i) => { s.words = (cues[i] || "").slice(0, 32); });
+    renderScript([...new Set(cues.filter(Boolean))].map(cue => /[。！？]$/.test(cue) ? cue : cue + "。").join(""));
     $("#adLocation").value = plan.store;
     thumbnails();
     seek(.6);
