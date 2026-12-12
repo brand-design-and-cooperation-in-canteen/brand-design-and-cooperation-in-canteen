@@ -759,7 +759,7 @@
 }
 
 .yb-view-enter {
-  animation: ybViewEnter 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: ybViewEnter 220ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .yb-list-row-opt {

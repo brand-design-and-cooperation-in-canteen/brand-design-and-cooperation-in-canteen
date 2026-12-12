@@ -510,7 +510,7 @@ export const OverviewView: React.FC<OverviewViewProps> = React.memo(({
               <Sparkles className="w-3 h-3 inline mr-1" />
               AI 备料建议
             </button>
-            <span className="yb-badge-ai hidden sm:inline-flex">
+            <span className="yb-badge-ai inline-flex">
               AI 辅助预测 · 人工复核
             </span>
             <button
