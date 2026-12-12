@@ -185,6 +185,7 @@
   }
 
   function stop() {
+    audition.halt();
     if (recording) {
       if (recording.state !== "inactive") recording.stop();
       return;
@@ -242,31 +243,19 @@
     bed.start();
   }
 
-  async function mix() {
+  async function mix(musicOnly = false) {
     const audio = new OfflineAudioContext(1, duration * rate, rate);
     const take = voice;
     const level = Number($("#adVolume").value) / 100;
     const speechLevel = Number($("#adSpeechLevel").value) / 100;
     if (level) addMusic(audio, take?.getChannelData(0), speechLevel, level);
-    if (take) {
+    if (take && !musicOnly) {
       const narration = audio.createBufferSource();
       narration.buffer = take;
       const gain = audio.createGain();
       gain.gain.value = speechLevel;
       gain.connect(audio.destination);
-      if (synthesized) {
-        narration.connect(gain);
-      } else {
-        const rumble = audio.createBiquadFilter();
-        rumble.type = "highpass";
-        rumble.frequency.value = 70;
-        const compressor = audio.createDynamicsCompressor();
-        compressor.threshold.value = -16;
-        compressor.ratio.value = 2.4;
-        compressor.attack.value = .012;
-        compressor.release.value = .18;
-        narration.connect(rumble).connect(compressor).connect(gain);
-      }
+      narration.connect(gain);
       narration.start();
     }
     const mixed = await audio.startRendering();
@@ -430,15 +419,52 @@
   };
   const clearVoice = $("#adClearVoice"), voiceInfo = $("#adVoiceInfo");
   const speak = $("#adSpeak"), record = $("#adRecord"), speaker = $("#adSpeaker");
-  const reading = $("#adReading"), paragraph = $("#adParagraph"), speed = $("#adSpeed"), saveVoice = $("#adSaveVoice");
-  let recording, synthesized;
-  function invalidateVoice() {
-    if (synthesized) clearVoice.onclick();
+  const reading = $("#adReading"), paragraph = $("#adParagraph"), speed = $("#adSpeed");
+  const audition = window.YH.audition({stop, mix, rate, duration, select: buffer => { voice = buffer; }});
+  let recording, activeTake, previousTake;
+  function scriptState() {
+    return {text: paragraph.value, lines: scenes.map(s => s.words), mode: reading.value,
+      speaker: speaker.value, speed: speed.value};
   }
+  function showTake(item) {
+    activeTake = item;
+    audition.show(item);
+    clearVoice.hidden = !item;
+    voiceInfo.textContent = item ? `${item.label} · ${voice.duration.toFixed(1)}s` : "15 秒内";
+    $("#adHistory").hidden = !previousTake;
+    if (previousTake) {
+      const copy = state => state.mode === "flow" ? state.text : state.lines.join(" / ");
+      const old = previousTake.script && copy(previousTake.script);
+      const now = copy(scriptState());
+      $("#adDiff").textContent = old && old !== now ? `原稿　${old}\n现稿　${now}` : previousTake.label;
+    }
+  }
+  function invalidateVoice() {
+    if (activeTake?.script) previousTake = activeTake;
+    showTake(activeTake?.script ? null : activeTake);
+  }
+  $("#adRestore").onclick = () => {
+    stop();
+    const item = previousTake;
+    previousTake = activeTake;
+    if (item.script) {
+      const state = item.script;
+      paragraph.value = state.text;
+      speed.value = state.speed;
+      speaker.value = state.speaker;
+      reading.value = state.mode;
+      syncReading();
+      $("#adScript").querySelectorAll("input").forEach((input, i) => {
+        scenes[i].words = input.value = state.lines[i];
+      });
+    }
+    showTake(item);
+    status.textContent = "";
+  };
   function renderScript(text = scripts[activePreset]) {
     paragraph.value = text;
     reading.value = "flow";
-    reading.onchange();
+    syncReading();
     speaker.value = activePreset === "gather" ? "31" : "68";
     speed.value = "1";
     $("#adScript").replaceChildren(...scenes.map(scene => {
@@ -460,11 +486,10 @@
     const decoded = await decoder.decodeAudioData(await blob.arrayBuffer());
     if (id !== revision) return;
     if (decoded.duration > duration + .05 && !recording) throw new Error("旁白超过 15 秒，请先精简");
-    voice = decoded;
-    synthesized = generated ? blob : null;
-    saveVoice.hidden = !generated;
-    clearVoice.hidden = false;
-    voiceInfo.textContent = `${label} · ${Math.min(duration, voice.duration).toFixed(1)}s`;
+    const item = await audition.prepare(decoded);
+    if (id !== revision) return;
+    if (activeTake) previousTake = activeTake;
+    showTake({...item, label, script: generated ? scriptState() : null});
     status.textContent = "";
   }
   fetch("/api/status").then(res => res.json()).then(info => {
@@ -472,12 +497,11 @@
     $("#adEngine").textContent = info.narration ? "Kokoro · 本机合成" : "本机未配置 Kokoro";
   }).catch(() => { $("#adEngine").textContent = "本地配音服务未连接"; });
   speaker.onchange = speed.onchange = paragraph.oninput = invalidateVoice;
-  reading.onchange = () => {
+  function syncReading() {
     paragraph.hidden = reading.value !== "flow";
     $("#adScript").hidden = !paragraph.hidden;
-    invalidateVoice();
-  };
-  saveVoice.onclick = () => window.YH.subtitles.download(synthesized, "纯人声.wav", "audio/wav");
+  }
+  reading.onchange = () => { syncReading(); invalidateVoice(); };
   speak.onclick = async () => {
     stop();
     const id = revision;
@@ -488,7 +512,7 @@
     status.textContent = continuous ? "正在整段朗读…" : "正在为五个镜头配音…";
     try {
       const response = await fetch("/api/studio/voice", {method: "POST", headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({preset: activePreset, speaker: Number(speaker.value), speed: Number(speed.value), ...script})});
+        body: JSON.stringify({preset: activePreset, raw: true, speaker: Number(speaker.value), speed: Number(speed.value), ...script})});
       if (!response.ok) throw new Error((await response.json()).error || "配音失败");
       await loadVoice(await response.blob(), speaker.selectedOptions[0].text, id, true);
       if (id === revision) { seek(0); await play.onclick(); }
@@ -563,11 +587,9 @@
     } catch (error) { status.textContent = error.message || "音频读取失败"; }
   };
   clearVoice.onclick = () => {
-    voice = null;
-    synthesized = null;
-    saveVoice.hidden = true;
-    clearVoice.hidden = true;
-    voiceInfo.textContent = "15 秒内";
+    stop();
+    previousTake = null;
+    showTake(null);
   };
 
   function jpeg() {

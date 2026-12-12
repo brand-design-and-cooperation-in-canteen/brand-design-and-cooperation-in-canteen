@@ -78,11 +78,8 @@ window.YH.director = (() => {
     return {clips: cuts, subtitles: enabled ? cues : subtitles, duration, bpm: profile.bpm};
   }
 
-  // Two bars of plucked notes. Integer sample counts keep the loop on the beat.
-  function score(bpm) {
-    const rate = 24000, beat = Math.round(60 * rate / bpm);
-    const notes = [62, 69, 74, 76, 78, 76, 69, 66, 59, 66, 71, 74, 76, 74, 69, 66];
-    const count = beat * 8;
+  function wav(samples, rate, filename) {
+    const count = samples.length;
     const buffer = new ArrayBuffer(44 + 2 * count), data = new DataView(buffer);
     const text = (at, s) => [...s].forEach((ch, i) => data.setUint8(at + i, ch.charCodeAt(0)));
     const u32 = (at, n) => data.setUint32(at, n, true);
@@ -90,6 +87,15 @@ window.YH.director = (() => {
     text(0, "RIFF"); u32(4, buffer.byteLength - 8); text(8, "WAVEfmt ");
     u32(16, 16); u16(20, 1); u16(22, 1); u32(24, rate); u32(28, rate * 2);
     u16(32, 2); u16(34, 16); text(36, "data"); u32(40, count * 2);
+    samples.forEach((v, i) => data.setInt16(44 + i * 2, Math.round(Math.max(-1, Math.min(v, 1)) * 32767), true));
+    return new File([buffer], filename, {type: "audio/wav"});
+  }
+
+  // Two bars of plucked notes. Integer sample counts keep the loop on the beat.
+  function score(bpm) {
+    const rate = 24000, beat = Math.round(60 * rate / bpm);
+    const notes = [62, 69, 74, 76, 78, 76, 69, 66, 59, 66, 71, 74, 76, 74, 69, 66];
+    const count = beat * 8;
     const samples = new Float32Array(count);
     function pluck(start, midi, amp, decay) {
       const omega = 2 * Math.PI * 440 * 2 ** ((midi - 69) / 12);
@@ -104,8 +110,7 @@ window.YH.director = (() => {
       if (i % 4 === 0) pluck(start, note - 12, .28, 3);
       pluck(start, note, i % 2 ? .14 : .28, 5);
     });
-    samples.forEach((v, i) => data.setInt16(44 + i * 2, Math.round(Math.max(-1, Math.min(v, 1)) * 32767), true));
-    return new File([buffer], `盐火-${bpm}.wav`, {type: "audio/wav"});
+    return wav(samples, rate, `盐火-${bpm}.wav`);
   }
-  return {roles, highlights, arrange, score};
+  return {roles, highlights, arrange, score, wav};
 })();
