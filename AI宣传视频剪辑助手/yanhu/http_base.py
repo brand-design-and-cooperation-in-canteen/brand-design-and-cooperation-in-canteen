@@ -7,7 +7,7 @@ import mimetypes
 import sys
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit
 
 from . import config, media
 
@@ -67,12 +67,29 @@ class SafeHandler(BaseHTTPRequestHandler):
     def send_error_json(self, status: int, message: str) -> None:
         self.send_json(status, {"ok": False, "error": message})
 
+    def _content_length(self) -> int:
+        raw = (self.headers.get("Content-Length") or "").strip()
+        if not raw:
+            return 0
+        try:
+            length = int(raw)
+        except ValueError as exc:
+            raise media.MediaError("请求头 Content-Length 无效") from exc
+        if length < 0:
+            raise media.MediaError("请求头 Content-Length 无效")
+        return length
+
+    def _format_limit(self, maximum: int) -> str:
+        if maximum >= 1024 * 1024:
+            return f"{maximum // (1024 * 1024)}MB"
+        return f"{max(1, maximum // 1024)}KB"
+
     def read_body(self) -> bytes:
-        length = int(self.headers.get("Content-Length") or 0)
+        length = self._content_length()
         if length <= 0:
             return b""
         if length > config.MAX_UPLOAD_BYTES:
-            raise media.MediaError(f"请求体超过 {config.MAX_UPLOAD_BYTES // (1024 * 1024)}MB 上限")
+            raise media.MediaError(f"请求体超过 {self._format_limit(config.MAX_UPLOAD_BYTES)} 上限")
         chunks, remaining = [], length
         while remaining > 0:
             chunk = self.rfile.read(min(remaining, 1024 * 256))
@@ -83,13 +100,13 @@ class SafeHandler(BaseHTTPRequestHandler):
         return b"".join(chunks)
 
     def read_body_to(self, target: Path, limit: int | None = None) -> int:
-        length = int(self.headers.get("Content-Length") or 0)
+        length = self._content_length()
         maximum = limit or config.MAX_UPLOAD_BYTES
         if length <= 0:
             raise media.MediaError("上传内容为空")
         if length > maximum:
             self.close_connection = True
-            raise media.MediaError(f"请求体超过 {maximum // (1024 * 1024)}MB 上限")
+            raise media.MediaError(f"请求体超过 {self._format_limit(maximum)} 上限")
         written = 0
         target.parent.mkdir(parents=True, exist_ok=True)
         with target.open("wb") as output:
@@ -105,7 +122,7 @@ class SafeHandler(BaseHTTPRequestHandler):
         return written
 
     def read_json(self) -> dict:
-        length = int(self.headers.get("Content-Length") or 0)
+        length = self._content_length()
         if length > config.MAX_JSON_BYTES:
             self.close_connection = True
             raise media.MediaError("JSON 请求体超过 2MB 上限")
@@ -120,11 +137,26 @@ class SafeHandler(BaseHTTPRequestHandler):
             raise media.MediaError("请求体必须是 JSON 对象")
         return data
 
+    def require_local_host(self) -> None:
+        if getattr(self.server, "allow_network", False):
+            return
+        host = (self.headers.get("Host") or "").strip()
+        if not host:
+            return
+        try:
+            hostname = (urlsplit(f"//{host}").hostname or "").lower()
+        except ValueError as exc:
+            raise media.MediaError("拒绝非本机 Host 访问") from exc
+        if hostname not in {"127.0.0.1", "localhost", "::1"}:
+            raise media.MediaError("拒绝非本机 Host 访问，如需局域网访问请显式开启 --allow-network")
+
     def require_same_origin(self) -> None:
+        self.require_local_host()
         origin = self.headers.get("Origin", "").strip()
         if not origin:
             return
-        if urlparse(origin).netloc.lower() != self.headers.get("Host", "").lower():
+        parsed = urlparse(origin)
+        if parsed.scheme not in {"http", "https"} or parsed.netloc.lower() != self.headers.get("Host", "").lower():
             raise media.MediaError("拒绝跨站请求，请从工作台页面执行操作")
 
     def serve_static(self, name: str) -> None:

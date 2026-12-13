@@ -6,6 +6,7 @@ import os
 import shutil
 import tempfile
 import threading
+import wave
 from pathlib import Path
 
 from .. import config, media
@@ -16,7 +17,8 @@ INFERENCE_SLOT = threading.BoundedSemaphore(1)
 
 
 def executable() -> str:
-    candidates = [Path(os.getenv("YANHU_WHISPER", "")),
+    custom = os.getenv("YANHU_WHISPER", "").strip()
+    candidates = ([Path(custom)] if custom else []) + [
                   config.TOOLS / "whisper" / "Release" / "whisper-cli.exe",
                   config.TOOLS / "whisper-cli.exe"]
     for installed in (shutil.which("whisper-cli"), shutil.which("Fs_whisper")):
@@ -77,6 +79,14 @@ def transcribe_file(source, name: str) -> dict:
             wav = work / "speech.wav"
             media.run([config.FFMPEG, "-v", "error", "-i", str(source), "-vn",
                        "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(wav)])
+            duration = info["duration"]
+            if duration <= 0 and wav.is_file():
+                try:
+                    with wave.open(str(wav), "rb") as w:
+                        if w.getframerate() > 0:
+                            duration = w.getnframes() / w.getframerate()
+                except (OSError, wave.Error):
+                    duration = 0.0
             output = work / "result"
             engine = str(Path(executable()).resolve())
             model = model_file(name).resolve()
@@ -86,7 +96,7 @@ def transcribe_file(source, name: str) -> dict:
                 cwd, model = model.parent, Path(model.name)
             media.run(adapters.command(engine, model, wav, output, min(os.cpu_count() or 4, 8)),
                       timeout=1800, cwd=cwd)
-            segments = adapters.load_segments(output.with_suffix(".json"), info["duration"])
+            segments = adapters.load_segments(output.with_suffix(".json"), duration)
             return {"ok": True, "language": "zh", "model": name,
                     "engine": source_label(), "segments": segments}
     finally:

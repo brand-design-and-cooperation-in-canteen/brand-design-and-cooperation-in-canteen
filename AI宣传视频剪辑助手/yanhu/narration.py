@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
@@ -23,6 +24,8 @@ _engine = None
 _slot = threading.Lock()
 _takes: dict[bytes, tuple[bytes, dict]] = {}
 _jobs: dict[str, Path] = {}
+_procs: dict[str, subprocess.Popen] = {}
+_early_cancels: dict[str, float] = {}
 _jobs_lock = threading.Lock()
 _rate = 24000
 _api_model = os.getenv("YANHU_SPEECH_MODEL", "").strip()
@@ -82,12 +85,26 @@ def _remote_voice(text: str, output: Path) -> None:
 
 
 def cancel(job_id: str) -> bool:
+    if not isinstance(job_id, str) or not 1 <= len(job_id) <= 64:
+        return False
+    proc = None
     with _jobs_lock:
-        path = _jobs.get(job_id) if isinstance(job_id, str) else None
-        if not path:
-            return False
-        path.touch()
-        return True
+        path = _jobs.get(job_id)
+        if path:
+            path.touch()
+            proc = _procs.get(job_id)
+        else:
+            # The browser can cancel before the synthesis request is registered.
+            _early_cancels.pop(job_id, None)
+            if len(_early_cancels) >= 128:
+                _early_cancels.pop(next(iter(_early_cancels)))
+            _early_cancels[job_id] = time.monotonic() + 60
+    if proc and proc.poll() is None:
+        try:
+            proc.terminate()
+        except OSError:
+            pass
+    return True
 
 
 def _external(payload: dict, engine: str, text: str, metrics: dict) -> bytes:
@@ -114,36 +131,51 @@ def _external(payload: dict, engine: str, text: str, metrics: dict) -> bytes:
                      if f.suffix in {".json", ".safetensors", ".txt"}]
             version = [(str(f), f.stat().st_mtime_ns) for f in sorted(files)]
             key = hashlib.sha256(job + json.dumps(version).encode()).digest()
-            if key in _takes and payload.get("regenerate") is not True:
-                data, info = _takes.pop(key)
-                _takes[key] = (data, info)
-                metrics.update(info, cached=True)
-                return data
             job_id = payload.get("jobId", "")
             if not isinstance(job_id, str) or len(job_id) > 64:
                 raise media.MediaError("无效的配音任务编号")
             cancelled = path.with_suffix(".cancel")
-            if job_id:
-                with _jobs_lock:
+            with _jobs_lock:
+                if _early_cancels.pop(job_id, 0) > time.monotonic():
+                    raise media.MediaError("已取消配音")
+                if key in _takes and payload.get("regenerate") is not True:
+                    data, info = _takes.pop(key)
+                    _takes[key] = (data, info)
+                    metrics.update(info, cached=True)
+                    return data
+                if job_id:
                     _jobs[job_id] = cancelled
             try:
-                subprocess.run([str(python), "-B", "-X", "utf8", str(Path(__file__).with_name("qwen_voice.py")),
-                                str(root), str(path)], input=job, capture_output=True, check=True, timeout=420)
-            except subprocess.TimeoutExpired as exc:
-                raise media.MediaError("Qwen 配音超时，请缩短文案或换用轻量音色") from exc
-            except subprocess.CalledProcessError as exc:
+                proc = subprocess.Popen(
+                    [str(python), "-B", "-X", "utf8", str(Path(__file__).with_name("qwen_voice.py")),
+                     str(root), str(path)],
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                )
+                with _jobs_lock:
+                    if job_id:
+                        _procs[job_id] = proc
                 if cancelled.exists():
-                    raise media.MediaError("已取消配音") from exc
-                if b"1455" in exc.stderr:
-                    raise media.MediaError("Windows 可用虚拟内存不足，请使用分片模型或换用 Kokoro") from exc
-                if b"out of memory" in exc.stderr.lower() or b"MemoryError" in exc.stderr:
-                    raise media.MediaError("内存不足，请释放内存或换用 Kokoro") from exc
-                raise media.MediaError(f"Qwen 推理进程退出（{exc.returncode}），请检查独立环境和模型文件") from exc
+                    proc.terminate()
+                try:
+                    _, stderr = proc.communicate(input=job, timeout=420)
+                except subprocess.TimeoutExpired as exc:
+                    proc.kill()
+                    proc.communicate()
+                    raise media.MediaError("Qwen 配音超时，请缩短文案或换用轻量音色") from exc
+                if proc.returncode != 0:
+                    if cancelled.exists():
+                        raise media.MediaError("已取消配音")
+                    if b"1455" in stderr:
+                        raise media.MediaError("Windows 可用虚拟内存不足，请使用分片模型或换用 Kokoro")
+                    if b"out of memory" in stderr.lower() or b"MemoryError" in stderr:
+                        raise media.MediaError("内存不足，请释放内存或换用 Kokoro")
+                    raise media.MediaError(f"Qwen 推理进程退出（{proc.returncode}），请检查独立环境和模型文件")
             except OSError as exc:
                 raise media.MediaError("Qwen 推理失败，请检查独立环境、模型和可用内存") from exc
             finally:
                 with _jobs_lock:
                     _jobs.pop(job_id, None)
+                    _procs.pop(job_id, None)
             if cancelled.exists():
                 raise media.MediaError("已取消配音")
             metrics.update(json.loads(path.with_suffix(".json").read_text(encoding="utf-8")))
@@ -156,10 +188,11 @@ def _external(payload: dict, engine: str, text: str, metrics: dict) -> bytes:
     if len(data) > 30 * _rate:
         raise media.MediaError("口播超过 15 秒，请精简后重试")
     if engine == "qwen":
-        _takes.pop(key, None)
-        if len(_takes) == 2:
-            _takes.pop(next(iter(_takes)))
-        _takes[key] = (data, metrics.copy())
+        with _jobs_lock:
+            _takes.pop(key, None)
+            if len(_takes) == 2:
+                _takes.pop(next(iter(_takes)))
+            _takes[key] = (data, metrics.copy())
     return data
 
 
@@ -179,14 +212,16 @@ def _load():
 
 def spoken_text(text: str) -> str:
     text = text.strip().translate(str.maketrans("０１２３４５６７８９．％", "0123456789.%"))
-    return re.sub(r"([¥￥]?)\s*(\d{1,3}(?:[,，]\d{3})+(?!\d)|\d+)(?:\.(\d+))?(%?)", _spoken_number, text)
+    # Keep lists separate. Multiple thousands groups need an explicit currency sign.
+    text = re.sub(r"([¥￥]\s*\d{1,3}(?:,\d{3})+|(?<![\d,])\d{1,2},\d{3}(?!,\d))(?!\d)",
+                  lambda match: match[0].replace(",", ""), text)
+    return re.sub(r"([¥￥]?)\s*(\d+)(?:\.(\d+))?(%?)", _spoken_number, text)
 
 
 def _spoken_number(match: re.Match) -> str:
     # The Mandarin lexicon silently skips Arabic numerals. Keep identifiers
     # and calendar years digit-by-digit, and read menu amounts as quantities.
     currency, whole, fraction, percent = match.groups()
-    whole = whole.replace(",", "").replace("，", "")
     digits = "零一二三四五六七八九"
     after = match.string[match.end():]
     year = len(whole) == 4 and after.startswith("年")

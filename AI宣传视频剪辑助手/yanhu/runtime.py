@@ -31,7 +31,8 @@ def kokoro_model(tools: Path) -> Path | None:
 
 
 def qwen_custom_voice(tools: Path) -> tuple[Path, Path, bool] | None:
-    root = Path(os.getenv("YANHU_QWEN_DIR") or tools / "qwen-custom")
+    custom = os.getenv("YANHU_QWEN_DIR", "").strip()
+    root = Path(custom) if custom else tools / "qwen-custom"
     interpreter = os.getenv("YANHU_QWEN_PYTHON", "").strip()
     python = Path(interpreter or sys.executable)
     if not python.is_file() or (not interpreter and not importlib.util.find_spec("qwen_tts")):
@@ -101,7 +102,8 @@ def find_font() -> str:
         if not base.exists():
             continue
         for pattern in ("msyh*", "*CJK*", "*.ttf", "*.ttc"):
-            hits = base.rglob(pattern) if base.parent.name != "share" else base.glob(pattern)
+            hits = base.rglob(pattern) if base.parent.name == "share" else base.glob(pattern)
             for hit in hits:
-                return str(hit)
+                if hit.is_file():
+                    return str(hit)
     return ""

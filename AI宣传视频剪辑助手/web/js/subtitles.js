@@ -12,7 +12,7 @@ window.YH.subtitles = (() => {
     const cues = blocks.map((block, index) => {
       const lines = block.split("\n");
       if (/^\d+$/.test(lines[0].trim())) lines.shift();
-      const times = lines.shift().trim().split(/\s*-->\s*/);
+      const times = (lines.shift() || "").trim().split(/\s*-->\s*/);
       const [start, end] = times.map(parseTime);
       const text = lines.join("\n").trim();
       if (times.length !== 2 || !Number.isFinite(start) || !Number.isFinite(end) || end <= start || !text)

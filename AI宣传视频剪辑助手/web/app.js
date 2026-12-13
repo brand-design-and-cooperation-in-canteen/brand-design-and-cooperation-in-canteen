@@ -55,8 +55,7 @@
 
   let scriptRevision = 0;
   function withoutInterview(brief, words) {
-    let sellingPoint = brief.sellingPoint || "";
-    for (const part of words.split(/(?<=[。！？；])/u).filter(Boolean)) sellingPoint = sellingPoint.replaceAll(part.trim(), "");
+    const sellingPoint = window.YH.utils.stripQuote(brief.sellingPoint || "", words);
     return {...brief, sellingPoint: sellingPoint.trim()};
   }
   function saveLocal() {
@@ -69,6 +68,14 @@
   function remember() {
     state.history.push(JSON.stringify({ timeline: state.timeline, suggestions: state.suggestions }));
     if (state.history.length > 15) state.history.shift();
+  }
+
+  function updateHistory(transform) {
+    state.history = state.history.map(entry => {
+      const snapshot = JSON.parse(entry);
+      snapshot.timeline = transform(snapshot.timeline);
+      return JSON.stringify(snapshot);
+    });
   }
 
   function getBrief() {
@@ -133,7 +140,7 @@
       ${compliance && !compliance.passed ? `<p class="script-warning">⚠ 合规提示：文案含极限词「${esc(compliance.hits.join("、"))}」，建议替换为可验证的具体描述。</p>` : ""}
       <div class="storyboard">${state.script.shots.map(shot => `
         <article class="shot">
-          <span class="shot-no">${String(shot.index).padStart(2, "0")}</span>
+          <span class="shot-no">${esc(String(shot.index).padStart(2, "0"))}</span>
           <div>
             <b>${esc(shot.name)}</b>
             <p>${esc(shot.direction)}</p>
@@ -652,7 +659,11 @@
   async function autoCut() {
     if (!state.assets.length) { document.querySelector("#material").scrollIntoView(); return toast("请先导入至少一个视频片段"); }
     if (!state.script) {
-      state.brief = getBrief(); state.script = generateScript(state.brief); renderScript(); saveLocal(); updateAnalysisBoard();
+      state.brief = getBrief();
+      const clean = withoutInterview(state.brief, window.YH.founder.recheck());
+      state.script = generateScript(state.brief);
+      if (clean.sellingPoint !== state.brief.sellingPoint) state.script.unquoted = generateScript(clean);
+      renderScript(); saveLocal(); updateAnalysisBoard();
     }
     if (state.assets.some(asset => asset.status !== "ready")) { toast("先进行本地内容分析，再生成合理选段"); await analyzeAll(); }
     if (state.timeline.some(clip => clip.locked && !(clip.interview && state.script.interview))) return toast("请先解除镜头锁定再重新粗剪");
@@ -730,8 +741,17 @@
     updateCoverage();
     document.dispatchEvent(new CustomEvent("yh:timeline-change"));
   }
-  const resetCutaways = window.YH.cutaways.init(state, () => {
-    state.history = state.history.filter(entry => !JSON.parse(entry).timeline.some(clip => clip.cutaway));
+  const resetCutaways = window.YH.cutaways.init(state, (selected, revokedId) => {
+    // Undo unrelated edits without restoring a superseded or withdrawn insert.
+    if (revokedId) {
+      for (const clip of state.timeline) {
+        if (clip.cutaway?.id === revokedId) clip.cutaway = null;
+      }
+    }
+    updateHistory(timeline => timeline.map(clip => {
+      if (revokedId && clip.cutaway?.id === revokedId) return {...clip, cutaway: null};
+      return selected && clip.id === selected.id ? {...clip, cutaway: selected.cutaway} : clip;
+    }));
     document.dispatchEvent(new Event("yh:cutaway-change"));
     notifyTimeline();
     updateProgramUI();
@@ -755,12 +775,16 @@
     $$(".timeline-clip", els.videoTrack).forEach(node => {
       node.addEventListener("click", () => { state.selectedClipId = node.dataset.id; const index = state.timeline.findIndex(c => c.id === node.dataset.id); seekProgram(globalStartOf(index), false); renderTimeline(); });
       node.addEventListener("dragstart", () => { state.draggedClipId = node.dataset.id; });
+      node.addEventListener("dragend", () => { state.draggedClipId = null; });
       node.addEventListener("dragover", event => event.preventDefault());
       node.addEventListener("drop", event => {
         event.preventDefault();
-        if (!state.draggedClipId || state.draggedClipId === node.dataset.id) return;
+        const dragged = state.draggedClipId;
+        state.draggedClipId = null;
+        if (!dragged || dragged === node.dataset.id) return;
+        const from = state.timeline.findIndex(c => c.id === dragged), to = state.timeline.findIndex(c => c.id === node.dataset.id);
+        if (from < 0 || to < 0) return;
         remember();
-        const from = state.timeline.findIndex(c => c.id === state.draggedClipId), to = state.timeline.findIndex(c => c.id === node.dataset.id);
         const [moved] = state.timeline.splice(from, 1); state.timeline.splice(to, 0, moved); renderTimeline(); resetProgram(false);
       });
     });
@@ -825,14 +849,29 @@
     return null;
   }
 
+  let programLoadToken = 0;
   async function loadProgramClip(index, offset = 0, autoplay = false) {
     const clip = state.timeline[index], asset = clip && state.assets.find(item => item.id === clip.assetId);
     if (!clip || !asset) return;
+    const token = ++programLoadToken;
     state.program.switching = true; state.program.clipIndex = index;
     const target = clamp(clip.start + offset, clip.start, clip.end - .01);
+    let failed = false;
     if (els.programVideo.src !== asset.url) {
       els.programVideo.src = asset.url;
-      await new Promise(resolve => { if (els.programVideo.readyState >= 1) resolve(); else els.programVideo.addEventListener("loadedmetadata", resolve, { once: true }); });
+      failed = await new Promise(resolve => {
+        if (els.programVideo.readyState >= 1) return resolve(false);
+        const onReady = () => { els.programVideo.removeEventListener("error", onError); resolve(false); };
+        const onError = () => { els.programVideo.removeEventListener("loadedmetadata", onReady); resolve(true); };
+        els.programVideo.addEventListener("loadedmetadata", onReady, { once: true });
+        els.programVideo.addEventListener("error", onError, { once: true });
+      });
+    }
+    if (token !== programLoadToken) return;
+    if (failed) {
+      state.program.switching = false; state.program.playing = false;
+      updateProgramUI();
+      return;
     }
     try { els.programVideo.currentTime = target; } catch {}
     state.program.currentTime = globalStartOf(index) + Math.max(0, target - clip.start);
@@ -900,7 +939,7 @@
       else { stopProgram(); state.program.currentTime = totalDuration(); updateProgramUI(); }
     }
   });
-  els.programVideo.addEventListener("ended", () => { if (state.program.clipIndex < state.timeline.length - 1) loadProgramClip(state.program.clipIndex + 1, 0, true); });
+  els.programVideo.addEventListener("ended", () => { if (!state.program.switching && state.program.clipIndex < state.timeline.length - 1) loadProgramClip(state.program.clipIndex + 1, 0, true); });
   els.programPlayBtn.addEventListener("click", () => {
     if (!state.timeline.length) return toast("请先生成或添加时间线片段");
     if (state.program.currentTime >= totalDuration() - .05) return seekProgram(0, true);
@@ -931,8 +970,17 @@
     remember(); const right = { ...clip, id: uid(), start: cut, reason: "播放头分割" }; clip.end = cut; state.timeline.splice(location.index + 1, 0, right); state.selectedClipId = right.id; renderTimeline(); resetProgram(true); toast("已在播放头处分割片段");
   }
 
+  function undoTimeline() {
+    if (!state.history.length) return;
+    const previous = JSON.parse(state.history.pop());
+    state.timeline = previous.timeline;
+    state.suggestions = previous.suggestions;
+    renderTimeline(); renderSuggestions(); resetProgram(state.timeline.length > 0);
+    toast("已撤销上一步操作");
+  }
+
   $("#deleteSelectedBtn").addEventListener("click", deleteSelected); $("#duplicateBtn").addEventListener("click", duplicateSelected); $("#splitBtn").addEventListener("click", splitAtPlayhead);
-  $("#undoBtn").addEventListener("click", () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true })));
+  $("#undoBtn").addEventListener("click", undoTimeline);
   $("#timelineZoom").addEventListener("input", event => { state.timelineZoom = Number(event.target.value); renderTimeline(); });
 
   function renderSuggestions() {
@@ -1027,11 +1075,12 @@
 
   document.addEventListener("keydown", event => {
     if (event.target.closest?.("#studio")) return;
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z" && state.history.length) {
-      event.preventDefault(); const previous = JSON.parse(state.history.pop()); state.timeline = previous.timeline; state.suggestions = previous.suggestions; renderTimeline(); renderSuggestions(); resetProgram(state.timeline.length > 0); toast("已撤销上一步操作");
+    const editing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName) || document.activeElement?.isContentEditable;
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z" && !editing && state.history.length) {
+      event.preventDefault(); undoTimeline();
     }
-    if (event.code === "Space" && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) { event.preventDefault(); els.programPlayBtn.click(); }
-    if ((event.key === "Delete" || event.key === "Backspace") && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName)) deleteSelected();
+    if (event.code === "Space" && !editing) { event.preventDefault(); els.programPlayBtn.click(); }
+    if ((event.key === "Delete" || event.key === "Backspace") && !editing) deleteSelected();
   });
 
   // 对外的数据桥：品牌层、菜单模块、渲染面板通过它读取当前项目状态
@@ -1047,7 +1096,7 @@
       scriptRevision++;
       state.brief = withoutInterview(state.brief, words);
       const affected = state.timeline.some(clip => clip.interview);
-      state.history = state.history.filter(entry => !JSON.parse(entry).timeline.some(clip => clip.interview));
+      updateHistory(timeline => timeline.filter(clip => !clip.interview));
       if (state.script?.unquoted) {
         state.script = state.script.unquoted;
         renderScript();
@@ -1058,7 +1107,7 @@
         resetProgram(state.timeline.length > 0);
       }
       renderTimeline();
-      document.dispatchEvent(new Event("yh:interview-withdrawn"));
+      document.dispatchEvent(new CustomEvent("yh:interview-withdrawn", {detail: words}));
       if (words) saveLocal();
     },
     useStory(brief, script) {
@@ -1075,6 +1124,7 @@
         state.selectedClipId = clip.id;
       }
       if (script.interview || state.timeline.some(c => c.interview)) {
+        updateHistory(timeline => timeline.filter(c => !c.interview));
         stopProgram();
         state.timeline = clips;
         resetProgram(clips.length > 0);
