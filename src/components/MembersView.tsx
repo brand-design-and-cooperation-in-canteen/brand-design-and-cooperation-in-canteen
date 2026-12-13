@@ -1,4 +1,4 @@
-import React, { useDeferredValue, useMemo, useState } from 'react';
+import React, { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import {
   Award,
   Coins,
@@ -14,7 +14,14 @@ import {
 } from 'lucide-react';
 import { computeMemberTier } from '../lib/adminLogic';
 import { resolveAssetUrl } from '../lib/assetUrl';
-import type { MemberRecord, SaltPlanId, StoreId, StoreProfile } from '../types/admin';
+import { useVirtualList } from '../hooks/useVirtualList';
+import type {
+  MemberDirectorySummary,
+  MemberRecord,
+  SaltPlanId,
+  StoreId,
+  StoreProfile,
+} from '../types/admin';
 
 const TOPUP_PRESETS = [
   { principal: 200, bonus: 20, label: '¥200 赠 ¥20' },
@@ -22,9 +29,20 @@ const TOPUP_PRESETS = [
   { principal: 1000, bonus: 150, label: '¥1000 赠 ¥150' },
 ] as const;
 
+export interface MembersQueryFilters {
+  plan: 'all' | 'active' | 'none';
+  q: string;
+}
+
 interface MembersViewProps {
   stores: StoreProfile[];
   members: MemberRecord[];
+  membersTotalCount?: number;
+  membersHasMore?: boolean;
+  loadingMoreMembers?: boolean;
+  precomputedSummary?: MemberDirectorySummary | null;
+  onLoadMoreMembers?: () => Promise<void> | void;
+  onFiltersChange?: (filters: MembersQueryFilters) => void;
   storeFilter: StoreId | 'all';
   onCreateMember: (payload: {
     name: string;
@@ -66,6 +84,12 @@ function getTierBadgeClass(level: 1 | 2 | 3 | 4): string {
 export const MembersView: React.FC<MembersViewProps> = React.memo(({
   stores,
   members,
+  membersTotalCount,
+  membersHasMore = false,
+  loadingMoreMembers = false,
+  precomputedSummary,
+  onLoadMoreMembers,
+  onFiltersChange,
   storeFilter,
   onCreateMember,
   onRecharge,
@@ -115,6 +139,9 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
   );
 
   const tierSummary = useMemo(() => {
+    if (precomputedSummary) {
+      return precomputedSummary;
+    }
     let totalBalance = 0;
     let totalPrincipal = 0;
     let totalBonus = 0;
@@ -152,7 +179,14 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
       planRatePct,
       highTierPct,
     };
-  }, [scopedMembers]);
+  }, [precomputedSummary, scopedMembers]);
+
+  useEffect(() => {
+    onFiltersChange?.({
+      plan: planFilter,
+      q: deferredQuery.trim(),
+    });
+  }, [onFiltersChange, planFilter, deferredQuery]);
 
   const filteredMembers = useMemo(() => {
     const q = deferredQuery.trim().toLowerCase();
@@ -167,6 +201,22 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
       );
     });
   }, [scopedMembers, planFilter, deferredQuery]);
+
+  const {
+    containerRef: membersListRef,
+    range: memberVirtualRange,
+    onScroll: handleMembersScroll,
+  } = useVirtualList({
+    itemCount: filteredMembers.length,
+    estimateSize: 68,
+    overscan: 5,
+    bypassThreshold: 24,
+  });
+
+  const visibleMembers = useMemo(
+    () => filteredMembers.slice(memberVirtualRange.startIndex, memberVirtualRange.endIndex),
+    [filteredMembers, memberVirtualRange.startIndex, memberVirtualRange.endIndex],
+  );
 
   const selectedMember =
     filteredMembers.find((m) => m.id === selectedId) ?? filteredMembers[0] ?? null;
@@ -450,10 +500,14 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
               <p className="text-sm text-[var(--on-surface-muted)]">暂无符合条件的会员记录。</p>
             </div>
           ) : (
-            <div className="overflow-x-auto">
+            <div
+              ref={membersListRef}
+              onScroll={handleMembersScroll}
+              className="overflow-x-auto overflow-y-auto max-h-[680px]"
+            >
               <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-xuan-border bg-[#F5EFE3]/85 text-[11px] tracking-[0.04em] text-ink-variant">
+                <thead className="sticky top-0 z-10">
+                  <tr className="border-b border-xuan-border bg-[#F5EFE3]/95 text-[11px] tracking-[0.04em] text-ink-variant">
                     <th className="py-3 px-4 font-serif-sc font-bold">会员与卡号</th>
                     <th className="py-3 px-3 font-serif-sc font-bold">等级与盐引卡</th>
                     <th className="py-3 px-3 font-serif-sc font-bold text-right">储值余额</th>
@@ -462,7 +516,12 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-xuan-border text-sm">
-                  {filteredMembers.map((member) => {
+                  {memberVirtualRange.isVirtualized && memberVirtualRange.paddingTop > 0 && (
+                    <tr aria-hidden="true">
+                      <td colSpan={5} style={{ height: memberVirtualRange.paddingTop, padding: 0, border: 0 }} />
+                    </tr>
+                  )}
+                  {visibleMembers.map((member) => {
                     const tier = computeMemberTier(member.growth);
                     const isSelected = selectedMember?.id === member.id;
                     const selectMember = () => {
@@ -553,8 +612,27 @@ export const MembersView: React.FC<MembersViewProps> = React.memo(({
                       </tr>
                     );
                   })}
+                  {memberVirtualRange.isVirtualized && memberVirtualRange.paddingBottom > 0 && (
+                    <tr aria-hidden="true">
+                      <td colSpan={5} style={{ height: memberVirtualRange.paddingBottom, padding: 0, border: 0 }} />
+                    </tr>
+                  )}
                 </tbody>
               </table>
+              {membersHasMore && onLoadMoreMembers && (
+                <div className="p-3 border-t border-xuan-border bg-xuan-warm/60 text-center">
+                  <button
+                    type="button"
+                    disabled={loadingMoreMembers}
+                    onClick={() => void onLoadMoreMembers()}
+                    className="craft-press px-4 py-1.5 rounded-full text-xs font-serif-sc font-bold bg-xuan-paper border border-xuan-hairline text-ink-variant hover:text-lacquer hover:border-gold disabled:opacity-50"
+                  >
+                    {loadingMoreMembers
+                      ? '正在加载更多会员...'
+                      : `加载更多会员（已载入 ${filteredMembers.length}${typeof membersTotalCount === 'number' ? ` / ${membersTotalCount}` : ''}）`}
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </section>
