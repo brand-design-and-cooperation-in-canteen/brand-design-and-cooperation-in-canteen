@@ -48,7 +48,7 @@ window.YH.cutaways = (() => {
     function choose(cut) {
       if (!selected || !state.timeline.includes(selected) || !window.YH.founder.recheck()) return;
       selected.cutaway = cut;
-      notify();
+      notify(selected);
       sync();
     }
     function resetFields() {

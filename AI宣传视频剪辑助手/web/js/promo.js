@@ -387,22 +387,20 @@
     }
     refresh();
   }
-  document.addEventListener("yh:interview-withdrawn", () => {
+  document.addEventListener("yh:interview-withdrawn", ({detail: words}) => {
     const quotes = $("#promoQuotes");
-    const sentences = [...quotes.querySelectorAll("button")].map(button => button.textContent);
     quotes.replaceChildren();
     quotes.hidden = true;
     for (const draft of drafts.values()) {
       for (const field of ["hook", "beat", "action", "copy"]) {
-        for (const sentence of sentences) {
-          if (!draft[field]?.includes(sentence)) continue;
-          draft[field] = draft[field].replaceAll(sentence, "").trim();
-          if (!draft[field]) delete draft[field];
-        }
+        if (!draft[field]) continue;
+        const clean = window.YH.utils.stripQuote(draft[field], words).trim();
+        if (clean) draft[field] = clean;
+        else delete draft[field];
       }
       delete draft.interviewQuote;
     }
-    for (const sentence of sentences) $("#sellingPoint").value = $("#sellingPoint").value.replaceAll(sentence, "");
+    $("#sellingPoint").value = window.YH.utils.stripQuote($("#sellingPoint").value, words);
     refresh();
     const plan = snapshot();
     for (const key of ["Hook", "Beat", "Action", "Copy"]) ui[key].value = plan[key.toLowerCase()];

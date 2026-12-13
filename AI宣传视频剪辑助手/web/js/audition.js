@@ -4,18 +4,26 @@ window.YH.audition = function ({stop, mix, select, rate, duration}) {
   const take = $("#adTake"), listen = $("#adListen"), loop = $("#adLoop"), slider = $("#adStart");
   let current, player, audio, token = 0, anchor;
 
-  function lastActive(buffer) {
+  function activity(buffer) {
     const data = buffer.getChannelData(0);
-    const block = Math.round(rate * .02);
+    const block = Math.round(buffer.sampleRate * .02);
     const floor = 10 ** (-44 / 10);
-    for (let i = Math.floor((data.length - 1) / block) * block; i >= 0; i -= block) {
+    let last = 0, gapStart = 0, gap = 0;
+    for (let i = 0; i < data.length; i += block) {
       const end = Math.min(i + block, data.length);
       let energy = 0;
-      for (let n = i; n < end; n++) energy += data[n] ** 2;
-      if (energy > floor * (end - i)) return end / rate;
+      for (let n = i; n < end; n++) energy += data[n] * data[n];
+      if (energy <= floor * (end - i)) continue;
+      const start = i / buffer.sampleRate;
+      if (start - last > gap) {
+        gapStart = last;
+        gap = start - last;
+      }
+      last = end / buffer.sampleRate;
     }
-    return 0;
+    return {last, gapStart, gap};
   }
+  const lastActive = buffer => activity(buffer).last;
 
   async function prepare(decoded) {
     const count = Math.min(decoded.length, duration * rate);
@@ -156,5 +164,5 @@ window.YH.audition = function ({stop, mix, select, rate, duration}) {
     markers();
     draw();
   }
-  return {show, prepare, halt, lastActive};
+  return {show, prepare, halt, lastActive, activity};
 };

@@ -54,7 +54,23 @@
     return scene.track ? {...box, ...framing.position(scene.track, t - scene.start)} : box;
   }
 
-  function picture(scene, t, target, clock) {
+  function shotCrop(scene, image, ratio, clock) {
+    if (scene.fit === "contain") return {x: 0, y: 0, width: 1, height: 1};
+    const box = subject(scene, clock);
+    if (scene.fit === "follow") return framing.crop(image, ratio, box);
+    const i = scenes.indexOf(scene);
+    const start = scene.start - overlap(scene);
+    const end = endAt(i) + overlap(scenes[i + 1]);
+    const t = (clock - start) / (end - start);
+    const pan = scene.motion === "pan";
+    const progress = pan ? 1 : scene.motion === "still" ? 0 : ease(scene.motion === "in" ? t : 1 - t);
+    const {width, height} = framing.crop(image, ratio, box, 1 + .065 * progress);
+    const shift = pan ? (ease(t) - .5) * Math.min(142 * width / canvas.width, 1 - width) : 0;
+    const x = window.YH.utils.clamp((1 - width) * scene.x + shift, 0, 1 - width);
+    return {x, y: (1 - height) * scene.y, width, height};
+  }
+
+  function picture(scene, target, clock) {
     const image = visual(scene);
     if (!image) {
       target.fillStyle = "#382922";
@@ -69,19 +85,9 @@
       target.drawImage(image, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
       return;
     }
-    if (scene.fit === "follow") {
-      const frame = framing.crop(image, canvas.width / canvas.height, subject(scene, clock));
-      target.drawImage(image, frame.x * image.width, frame.y * image.height, frame.width * image.width,
-        frame.height * image.height, 0, 0, canvas.width, canvas.height);
-      return;
-    }
-    const pan = scene.motion === "pan";
-    const progress = pan ? 1 : scene.motion === "still" ? 0 : ease(scene.motion === "in" ? t : 1 - t);
-    const scale = Math.max(canvas.width / image.width, canvas.height / image.height) * (1 + .065 * progress);
-    const w = image.width * scale, h = image.height * scale;
-    const x = (canvas.width - w) * scene.x;
-    const shift = pan ? (ease(t) - .5) * Math.min(142, w - canvas.width) : 0;
-    target.drawImage(image, Math.max(canvas.width - w, Math.min(0, x - shift)), (canvas.height - h) * scene.y, w, h);
+    const frame = shotCrop(scene, image, canvas.width / canvas.height, clock);
+    target.drawImage(image, frame.x * image.width, frame.y * image.height, frame.width * image.width,
+      frame.height * image.height, 0, 0, canvas.width, canvas.height);
   }
 
   function lettering(scene, reveal, closing) {
@@ -117,11 +123,9 @@
   }
 
   function drawShot(i, t, target) {
-    const start = scenes[i].start - overlap(scenes[i]);
-    const end = endAt(i) + overlap(scenes[i + 1]);
     const settings = scenes[i].grade;
     const adjust = settings && (settings.ev || settings.warm);
-    picture(scenes[i], (t - start) / (end - start), adjust ? grading : target, t);
+    picture(scenes[i], adjust ? grading : target, t);
     if (adjust) {
       framing.grade(grading, settings);
       target.drawImage(graded, 0, 0);
@@ -159,6 +163,7 @@
   }
 
   function draw(t) {
+    t = frameTime(t);
     const i = scenes.findIndex((_, j) => t < endAt(j) || j === scenes.length - 1);
     const scene = scenes[i];
     const boundary = scenes.findIndex(s => Math.abs(t - s.start) < overlap(s));
@@ -238,6 +243,11 @@
     [...strip.children].forEach((btn, j) => btn.setAttribute("aria-pressed", String(j === index)));
   }
 
+  // The scrubber includes 15.00, but frame 359 is the last exported picture.
+  function frameTime(t) {
+    return Math.min(t, duration - 1 / fps);
+  }
+
   function inFrame(scene, i, t) {
     const next = scenes[i + 1];
     const lead = scene.transition === "dip" ? 0 : overlap(scene);
@@ -246,13 +256,15 @@
   }
 
   async function prepareFrame(t, signal) {
+    t = frameTime(t);
     await Promise.all(scenes.filter((scene, i) => inFrame(scene, i, t)).map(scene => footage.frame(scene, t, signal)));
   }
 
   function seek(t) {
     time = t;
+    const at = frameTime(t);
     scenes.forEach((scene, i) => {
-      if (inFrame(scene, i, t)) footage.sync(scene, t, !!player);
+      if (inFrame(scene, i, at)) footage.sync(scene, at, !!player && t < duration);
       else scene.live?.video.pause();
     });
     timeline.value = t;
@@ -452,7 +464,6 @@
   $("#adSettings").oninput = event => {
     const ref = scenes[index].quote;
     if (ref && event.target.id === "adTitle") ref.titleEdited = true;
-    if (ref && event.target.id === "adLine") ref.lineEdited = true;
     Object.assign(scenes[index], {title: $("#adTitle").value, line: $("#adLine").value, motion: $("#adMotion").value});
     strip.children[index].title = scenes[index].title;
     draw(time);
@@ -551,12 +562,7 @@
     focusMap.style.maxWidth = `${w}px`;
     c.drawImage(image, 0, 0, w, h);
     const box = subject(scene, clock);
-    const frame = framing.crop(image, Number($("#adRatioCheck").value), box);
-    if (scene.fit === "contain") Object.assign(frame, {x: 0, y: 0, width: 1, height: 1});
-    else if (scene.fit !== "follow") {
-      frame.x = (1 - frame.width) * scene.x;
-      frame.y = (1 - frame.height) * scene.y;
-    }
+    const frame = shotCrop(scene, image, Number($("#adRatioCheck").value), clock);
     c.lineWidth = 2;
     c.strokeStyle = "#71ffce";
     c.strokeRect(frame.x*w, frame.y*h, frame.width*w, frame.height*h);
@@ -571,7 +577,7 @@
     cachedFilm = null;
   }
   function updateFocus() { select(index); draw(time); }
-  $("#adFraming").ontoggle = () => { if ($("#adFraming").open) drawFocus(scenes[index], time); };
+  $("#adFraming").ontoggle = () => { if ($("#adFraming").open) drawFocus(scenes[index], frameTime(time)); };
   $("#adRatioCheck").onchange = updateFocus;
   fit.onchange = () => { rememberFocus(scenes[index]); scenes[index].fit = fit.value; updateFocus(); };
   $("#adUndoFocus").onclick = () => {
@@ -609,7 +615,8 @@
     busy(true);
     status.textContent = "正在跟随主体…";
     try {
-      const points = await framing.track(scene, subject(scene, time), time, scene.start - overlap(scene),
+      const at = frameTime(time);
+      const points = await framing.track(scene, subject(scene, at), at, scene.start - overlap(scene),
         endAt(index) + overlap(scenes[index+1]), tracking.signal);
       rememberFocus(scene);
       scene.track = points;
@@ -646,14 +653,16 @@
       if (!scene.quote) continue;
       if (!quote.hidden && scene.quote.source === source && scene.quote.words === words) continue;
       const ref = scene.quote;
-      scene.title = ref.titleEdited ? scene.title.replaceAll(ref.words, "") : ref.title;
-      scene.line = ref.lineEdited ? scene.line.replaceAll(ref.words, "") : ref.line;
+      if (!ref.titleEdited || window.YH.utils.stripQuote(scene.title, ref.words) !== scene.title) scene.title = ref.title;
+      // The subtitle is an attributed field until withdrawal, even after edits.
+      scene.line = ref.line;
       delete scene.quote;
       changed = true;
     }
     if (changed) {
       exporting?.abort();
-      select(index);
+      cachedFilm = null;
+      thumbnails();
       draw(time);
     }
   }
@@ -668,12 +677,14 @@
       if (activeTake?.script) clearVoice.onclick();
       previousTake = null;
       $("#adHistory").hidden = true;
-      paragraph.value = paragraph.value.replaceAll(words, "");
-      scenes[2].title = scenes[2].title.replaceAll(words, "");
-      scenes[2].words = scenes[2].words.replaceAll(words.slice(0, 32), "");
+      if (speechJob) cancelSpeech();
+      $("#adDiff").textContent = "";
+      paragraph.value = window.YH.utils.stripQuote(paragraph.value, words);
+      const scene = scenes[2];
+      scene.title = window.YH.utils.stripQuote(scene.title, words);
+      scene.words = window.YH.utils.stripQuote(scene.words, words.slice(0, 32));
       $("#adScript").querySelectorAll("input")[2].value = scenes[2].words;
       thumbnails();
-      select(index);
       draw(time);
     }
   });
@@ -683,15 +694,15 @@
   }
   quote.onclick = () => {
     syncQuote();
-    if (quote.hidden) return;
-    const words = $("#filmInterview").value.trim();
+    const words = window.YH.founder.recheck();
+    if (quote.hidden || !words) return;
     if (words.length > 30) {
       status.textContent = "请在采访整理中选取 30 字以内的原话并确认";
       return;
     }
     const shot = scenes[index];
     shot.quote ||= {source: $("#filmSource").value.trim(), words, title: shot.title, line: shot.line};
-    shot.quote.titleEdited = shot.quote.lineEdited = false;
+    shot.quote.titleEdited = false;
     shot.title = "何世榴说";
     shot.line = `“${words}”`;
     thumbnails();
@@ -725,7 +736,7 @@
     $("#adScript").querySelectorAll("label").forEach((label, i) => { label.firstChild.textContent = `${scenes[i].start} s`; });
     tail.dataset.warning = String(gap > 2 && !muted && timing.value !== "keep");
     tail.textContent = muted ? "导出静音版" : `人声至 ${finalSound.toFixed(2)} 秒 · 余 ${gap.toFixed(2)} 秒 · 落版 ${scenes[4].start} 秒`;
-    $("#adGreetingBtn").hidden = muted || !!greeting || !voice || voice.duration > 14.4;
+    $("#adGreetingBtn").hidden = muted || !!greeting || !voice || end > duration - .6;
     $("#adRemoveGreeting").hidden = !greeting;
     cachedFilm = null;
     thumbnails();
@@ -743,7 +754,8 @@
       const audio = new OfflineAudioContext(1, rate, rate);
       const clip = await audio.decodeAudioData(await file.arrayBuffer());
       if (activeTake !== item || exporting) return;
-      const earliest = voice.duration + .12;
+      if (!audition.lastActive(clip)) throw new Error("招呼音频没有可听内容，请换一段录音");
+      const earliest = audition.lastActive(voice) + .12;
       if (earliest + clip.duration > duration) throw new Error(`招呼过长，最多可补 ${(duration - earliest).toFixed(1)} 秒`);
       item.greetingAt = Math.max(earliest, duration - .5 - clip.duration);
       item.greeting = clip;
@@ -1019,10 +1031,16 @@
     $("#adCancel").hidden = !value;
     $("#adCancel").textContent = "取消";
   }
-  function filmKey() {
-    return JSON.stringify([activePreset, timing.value, $("#adLocation").value, $("#adCredit").value, $("#adVolume").value,
-      $("#adSpeechLevel").value, scenes.map(s => [s.key, s.title, s.line, s.motion, s.x, s.y, s.transition, s.length,
-        s.live?.video.src, s.live?.offset, s.live?.level])]);
+  function filmState() {
+    const key = JSON.stringify([activePreset, timing.value, activeTake?.greetingAt, $("#adLocation").value,
+      $("#adCredit").value, $("#adVolume").value, $("#adSpeechLevel").value,
+      scenes.map(s => [s.start, s.key, s.title, s.line, s.motion, s.x, s.y, s.transition, s.length,
+        s.fit, s.box, s.track, s.grade, s.live?.offset, s.live?.level])]);
+    const sources = [voice, activeTake?.greeting, pictures.get("seal"), ...scenes.map(visual)];
+    return {key, sources};
+  }
+  function matchesFilm(a, b) {
+    return a?.key === b.key && a.sources.every((source, i) => source === b.sources[i]);
   }
   function deliver(blob, insert) {
     const name = `${scenes[0].title || "品牌短片"}.mp4`;
@@ -1042,9 +1060,8 @@
       return;
     }
     stop();
-    const key = filmKey();
-    if (cachedFilm?.key === key && cachedFilm.voice === voice &&
-        scenes.every((s, i) => cachedFilm.photos[i] === s.photo)) {
+    const initial = filmState();
+    if (matchesFilm(cachedFilm, initial)) {
       deliver(cachedFilm.blob, insert);
       return;
     }
@@ -1054,10 +1071,16 @@
     busy(true);
     try {
       const audio = await mix();
-      const gap = duration - audition.lastActive(audio);
-      if (voice && timing.value !== "mute" && timing.value !== "keep" && gap > 2 &&
-          !confirm(`片尾约 ${gap.toFixed(1)} 秒低电平，保留留白继续导出？`)) {
-        status.textContent = "可补入现场招呼或调整旁白后再导出";
+      const {last, gapStart, gap} = audition.activity(audio);
+      const warnings = [];
+      if (!last) warnings.push("全片静音");
+      if (gap > 2) warnings.push(`从 ${gapStart.toFixed(1)} 秒起连续 ${gap.toFixed(1)} 秒低电平`);
+      if (last && timing.value !== "keep" && duration - last > 2) {
+        warnings.push(`片尾约 ${(duration - last).toFixed(1)} 秒低电平`);
+      }
+      if (!(activeTake && timing.value === "mute") && warnings.length &&
+          !confirm(warnings.join("，") + "。仍要导出吗？")) {
+        status.textContent = "已暂停导出，请复听混音或补入现场招呼";
         return;
       }
       const pcm = new Int16Array(audio.length);
@@ -1079,7 +1102,10 @@
       if (!response.ok) throw new Error((await response.json()).error || "短片合成失败");
       const blob = await response.blob();
       signal.throwIfAborted();
-      cachedFilm = {key, voice, photos: scenes.map(s => s.photo), blob};
+      window.YH.founder.recheck();
+      signal.throwIfAborted();
+      if (!matchesFilm(initial, filmState())) throw new Error("导出期间素材或参数已变化，请重新导出");
+      cachedFilm = {...initial, blob};
       deliver(blob, insert);
     } catch (error) {
       status.textContent = signal.aborted ? "已取消导出" : error.message;
@@ -1100,7 +1126,10 @@
       await prepareFrame(time);
       if (id !== revision) return;
       draw(time);
-      window.YH.subtitles.download(await jpeg(), "何世榴-封面.jpg", "image/jpeg");
+      const initial = filmState();
+      const blob = await jpeg();
+      window.YH.founder.recheck();
+      if (matchesFilm(initial, filmState())) window.YH.subtitles.download(blob, "何世榴-封面.jpg", "image/jpeg");
     } catch (error) { status.textContent = error.message; }
   };
   function newReel() {
@@ -1137,7 +1166,7 @@
     Object.assign(scenes[0], {photo, x: .5, y: .5, title: plan.hook || plan.title,
       line: [plan.detail, plan.price].filter(Boolean).join(" · ").slice(0, 32)});
     if (plan.beat) scenes[2].title = plan.beat;
-    if (plan.interviewQuote && plan.beat.includes(plan.interviewQuote)) scenes[2].promoQuote = plan.interviewQuote;
+    if (plan.interviewQuote) scenes[2].promoQuote = plan.interviewQuote;
     Object.assign(scenes[4], {title: plan.title, line: plan.action});
     const dish = plan.hook && plan.hook !== plan.title ? plan.title : "";
     const cues = [plan.hook || plan.title, plan.detail, plan.beat, [dish, plan.price].filter(Boolean).join("，"), plan.action];

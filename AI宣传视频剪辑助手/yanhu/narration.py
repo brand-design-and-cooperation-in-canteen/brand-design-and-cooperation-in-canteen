@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
@@ -23,6 +24,7 @@ _engine = None
 _slot = threading.Lock()
 _takes: dict[bytes, tuple[bytes, dict]] = {}
 _jobs: dict[str, Path] = {}
+_early_cancels: dict[str, float] = {}
 _jobs_lock = threading.Lock()
 _rate = 24000
 _api_model = os.getenv("YANHU_SPEECH_MODEL", "").strip()
@@ -82,11 +84,18 @@ def _remote_voice(text: str, output: Path) -> None:
 
 
 def cancel(job_id: str) -> bool:
+    if not isinstance(job_id, str) or not 1 <= len(job_id) <= 64:
+        return False
     with _jobs_lock:
-        path = _jobs.get(job_id) if isinstance(job_id, str) else None
-        if not path:
-            return False
-        path.touch()
+        path = _jobs.get(job_id)
+        if path:
+            path.touch()
+        else:
+            # The browser can cancel before the synthesis request is registered.
+            _early_cancels.pop(job_id, None)
+            if len(_early_cancels) >= 128:
+                _early_cancels.pop(next(iter(_early_cancels)))
+            _early_cancels[job_id] = time.monotonic() + 60
         return True
 
 
@@ -114,17 +123,19 @@ def _external(payload: dict, engine: str, text: str, metrics: dict) -> bytes:
                      if f.suffix in {".json", ".safetensors", ".txt"}]
             version = [(str(f), f.stat().st_mtime_ns) for f in sorted(files)]
             key = hashlib.sha256(job + json.dumps(version).encode()).digest()
-            if key in _takes and payload.get("regenerate") is not True:
-                data, info = _takes.pop(key)
-                _takes[key] = (data, info)
-                metrics.update(info, cached=True)
-                return data
             job_id = payload.get("jobId", "")
             if not isinstance(job_id, str) or len(job_id) > 64:
                 raise media.MediaError("无效的配音任务编号")
             cancelled = path.with_suffix(".cancel")
-            if job_id:
-                with _jobs_lock:
+            with _jobs_lock:
+                if _early_cancels.pop(job_id, 0) > time.monotonic():
+                    raise media.MediaError("已取消配音")
+                if key in _takes and payload.get("regenerate") is not True:
+                    data, info = _takes.pop(key)
+                    _takes[key] = (data, info)
+                    metrics.update(info, cached=True)
+                    return data
+                if job_id:
                     _jobs[job_id] = cancelled
             try:
                 subprocess.run([str(python), "-B", "-X", "utf8", str(Path(__file__).with_name("qwen_voice.py")),
@@ -179,14 +190,16 @@ def _load():
 
 def spoken_text(text: str) -> str:
     text = text.strip().translate(str.maketrans("０１２３４５６７８９．％", "0123456789.%"))
-    return re.sub(r"([¥￥]?)\s*(\d{1,3}(?:[,，]\d{3})+(?!\d)|\d+)(?:\.(\d+))?(%?)", _spoken_number, text)
+    # Keep lists separate. Multiple thousands groups need an explicit currency sign.
+    text = re.sub(r"([¥￥]\s*\d{1,3}(?:,\d{3})+|(?<![\d,])\d{1,2},\d{3}(?!,\d))(?!\d)",
+                  lambda match: match[0].replace(",", ""), text)
+    return re.sub(r"([¥￥]?)\s*(\d+)(?:\.(\d+))?(%?)", _spoken_number, text)
 
 
 def _spoken_number(match: re.Match) -> str:
     # The Mandarin lexicon silently skips Arabic numerals. Keep identifiers
     # and calendar years digit-by-digit, and read menu amounts as quantities.
     currency, whole, fraction, percent = match.groups()
-    whole = whole.replace(",", "").replace("，", "")
     digits = "零一二三四五六七八九"
     after = match.string[match.end():]
     year = len(whole) == 4 and after.startswith("年")

@@ -55,8 +55,7 @@
 
   let scriptRevision = 0;
   function withoutInterview(brief, words) {
-    let sellingPoint = brief.sellingPoint || "";
-    for (const part of words.split(/(?<=[。！？；])/u).filter(Boolean)) sellingPoint = sellingPoint.replaceAll(part.trim(), "");
+    const sellingPoint = window.YH.utils.stripQuote(brief.sellingPoint || "", words);
     return {...brief, sellingPoint: sellingPoint.trim()};
   }
   function saveLocal() {
@@ -69,6 +68,14 @@
   function remember() {
     state.history.push(JSON.stringify({ timeline: state.timeline, suggestions: state.suggestions }));
     if (state.history.length > 15) state.history.shift();
+  }
+
+  function updateHistory(transform) {
+    state.history = state.history.map(entry => {
+      const snapshot = JSON.parse(entry);
+      snapshot.timeline = transform(snapshot.timeline);
+      return JSON.stringify(snapshot);
+    });
   }
 
   function getBrief() {
@@ -652,7 +659,11 @@
   async function autoCut() {
     if (!state.assets.length) { document.querySelector("#material").scrollIntoView(); return toast("请先导入至少一个视频片段"); }
     if (!state.script) {
-      state.brief = getBrief(); state.script = generateScript(state.brief); renderScript(); saveLocal(); updateAnalysisBoard();
+      state.brief = getBrief();
+      const clean = withoutInterview(state.brief, window.YH.founder.recheck());
+      state.script = generateScript(state.brief);
+      if (clean.sellingPoint !== state.brief.sellingPoint) state.script.unquoted = generateScript(clean);
+      renderScript(); saveLocal(); updateAnalysisBoard();
     }
     if (state.assets.some(asset => asset.status !== "ready")) { toast("先进行本地内容分析，再生成合理选段"); await analyzeAll(); }
     if (state.timeline.some(clip => clip.locked && !(clip.interview && state.script.interview))) return toast("请先解除镜头锁定再重新粗剪");
@@ -730,8 +741,10 @@
     updateCoverage();
     document.dispatchEvent(new CustomEvent("yh:timeline-change"));
   }
-  const resetCutaways = window.YH.cutaways.init(state, () => {
-    state.history = state.history.filter(entry => !JSON.parse(entry).timeline.some(clip => clip.cutaway));
+  const resetCutaways = window.YH.cutaways.init(state, selected => {
+    // Undo unrelated edits without restoring a superseded or withdrawn insert.
+    updateHistory(timeline => timeline.map(clip => clip.id === selected.id
+      ? {...clip, cutaway: selected.cutaway} : clip));
     document.dispatchEvent(new Event("yh:cutaway-change"));
     notifyTimeline();
     updateProgramUI();
@@ -1047,7 +1060,7 @@
       scriptRevision++;
       state.brief = withoutInterview(state.brief, words);
       const affected = state.timeline.some(clip => clip.interview);
-      state.history = state.history.filter(entry => !JSON.parse(entry).timeline.some(clip => clip.interview));
+      updateHistory(timeline => timeline.filter(clip => !clip.interview));
       if (state.script?.unquoted) {
         state.script = state.script.unquoted;
         renderScript();
@@ -1058,7 +1071,7 @@
         resetProgram(state.timeline.length > 0);
       }
       renderTimeline();
-      document.dispatchEvent(new Event("yh:interview-withdrawn"));
+      document.dispatchEvent(new CustomEvent("yh:interview-withdrawn", {detail: words}));
       if (words) saveLocal();
     },
     useStory(brief, script) {
