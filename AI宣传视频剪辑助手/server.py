@@ -76,7 +76,11 @@ class Handler(SafeHandler):
             if path == "/api/studio/film":
                 return self.post_studio_film()
             if path == "/api/studio/voice":
-                return self._send(200, narration.synthesize(self.read_json()), "audio/wav")
+                metrics = {}
+                wav = narration.synthesize(self.read_json(), metrics)
+                return self._send(200, wav, "audio/wav", {"X-Voice-Info": json.dumps(metrics)})
+            if path == "/api/studio/voice/cancel":
+                return self.send_json(200, {"cancelled": narration.cancel(self.read_json().get("jobId"))})
             if path == "/api/studio/audition":
                 with tempfile.TemporaryDirectory(prefix="yanhu-voice-") as tmp:
                     source = Path(tmp) / "voice.pcm"

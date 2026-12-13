@@ -8,11 +8,18 @@ window.YH.director = (() => {
     菜单详情页: {order: ["菜品", "后厨", "顾客", "门店", "人物"], seconds: 4, bpm: 92}
   };
 
+  function speakerOf(cue) {
+    if (cue.speakerRole) return cue.speakerRole;
+    if (/^(记者|提问者|采访者|主持人|问)[：:]|[？?]|请问|能不能说说|怎么样|为什么|怎么想|当时您|是什么|吗[。！]?$/u.test(cue.text.trim())) return "提问者";
+    if (/^(主理人|何世榴|回答者|答)[：:]|我(们|当时|决定|想|就|选择|记得)/u.test(cue.text.trim())) return "回答者";
+    return "待核对";
+  }
+
   function highlights(segments) {
     const signals = [
       ["转折", /后来|直到|那天|没想到|终于|转折/], ["选择", /决定|放弃|坚持|宁愿|选择/],
       ["难关", /困难|难熬|最难|不敢|担心|害怕/], ["起点", /当初|第一次|那年|开始|为了/],
-      ["细节", /记得|家人|妈妈|师傅|客人|\d+年|张桌/]
+      ["结果", /结果|从那以后|现在|如今|回头客|三家店/], ["细节", /记得|家人|妈妈|师傅|客人|\d+年|张桌/]
     ];
     const candidates = [];
     for (let i = 0; i < segments.length; i++) {
@@ -20,6 +27,7 @@ window.YH.director = (() => {
       let text = "";
       for (let j = i; j < Math.min(segments.length, i + 3); j++) {
         const part = segments[j];
+        if (speakerOf(part) === "提问者") break;
         if (!part.text?.trim() || !(part.end > part.start) || start < 0 || part.end - start > 14) break;
         if (j > i && part.start - segments[j - 1].end > 1.2) break;
         text += part.text.trim();
@@ -28,7 +36,10 @@ window.YH.director = (() => {
         if (!hits.length) continue;
         const arc = hits.includes("难关") && hits.includes("选择");
         const score = hits.length * 3 + (arc ? 4 : 0) + Number(/[我她]/.test(text)) - (j - i) * .5;
-        candidates.push({cue: {start, end: part.end, text, parts: segments.slice(i, j + 1)}, reason: hits.join(" · "), score});
+        const parts = segments.slice(i, j + 1);
+        if (parts.some(c => speakerOf(c) === "待核对")) hits.push("核对说话人");
+        if (/没|不|并非|其实|更正|说错|只有|才是|应该是/.test(text)) hits.push("复听限定与纠正");
+        candidates.push({cue: {start, end: part.end, text, parts}, reason: hits.join(" · "), score});
       }
     }
     const picks = [];
@@ -143,6 +154,7 @@ window.YH.director = (() => {
       落点: /顾客|餐桌|收尾|成品/, 邀请: /顾客|餐桌|互动/, 记忆: /成品|餐桌|菜品/
     };
     const ordered = [];
+    const details = (script.interview?.text || "").match(/红烧肉|红燒肉|炒锅|灶台|调味|备菜|后厨|传菜|递盘|接盘|上菜|门头|院子|温江|自贡|饭桌|餐桌/g) || [];
     for (const shot of script.shots) {
       const ref = script.interview;
       if (shot.name === "选择" && ref) {
@@ -150,17 +162,21 @@ window.YH.director = (() => {
         if (asset) ordered.push({asset, start: ref.start, end: ref.end, shot: shot.name, interview: ref});
         continue;
       }
-      const best = candidates.find(item => {
-        if (ref && item.asset.id === ref.assetId && item.start < ref.end && item.end > ref.start) return false;
+      let best, evidence = [];
+      for (const item of candidates) {
+        if (ref && item.asset.id === ref.assetId && item.start < ref.end && item.end > ref.start) continue;
         const meta = item.asset.semantic || {};
-        const context = [item.semanticLabel, meta.category, meta.tags, item.asset.name];
-        return roles[shot.name]?.test(context.join(" ")) && !ordered.some(c =>
-          c.asset === item.asset && c.start < item.end && c.end > item.start);
-      });
-      if (best) ordered.push({...best, end: Math.min(best.end, best.start + shot.duration), shot: shot.name});
+        const context = [item.semanticLabel, meta.category, meta.tags, item.asset.name].join(" ");
+        if (!roles[shot.name]?.test(context) || ordered.some(c =>
+          c.asset === item.asset && c.start < item.end && c.end > item.start)) continue;
+        const hits = [...new Set(details.filter(word => context.includes(word)))];
+        if (!best || hits.length > evidence.length) { best = item; evidence = hits; }
+      }
+      if (best) ordered.push({...best, end: Math.min(best.end, best.start + shot.duration), shot: shot.name,
+        semanticLabel: evidence.length ? `呼应采访：${evidence.join("、")}` : best.semanticLabel});
     }
     return ordered;
   }
 
-  return {roles, highlights, matchStory, arrange, score, wav};
+  return {roles, speakerOf, highlights, matchStory, arrange, score, wav};
 })();
