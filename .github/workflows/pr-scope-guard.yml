@@ -4,27 +4,30 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, edited, labeled, unlabeled]
 
+permissions:
+  pull-requests: read
+
 jobs:
   scope-guard:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Check modified paths and forbidden files
+      - name: Check modified paths and forbidden files (0-clone PR Files API)
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
           CROSS_MODULE: ${{ contains(github.event.pull_request.labels.*.name, 'cross-module-approved') }}
         run: |
           set -euo pipefail
-          # 只比较 PR 引入的变化。跨目录重命名同时检查原路径和新路径。
+          # 通过 GitHub PR Files API 获取全部变更文件（含重命名的 previous_filename），无需 checkout / fetch-depth: 0
           files=$(mktemp)
           trap 'rm -f "$files"' EXIT
-          git diff --no-renames --name-only -z "$BASE_SHA...$HEAD_SHA" -- > "$files"
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files?per_page=100" \
+            --jq '.[] | .filename, (.previous_filename // empty)' \
+            | tr '\n' '\0' > "$files"
+
           declare -A domains=()
           while IFS= read -r -d '' f; do
+            [[ -z "$f" ]] && continue
             printf 'Path: %q\n' "$f"
             case "/${f,,}" in
               */.data/*|*.zip|*.rar|*.7z)
@@ -38,8 +41,9 @@ jobs:
             case "$f" in
               何世榴顾客端UI与项目交付/*|apps/customer-web/*) domains[customer-ui]=1 ;;
               AI宣传视频剪辑助手/*|apps/video-editor/*) domains[video-editor]=1 ;;
-              services/menu-api/*) domains[menu-api]=1 ;;
+              services/menu-api/*|docs/menu-api-kit/*) domains[menu-api]=1 ;;
               "public assets/"*|design/*) domains[public-assets]=1 ;;
+              packages/brand-catalog/*) domains[brand-catalog]=1 ;;
               *) domains[admin-console]=1 ;;
             esac
           done < "$files"

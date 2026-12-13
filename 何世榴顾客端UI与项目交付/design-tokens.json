@@ -1,0 +1,129 @@
+{
+  "meta": {
+    "brand": "何世榴 (He Shi Liu)",
+    "product": "自贡盐帮菜全端 UI 设计系统（宣传页 + 顾客端 + 独立编辑台）",
+    "version": "2.0.0",
+    "stack": ["React 19", "TypeScript", "Vite 8", "Tailwind CSS v4", "shadcn/ui", "Motion"]
+  },
+  "portals": {
+    "promo": "/",
+    "customer": ["/order", "/app", "/customer"],
+    "admin": ["/admin", "/editor"],
+    "strictEntranceIsolation": true
+  },
+  "color": {
+    "surface": {
+      "paper": "#F7F3EB",
+      "card": "#FCFBF8",
+      "sidebar": "#EBE3D5",
+      "frost": "#EFE8D8",
+      "lacquer": "#1A1715",
+      "lacquerDeep": "#2B1F19",
+      "lacquerFrosted": "rgba(26, 23, 21, 0.75)"
+    },
+    "brand": {
+      "vermilion": "#B53226",
+      "vermilionStart": "#C83E30",
+      "vermilionEnd": "#A6281D",
+      "vermilionMaxViewportRatio": 0.1,
+      "gold": "#B68B4C",
+      "goldLight": "#D7B477",
+      "goldSoft": "#E2C285"
+    },
+    "text": {
+      "primary": "#1A1715",
+      "secondary": "#6E6050",
+      "muted": "#786D61",
+      "onDark": "#FAF7F2",
+      "onDarkMuted": "#A89B8B"
+    },
+    "border": {
+      "subtle": "#E5DCCB",
+      "default": "#E2D9C8",
+      "strong": "#DFD3BD",
+      "onDark": "rgba(255, 255, 255, 0.15)"
+    },
+    "semantic": {
+      "servedText": "#2E7D5B",
+      "servedBg": "#E7F3EC",
+      "cookingText": "#B45309",
+      "cookingBg": "#FEF3C7",
+      "queuedBg": "#B53226"
+    }
+  },
+  "frostedGlass": {
+    "renderer": "pure-css-backdrop-filter",
+    "editableInAdmin": true,
+    "defaults": {
+      "blurPx": 18,
+      "tintPercent": 68,
+      "brightnessPercent": 88,
+      "saturatePercent": 130
+    },
+    "ranges": {
+      "blurPx": [0, 40],
+      "tintPercent": [10, 95],
+      "brightnessPercent": [50, 110],
+      "saturatePercent": [80, 200]
+    }
+  },
+  "typography": {
+    "fontFamily": {
+      "serif": "\"Songti SC\", \"STSong\", \"Noto Serif SC\", \"Source Han Serif SC\", \"SimSun\", Georgia, serif",
+      "sans": "\"PingFang SC\", \"Microsoft YaHei\", \"Geist Variable\", system-ui, sans-serif",
+      "mono": "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace"
+    },
+    "scale": {
+      "brandTitle": { "size": "20px", "weight": 700, "letterSpacing": "0.12em" },
+      "sealStamp": { "size": "11px", "weight": 700, "writingMode": "vertical-rl" },
+      "dishTitle": { "size": "14px", "weight": 700 },
+      "body": { "size": "11px", "weight": 400, "lineHeight": 1.45 },
+      "price": { "size": "14px", "weight": 700, "fontVariantNumeric": "tabular-nums" }
+    }
+  },
+  "layout": {
+    "sidebarCollapsedWidth": "44px",
+    "sidebarExpandedWidth": "104px",
+    "adminSidebarCollapsedWidth": "52px",
+    "adminSidebarExpandedWidth": "196px",
+    "sidebarItemHeight": "42px",
+    "sidebarItemGap": "10px",
+    "dishListBottomSafePadding": "96px",
+    "radius": {
+      "card": "16px",
+      "xuanCardTop": "6px",
+      "sheet": "26px",
+      "pill": "9999px",
+      "deviceInner": "36px"
+    },
+    "zIndex": {
+      "concaveShadow": 0,
+      "sidebar": 10,
+      "dock": 10,
+      "stickyCategoryHeader": 20,
+      "floatingCart": 20,
+      "drawerSheet": 30,
+      "storeSheet": 35,
+      "receiptModal": 40
+    }
+  },
+  "motion": {
+    "easing": {
+      "smoothSwitcher": "cubic-bezier(0.34, 0.96, 0.6, 0.99)",
+      "appleStandard": "cubic-bezier(0.22, 1, 0.36, 1)"
+    },
+    "viewportReplay": "bidirectional-once-false",
+    "pauseResumeWithoutReset": true,
+    "duration": {
+      "viewEnter": "280ms",
+      "sheetEnter": "320ms",
+      "sidebarExpand": "340ms",
+      "sidebarPillSlide": "450ms",
+      "optionSwitcher": "500ms",
+      "receiptPrint": "780ms",
+      "craftPillarCycle": "5200ms",
+      "storeGalleryCycle": "4500ms",
+      "dishMarqueeDefault": "22s"
+    }
+  }
+}
