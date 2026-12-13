@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -20,14 +21,16 @@ def ensure_tools() -> None:
 
 def run(args: list[str], timeout: int = 300, *, cwd: Path | None = None) -> subprocess.CompletedProcess[bytes]:
     ensure_tools()
+    tool_name = Path(args[0]).name if args else "media"
     try:
         return subprocess.run(args, capture_output=True, check=True, timeout=timeout, cwd=cwd)
     except FileNotFoundError as exc:
-        raise MediaError(f"缺少命令行工具：{args[0]}") from exc
+        raise MediaError(f"缺少命令行工具：{tool_name}") from exc
     except subprocess.TimeoutExpired as exc:
-        raise MediaError(f"媒体处理超时：{args[0]}") from exc
+        raise MediaError(f"媒体处理超时：{tool_name}") from exc
     except subprocess.CalledProcessError as exc:
-        detail = (exc.stderr or b"").decode("utf-8", "replace").strip()[-800:]
+        raw = (exc.stderr or b"").decode("utf-8", "replace").strip()
+        detail = re.sub(r"[A-Za-z]:\\[^\s\"']+|/(?:[^\s/\"']+/)*[^\s/\"']+", "<file>", raw)[-300:]
         raise MediaError(f"媒体处理失败：{detail}") from exc
 
 
@@ -44,14 +47,16 @@ def check_studio_frames(source: Path, offset: int) -> None:
 
 
 def check_studio_output(path: Path) -> None:
+    if not config.FFPROBE:
+        raise MediaError("未找到 ffprobe，无法核对短片音画")
     result = run([config.FFPROBE, "-v", "error", "-show_entries", "stream=codec_type,nb_frames,duration",
                   "-of", "json", str(path)])
-    streams = {s["codec_type"]: s for s in json.loads(result.stdout).get("streams", [])}
     try:
+        streams = {s["codec_type"]: s for s in json.loads(result.stdout).get("streams", []) if isinstance(s, dict) and "codec_type" in s}
         complete = int(streams["video"]["nb_frames"]) == 360 and all(
             abs(float(streams[kind]["duration"]) - 15) < .025 for kind in ("video", "audio")
         )
-    except (KeyError, TypeError, ValueError):
+    except (KeyError, TypeError, ValueError, json.JSONDecodeError):
         complete = False
     if not complete:
         raise MediaError("短片音画不完整，请重新导出")
@@ -85,8 +90,9 @@ def probe(path: Path) -> dict:
         if "/" in raw:
             num, _, den = raw.partition("/")
             try:
-                if float(den):
-                    fps = float(num) / float(den)
+                num_f, den_f = float(num), float(den)
+                if num_f > 0 and den_f > 0:
+                    fps = num_f / den_f
                     break
             except ValueError:
                 continue

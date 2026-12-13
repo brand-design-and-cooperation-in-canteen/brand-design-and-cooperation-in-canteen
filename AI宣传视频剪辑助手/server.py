@@ -51,6 +51,7 @@ class Handler(SafeHandler):
     def do_GET(self) -> None:  # noqa: N802
         path = urlparse(self.path).path
         try:
+            self.require_local_host()
             if path == "/api/status":
                 return self.send_json(200, self.status_payload())
             if path == "/api/presets":
@@ -71,7 +72,8 @@ class Handler(SafeHandler):
         except media.MediaError as exc:
             return self.send_error_json(400, str(exc))
         except Exception as exc:  # noqa: BLE001
-            return self.send_error_json(500, f"服务异常：{exc}")
+            print(f"[GET {path}] {type(exc).__name__}: {exc}", flush=True)
+            return self.send_error_json(500, "服务内部异常，请稍后重试")
 
     def do_POST(self) -> None:  # noqa: N802
         path = urlparse(self.path).path
@@ -92,14 +94,14 @@ class Handler(SafeHandler):
                     pcm, levels = narration.audition(source)
                     return self._send(200, pcm, "application/octet-stream", {"X-Levels": json.dumps(levels)})
             if path == "/api/finalize-recording":
-                mime = self.headers.get("Content-Type", "").split(";")[0]
+                mime = self.headers.get("Content-Type", "").split(";")[0].strip().lower()
                 if mime not in {"video/webm", "video/mp4"}:
                     raise media.MediaError("录屏格式需为 WebM 或 MP4")
                 with tempfile.TemporaryDirectory(prefix="yanhu-capture-") as tmp:
                     source = Path(tmp) / "input"
                     self.read_body_to(source)
                     target = Path(tmp) / ("take.mp4" if mime == "video/mp4" else "take.webm")
-                    media.run([config.FFMPEG, "-v", "error", "-i", str(source), "-map", "0:v:0",
+                    media.run([config.FFMPEG, "-nostdin", "-v", "error", "-i", str(source), "-map", "0:v:0",
                                "-map", "0:a:0?", "-c", "copy", str(target)])
                     return self.send_file(target, mime)
             if path == "/api/offline-transcript":
@@ -128,7 +130,8 @@ class Handler(SafeHandler):
         except llm.LLMError as exc:
             return self.send_error_json(502, str(exc))
         except Exception as exc:  # noqa: BLE001
-            return self.send_error_json(500, f"服务异常：{exc}")
+            print(f"[POST {path}] {type(exc).__name__}: {exc}", flush=True)
+            return self.send_error_json(500, "服务内部异常，请稍后重试")
 
     def do_OPTIONS(self) -> None:  # noqa: N802
         try:
@@ -220,7 +223,7 @@ class Handler(SafeHandler):
         filename = unquote(self.headers.get("X-Filename", "clip.mp4"))
         if not session or not asset:
             raise media.MediaError("缺少会话或素材标识")
-        length = int(self.headers.get("Content-Length") or 0)
+        length = self._content_length()
         if length > config.MAX_UPLOAD_BYTES:
             self.close_connection = True
         result = render.save_upload_stream(session, asset, filename, self.rfile, length)

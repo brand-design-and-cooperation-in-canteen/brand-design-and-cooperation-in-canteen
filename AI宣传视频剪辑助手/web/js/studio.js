@@ -460,7 +460,9 @@
     select(index);
     seek(scene.start + .55);
   };
-  $("#adSettings").onfocusin = () => { if (!speechJob) stop(); };
+  $("#adSettings").addEventListener("focusin", event => {
+    if (!speechJob && !event.target.closest("#adLoop, #adShotPlay, #adTailPlay")) stop();
+  });
   $("#adSettings").oninput = event => {
     const ref = scenes[index].quote;
     if (ref && event.target.id === "adTitle") ref.titleEdited = true;
@@ -679,11 +681,15 @@
       $("#adHistory").hidden = true;
       if (speechJob) cancelSpeech();
       $("#adDiff").textContent = "";
-      paragraph.value = window.YH.utils.stripQuote(paragraph.value, words);
+      const fallback = reels[activePreset][2];
       const scene = scenes[2];
-      scene.title = window.YH.utils.stripQuote(scene.title, words);
-      scene.words = window.YH.utils.stripQuote(scene.words, words.slice(0, 32));
+      scene.title = fallback[2];
+      scene.words = fallback[8];
+      const cleaned = window.YH.utils.stripQuote(paragraph.value, words).trim();
+      const rebuilt = scenes.map(s => s.words).filter(Boolean).map(w => /[。！？]$/.test(w) ? w : w + "。").join("");
+      paragraph.value = cleaned && cleaned !== paragraph.value.trim() ? cleaned : rebuilt;
       $("#adScript").querySelectorAll("input")[2].value = scenes[2].words;
+      if (index === 2) select(2);
       thumbnails();
       draw(time);
     }
@@ -1028,6 +1034,7 @@
     }
     for (const control of [preset, play, timeline, $("#adSettings"), $("#adExport"), $("#adInsert"),
       $("#adCover"), $("#newProjectBtn"), $("#promoAd"), ...strip.children]) control.disabled = value;
+    if (!value && scenes) select(index);
     $("#adCancel").hidden = !value;
     $("#adCancel").textContent = "取消";
   }

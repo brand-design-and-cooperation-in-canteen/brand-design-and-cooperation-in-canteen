@@ -253,7 +253,7 @@
         </dl>
         <footer>
           <div class="menu-tags">${(item.tags || []).map(tag => `<span>${esc(tag)}</span>`).join("")}</div>
-          ${item.compliance?.passed ? "" : `<span class="warn-chip">含极限词：${esc(item.compliance.hits.join("、"))}</span>`}
+          ${item.compliance && !item.compliance.passed ? `<span class="warn-chip">含极限词：${esc((item.compliance.hits || []).join("、"))}</span>` : ""}
           <button type="button" class="mini" data-copy="${index}">复制这道菜</button>
         </footer>
       </article>`).join("");
@@ -277,15 +277,15 @@
   function renderStructure(structure) {
     if (!structure) return;
     const categories = (structure.categories || [])
-      .map(item => `<span class="chip">${esc(item.name)} ${item.count}</span>`).join("");
+      .map(item => `<span class="chip">${esc(item.name)} ${esc(item.count)}</span>`).join("");
     const bands = Object.entries(structure.bands || {}).map(([label, value]) =>
-      `<div><b>${esc(label)}</b><small>${value.count} 道</small></div>`).join("");
+      `<div><b>${esc(label)}</b><small>${esc(value.count)} 道</small></div>`).join("");
     const advice = (structure.advice || []).map(text => `<li>${esc(text)}</li>`).join("");
     els.structure.innerHTML = `
       <div class="structure-card">
         <div class="structure-head">
           <b>整份菜单诊断</b>
-          <small>共 ${structure.total} 道菜 · 均价 ¥${structure.avgPrice}${structure.missing?.length ? " · 缺：" + esc(structure.missing.join("、")) : ""}</small>
+          <small>共 ${esc(structure.total)} 道菜 · 均价 ¥${esc(structure.avgPrice)}${structure.missing?.length ? " · 缺：" + esc(structure.missing.join("、")) : ""}</small>
         </div>
         <div class="chip-row">${categories}</div>
         <div class="band-row">${bands}</div>

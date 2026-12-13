@@ -113,7 +113,11 @@ window.YH.cutaways = (() => {
         });
         button("撤回授权", () => {
           entries.delete(item.id);
-          if (clip.cutaway?.id === item.id) choose(null);
+          if (clip.cutaway?.id === item.id) {
+            selected.cutaway = null;
+          }
+          notify(selected, item.id);
+          sync();
           show();
         });
         choices.append(row);

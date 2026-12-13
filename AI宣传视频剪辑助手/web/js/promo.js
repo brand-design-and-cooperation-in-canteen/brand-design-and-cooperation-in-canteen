@@ -333,7 +333,7 @@
   };
   $("#promoFrame").onclick = () => {
     const video = $("#programVideo");
-    if (!window.YH.editor.totalDuration() || video.readyState < 2 || video.seeking) {
+    if (!window.YH.editor.totalDuration() || video.readyState < 2 || video.seeking || !video.videoWidth || !video.videoHeight) {
       ui.Status.textContent = "请先在剪辑台定位到要用的画面";
       return;
     }
@@ -392,6 +392,11 @@
     quotes.replaceChildren();
     quotes.hidden = true;
     for (const draft of drafts.values()) {
+      const tainted = Boolean(draft.interviewQuote);
+      if (tainted) {
+        delete draft.beat;
+        delete draft.copy;
+      }
       for (const field of ["hook", "beat", "action", "copy"]) {
         if (!draft[field]) continue;
         const clean = window.YH.utils.stripQuote(draft[field], words).trim();

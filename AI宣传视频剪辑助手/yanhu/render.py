@@ -31,8 +31,25 @@ RATIOS = {
 }
 
 MAX_TOTAL_SECONDS = 180.0
+MAX_RENDER_SECONDS = 900
+RENDER_SLOTS = threading.BoundedSemaphore(2)
 JOBS: dict[str, dict[str, Any]] = {}
 JOBS_LOCK = threading.Lock()
+
+
+def _finite_number(value: Any, default: float = 0.0) -> float:
+    try:
+        number = float(default if value is None else value)
+    except (TypeError, ValueError) as exc:
+        raise media.MediaError("时间参数无效") from exc
+    if not math.isfinite(number):
+        raise media.MediaError("时间参数必须为有限数字")
+    return number
+
+
+def _sanitize_error(text: str) -> str:
+    cleaned = re.sub(r"[A-Za-z]:\\[^\s\"']+|/(?:[^\s/\"']+/)*[^\s/\"']+", "<file>", text or "")
+    return cleaned.strip()[-300:]
 
 
 def _safe(name: str, limit: int = 60) -> str:
@@ -241,6 +258,10 @@ def build_command(payload: dict, job_dir: Path) -> tuple[list[str], float]:
 
     width, height = RATIOS.get(payload.get("ratio") or "9:16", RATIOS["9:16"])
     session = session_dir(payload.get("session") or "")
+    try:
+        session.touch()
+    except OSError:
+        pass
     inputs: list[str] = []
     filters: list[str] = []
     concat_parts: list[str] = []
@@ -251,7 +272,9 @@ def build_command(payload: dict, job_dir: Path) -> tuple[list[str], float]:
     cutaways = []
 
     for index, clip in enumerate(clips):
-        name = _safe(clip.get("asset") or "", 40)
+        if not isinstance(clip, dict):
+            raise media.MediaError("时间线片段格式无效")
+        name = _safe(str(clip.get("asset") or ""), 40)
         if name not in sources:
             source = next((session / "media").glob(f"{name}.*"), None)
             if source is None:
@@ -259,15 +282,16 @@ def build_command(payload: dict, job_dir: Path) -> tuple[list[str], float]:
             sources[name] = source, media.probe(source)
         source, info = sources[name]
 
-        start = max(0.0, float(clip.get("start") or 0))
-        end = float(clip.get("end") or 0)
+        start = max(0.0, _finite_number(clip.get("start"), 0.0))
+        end = _finite_number(clip.get("end"), 0.0)
         if end <= start:
             raise media.MediaError(f"片段时长不合法：{clip.get('asset')}")
         duration = min(end, info["duration"]) - start
         if duration <= 0.05 or start >= info["duration"]:
             raise media.MediaError("片段过短或超出素材时长")
-        dialogue.extend(_dialogue_windows(clip, total, duration))
-        next_clip = clips[index + 1] if index + 1 < len(clips) else None
+        if len(dialogue) < 400:
+            dialogue.extend(list(_dialogue_windows(clip, total, duration))[:400 - len(dialogue)])
+        next_clip = clips[index + 1] if index + 1 < len(clips) and isinstance(clips[index + 1], dict) else None
 
         inputs.extend(["-i", str(source)])
         framing = (f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
@@ -335,13 +359,16 @@ def build_command(payload: dict, job_dir: Path) -> tuple[list[str], float]:
     music = payload.get("music")
     extras = tails
     if music:
-        music_id = _safe(music.get("asset"), 40)
+        if not isinstance(music, dict):
+            raise media.MediaError("配乐参数无效")
+        music_id = _safe(str(music.get("asset") or ""), 40)
         track = next((session / "media").glob(f"{music_id}.*"), None)
         if not track or not media.probe(track)["hasAudio"]:
             raise media.MediaError("请选择含音轨的配乐文件")
+        music_stream = inputs.count("-i")
         inputs.extend(["-stream_loop", "-1", "-i", str(track)])
-        gain = max(0, min(100, int(music.get("gain", 20)))) / 100
-        filters.append(f"[{len(clips)}:a]aresample=48000,atrim=duration={total:.4f},asetpts=PTS-STARTPTS,"
+        gain = max(0, min(100, int(_finite_number(music.get("gain"), 20)))) / 100
+        filters.append(f"[{music_stream}:a]aresample=48000,atrim=duration={total:.4f},asetpts=PTS-STARTPTS,"
                        f"aformat=channel_layouts=stereo,volume={gain},afade=t=out:st={max(0,total-1):.4f}:d=1[bed]")
         bed = "bed"
         legacy = all("dialogue" not in clip for clip in clips)
@@ -366,10 +393,11 @@ def build_command(payload: dict, job_dir: Path) -> tuple[list[str], float]:
         track = next((session / "media").glob(f"{room_id}.*"), None)
         if not track or not media.probe(track)["hasAudio"]:
             raise media.MediaError("请选择含音轨的环境声文件")
+        ambience_stream = inputs.count("-i")
         inputs.extend(["-stream_loop", "-1", "-i", str(track)])
         span = total - start
         fade = min(span / 3, .4)
-        filters.append(f"[{len(clips)+int(bool(music))}:a]aresample=48000,atrim=duration={span:.6f},"
+        filters.append(f"[{ambience_stream}:a]aresample=48000,atrim=duration={span:.6f},"
                        f"asetpts=PTS-STARTPTS,aformat=channel_layouts=stereo,volume={gain/100:.4f},"
                        f"afade=t=in:d={fade:.6f},afade=t=out:st={span-fade:.6f}:d={fade:.6f},"
                        f"adelay={round(start*48000)}S:all=1[room]")
@@ -392,7 +420,7 @@ def build_command(payload: dict, job_dir: Path) -> tuple[list[str], float]:
         source = next((session / "media").glob(f"{name}.*"), None)
         if not source or media.probe(source)["duration"] + .001 < start + span:
             raise media.MediaError("配画素材不足，请重新选段")
-        stream = len(inputs) // 2
+        stream = inputs.count("-i")
         inputs.extend(["-i", str(source)])
         begin = offset + at
         filters.append(f"[{stream}:v]trim=start={start:.6f}:duration={span:.6f},setpts=PTS-STARTPTS,fps=30,"
@@ -410,11 +438,15 @@ def build_command(payload: dict, job_dir: Path) -> tuple[list[str], float]:
         border = max(2, round(font_size / 18))
         margin = round(height * 0.09)
         subtitles = payload.get("subtitles") or []
+        if not isinstance(subtitles, list):
+            raise media.MediaError("字幕列表格式无效")
         for index, item in enumerate(subtitles):
-            text = _wrap(item.get("text") or "")
-            start = float(item.get("start") or 0)
-            end = float(item.get("end") or 0)
-            if not text or end <= start:
+            if not isinstance(item, dict):
+                continue
+            text = _wrap(str(item.get("text") or ""))
+            start = _finite_number(item.get("start"), 0.0)
+            end = _finite_number(item.get("end"), 0.0)
+            if not text or end <= start or start < 0:
                 continue
             text_file = job_dir / f"sub_{index}.txt"
             text_file.write_text(text, encoding="utf-8", newline="\n")
@@ -428,7 +460,8 @@ def build_command(payload: dict, job_dir: Path) -> tuple[list[str], float]:
             )
             label = f"caption{index}"
 
-        watermark = (payload.get("watermark") or payload.get("brand") or "").strip()[:16]
+        raw_watermark = payload.get("watermark") or payload.get("brand") or ""
+        watermark = (raw_watermark if isinstance(raw_watermark, str) else "").strip()[:16]
         if watermark:
             (job_dir / "watermark.txt").write_text(watermark, encoding="utf-8")
             filters.append(
@@ -439,10 +472,18 @@ def build_command(payload: dict, job_dir: Path) -> tuple[list[str], float]:
             )
             label = "vfinal"
 
+    filter_graph = ";".join(filters)
+    if len(filter_graph) > 12000:
+        filter_file = job_dir / "filter.txt"
+        filter_file.write_text(filter_graph, encoding="utf-8")
+        filter_args = ["-filter_complex_script", filter_file.name]
+    else:
+        filter_args = ["-filter_complex", filter_graph]
+
     command = [
         config.FFMPEG, "-y", "-hide_banner", "-loglevel", "error",
         *inputs,
-        "-filter_complex_threads", "3", "-filter_complex", ";".join(filters),
+        "-filter_complex_threads", "3", *filter_args,
         "-map", f"[{label}]", "-map", f"[{audio_label}]",
         "-c:v", "libx264", "-threads:v", "4", "-preset", "veryfast", "-crf", "20",
         "-pix_fmt", "yuv420p", "-r", "30",
@@ -454,45 +495,69 @@ def build_command(payload: dict, job_dir: Path) -> tuple[list[str], float]:
     return command, total
 
 
+def _update_job(job_id: str, **fields: Any) -> None:
+    with JOBS_LOCK:
+        job = JOBS.get(job_id)
+        if job:
+            job.update(fields)
+
+
 def _run_job(job_id: str, payload: dict) -> None:
-    job = JOBS.get(job_id)
-    if not job:
-        return
-    job_dir = Path(job["dir"])
-    try:
-        command, total = build_command(payload, job_dir)
-        job.update(status="running", message="正在渲染", total=round(total, 2))
-        process = subprocess.Popen(
-            command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=str(job_dir),
-        )
-        last_error = b""
-        assert process.stdout is not None
-        for raw in process.stdout:
-            line = raw.decode("utf-8", "replace").strip()
-            if line.startswith("out_time_us=") or line.startswith("out_time_ms="):
-                try:
-                    seconds = int(line.split("=", 1)[1]) / 1_000_000
-                except ValueError:
-                    continue
-                if total:
-                    job["progress"] = max(1, min(99, round(seconds / total * 100)))
-            elif line.startswith("progress=") and line.endswith("end"):
-                job["progress"] = 99
-        stderr = (process.stderr.read() or b"") if process.stderr else b""
-        code = process.wait()
-        last_error = stderr
-        output = job_dir / "output.mp4"
-        if code != 0 or not output.exists() or output.stat().st_size < 2048:
-            raise media.MediaError(
-                "渲染失败：" + (last_error.decode("utf-8", "replace").strip()[-500:] or f"ffmpeg 退出码 {code}")
+    with JOBS_LOCK:
+        job = JOBS.get(job_id)
+        if not job:
+            return
+        job_dir = Path(job["dir"])
+    with RENDER_SLOTS:
+        process = None
+        timer = None
+        timed_out = threading.Event()
+        err_path = job_dir / "ffmpeg.err"
+        try:
+            command, total = build_command(payload, job_dir)
+            _update_job(job_id, status="running", message="正在渲染", total=round(total, 2))
+            with err_path.open("wb") as err_file:
+                process = subprocess.Popen(
+                    command, stdout=subprocess.PIPE, stderr=err_file, cwd=str(job_dir),
+                )
+                timer = threading.Timer(MAX_RENDER_SECONDS, lambda: (timed_out.set(), process.kill()))
+                timer.start()
+                assert process.stdout is not None
+                for raw in process.stdout:
+                    line = raw.decode("utf-8", "replace").strip()
+                    if line.startswith("out_time_us=") or line.startswith("out_time_ms="):
+                        try:
+                            seconds = int(line.split("=", 1)[1]) / 1_000_000
+                        except ValueError:
+                            continue
+                        if total:
+                            _update_job(job_id, progress=max(1, min(99, round(seconds / total * 100))))
+                    elif line.startswith("progress=") and line.endswith("end"):
+                        _update_job(job_id, progress=99)
+                code = process.wait()
+            if timed_out.is_set():
+                raise media.MediaError("渲染超时，请缩短片段或分批导出")
+            last_error = err_path.read_bytes() if err_path.exists() else b""
+            output = job_dir / "output.mp4"
+            if code != 0 or not output.exists() or output.stat().st_size < 2048:
+                detail = _sanitize_error(last_error.decode("utf-8", "replace"))
+                raise media.MediaError("渲染失败：" + (detail or f"ffmpeg 退出码 {code}"))
+            _update_job(
+                job_id,
+                status="done", progress=100, message="渲染完成",
+                bytes=output.stat().st_size, file=str(output),
+                finishedAt=time.strftime("%Y-%m-%d %H:%M:%S"),
             )
-        job.update(
-            status="done", progress=100, message="渲染完成",
-            bytes=output.stat().st_size, file=str(output),
-            finishedAt=time.strftime("%Y-%m-%d %H:%M:%S"),
-        )
-    except Exception as exc:  # noqa: BLE001 - 统一转成前端可读的错误
-        job.update(status="error", message=str(exc)[:400], progress=0)
+        except media.MediaError as exc:
+            _update_job(job_id, status="error", message=str(exc)[:400], progress=0)
+        except Exception:  # noqa: BLE001 - 统一转成前端可读的错误
+            _update_job(job_id, status="error", message="渲染异常，请检查素材后重试", progress=0)
+        finally:
+            if timer:
+                timer.cancel()
+            if process and process.poll() is None:
+                process.kill()
+                process.wait()
 
 
 def start(payload: dict) -> dict:
@@ -530,37 +595,37 @@ def public(job: dict) -> dict:
 
 
 def get(job_id: str) -> dict | None:
-    job = JOBS.get(job_id)
-    return public(job) if job else None
+    with JOBS_LOCK:
+        job = JOBS.get(job_id)
+        return public(job) if job else None
 
 
 def output_path(job_id: str) -> Path | None:
-    job = JOBS.get(job_id)
-    if not job or job.get("status") != "done":
-        return None
-    path = Path(job.get("file") or "")
+    with JOBS_LOCK:
+        job = JOBS.get(job_id)
+        if not job or job.get("status") != "done":
+            return None
+        path = Path(job.get("file") or "")
     return path if path.exists() else None
 
 
 def cleanup(max_age_hours: float = 12.0) -> int:
     """清理过期的渲染产物，避免本地磁盘无限增长。"""
-    removed = 0
-    deadline = time.time() - max_age_hours * 3600
-    for directory in config.RENDERS.iterdir() if config.RENDERS.exists() else []:
-        try:
-            if directory.is_dir() and directory.stat().st_mtime < deadline:
-                shutil.rmtree(directory, ignore_errors=True)
-                removed += 1
-        except OSError:
-            continue
-    return removed
+    return _cleanup_root(config.RENDERS, time.time() - max_age_hours * 3600, _active_dirs())
 
 
-def _cleanup_root(root: Path, deadline: float) -> int:
+def _active_dirs() -> set[Path]:
+    with JOBS_LOCK:
+        return {Path(job["dir"]).resolve() for job in JOBS.values()
+                if job.get("status") in {"queued", "running"} and job.get("dir")}
+
+
+def _cleanup_root(root: Path, deadline: float, protected: set[Path] | None = None) -> int:
     removed = 0
+    skip = protected or set()
     for directory in root.iterdir() if root.exists() else []:
         try:
-            if directory.is_dir() and directory.stat().st_mtime < deadline:
+            if directory.is_dir() and directory.resolve() not in skip and directory.stat().st_mtime < deadline:
                 shutil.rmtree(directory, ignore_errors=True)
                 removed += 1
         except OSError:
@@ -572,10 +637,12 @@ def cleanup_all(max_age_hours: float | None = None) -> int:
     """同时清理上传素材和渲染结果，并移除相应内存任务。"""
     hours = max_age_hours if max_age_hours is not None else config.CACHE_MAX_AGE_HOURS
     deadline = time.time() - hours * 3600
-    removed = _cleanup_root(config.RENDERS, deadline) + _cleanup_root(config.SESSIONS, deadline)
+    protected = _active_dirs()
+    removed = _cleanup_root(config.RENDERS, deadline, protected) + _cleanup_root(config.SESSIONS, deadline)
     with JOBS_LOCK:
         expired = [job_id for job_id, job in JOBS.items()
-                   if Path(job.get("dir") or "").parent == config.RENDERS
+                   if job.get("status") not in {"queued", "running"}
+                   and Path(job.get("dir") or "").parent == config.RENDERS
                    and not Path(job.get("dir") or "").exists()]
         for job_id in expired:
             JOBS.pop(job_id, None)

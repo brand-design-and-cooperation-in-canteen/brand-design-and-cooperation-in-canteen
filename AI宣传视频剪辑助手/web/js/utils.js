@@ -8,13 +8,15 @@ window.YH.utils = Object.freeze({
   stripQuote(text, words) {
     // Match the words even if Chinese punctuation or spacing was edited.
     for (const part of words.split(/(?<=[。！？；])/u)) {
-      const chars = part.match(/[\p{L}\p{N}]/gu);
-      if (!chars || chars.length < 2 || /[\p{S}]/u.test(part)) {
-        text = text.replaceAll(part.trim(), "");
+      const trimmed = part.trim();
+      const chars = trimmed.match(/[\p{L}\p{N}]/gu);
+      if (!chars) continue;
+      if (chars.length < 2 || /[\p{S}]/u.test(trimmed)) {
+        if (trimmed.length >= 2) text = text.replaceAll(trimmed, "");
         continue;
       }
       const phrase = chars.join(String.raw`[\p{P}\s]*`);
-      text = text.replace(new RegExp('“?' + phrase + '[。！？；]?”?', 'gu'), "");
+      text = text.replace(new RegExp('“?' + phrase + '[。！？；]*”?', 'gu'), "");
     }
     return text;
   },
