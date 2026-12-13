@@ -16,6 +16,12 @@
   incoming.width = canvas.width;
   incoming.height = canvas.height;
   const layer = incoming.getContext("2d");
+  const graded = document.createElement("canvas");
+  graded.width = canvas.width;
+  graded.height = canvas.height;
+  const grading = graded.getContext("2d", {willReadFrequently: true});
+  const ev = $("#adEV"), warm = $("#adWarm");
+  let reference;
   const names = {table: "桌边上菜", door: "木门与光影", kitchen: "筷尖特写", store: "温江门头", pork: "红烧肉",
     garden: "院落入口", court: "庭院绿意", zigong: "自贡店标", soup: "热汤上桌"};
   const scripts = {
@@ -113,7 +119,13 @@
   function drawShot(i, t, target) {
     const start = scenes[i].start - overlap(scenes[i]);
     const end = endAt(i) + overlap(scenes[i + 1]);
-    picture(scenes[i], (t - start) / (end - start), target, t);
+    const settings = scenes[i].grade;
+    const adjust = settings && (settings.ev || settings.warm);
+    picture(scenes[i], (t - start) / (end - start), adjust ? grading : target, t);
+    if (adjust) {
+      framing.grade(grading, settings);
+      target.drawImage(graded, 0, 0);
+    }
   }
 
   function blend(i, t) {
@@ -187,6 +199,10 @@
     $("#adLine").value = scene.line;
     $("#adMotion").value = scene.motion;
     fit.value = scene.fit || "manual";
+    ev.value = scene.grade?.ev || 0;
+    warm.value = scene.grade?.warm || 0;
+    $("#adEVLabel").textContent = `${Number(ev.value).toFixed(2)} EV`;
+    $("#adWarmLabel").textContent = warm.value;
     $("#adMotion").disabled = fit.value !== "manual";
     $("#adUndoFocus").disabled = !scene.undoFocus;
     $("#adTrack").hidden = !scene.live;
@@ -397,6 +413,9 @@
 
   function reset() {
     stop();
+    reference = null;
+    $("#adGradeInfo").textContent = "";
+    $("#adBalance").textContent = "自动校正";
     cachedFilm = null;
     activePreset = preset.value;
     scenes?.forEach(footage.release);
@@ -504,6 +523,25 @@
       status.textContent = "";
     } catch { status.textContent = "请选择 24 MB 以内的 JPG、PNG 或 WebP 照片"; }
   };
+  function setGrade(settings) {
+    scenes[index].grade = settings;
+    cachedFilm = null;
+    updateFocus();
+  }
+  ev.oninput = warm.oninput = () => setGrade({ev: Number(ev.value), warm: Number(warm.value)});
+  $("#adOriginal").onclick = () => setGrade(null);
+  $("#adReference").onclick = () => {
+    try {
+      reference = framing.sample(visual(scenes[index]));
+      $("#adGradeInfo").textContent = `参考 · 第 ${index+1} 镜 ${time.toFixed(2)} 秒`;
+      $("#adBalance").textContent = "匹配参考";
+    } catch (error) { status.textContent = error.message; }
+  };
+  $("#adBalance").onclick = () => {
+    try { setGrade(framing.balance(visual(scenes[index]), reference)); }
+    catch (error) { status.textContent = error.message; }
+  };
+
   function drawFocus(scene, clock) {
     const image = visual(scene);
     if (!image) return;
