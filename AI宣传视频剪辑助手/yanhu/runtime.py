@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import importlib.util
+import json
 import os
 import shutil
 import sys
@@ -13,6 +15,38 @@ FONT_CANDIDATES = [
     r"/System/Library/Fonts/PingFang.ttc",
     r"/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
 ]
+
+
+def kokoro_model(tools: Path) -> Path | None:
+    if importlib.util.find_spec("sherpa_onnx") is None:
+        return None
+    custom = os.getenv("YANHU_KOKORO_DIR", "").strip()
+    roots = [Path(custom)] if custom else [tools / "kokoro-multi-lang-v1_1", tools / "kokoro-int8-multi-lang-v1_1"]
+    for root in roots:
+        if all((root / name).is_file() for name in ("tokens.txt", "voices.bin", "lexicon-zh.txt")):
+            for name in ("model.onnx", "model.int8.onnx"):
+                if (root / name).is_file():
+                    return root / name
+    return None
+
+
+def qwen_custom_voice(tools: Path) -> tuple[Path, Path, bool] | None:
+    root = Path(os.getenv("YANHU_QWEN_DIR") or tools / "qwen-custom")
+    interpreter = os.getenv("YANHU_QWEN_PYTHON", "").strip()
+    python = Path(interpreter or sys.executable)
+    if not python.is_file() or (not interpreter and not importlib.util.find_spec("qwen_tts")):
+        return None
+    if not all((root / name).is_file() for name in (
+        "model.safetensors", "speech_tokenizer/model.safetensors", "tokenizer_config.json",
+    )):
+        return None
+    try:
+        info = json.loads((root / "config.json").read_text(encoding="utf-8"))
+    except (ValueError, OSError):
+        return None
+    if isinstance(info, dict) and info.get("tts_model_type") == "custom_voice":
+        return root, python, info.get("tts_model_size") == "1b7"
+    return None
 
 
 def find_focusee_root(root: Path) -> Path | None:

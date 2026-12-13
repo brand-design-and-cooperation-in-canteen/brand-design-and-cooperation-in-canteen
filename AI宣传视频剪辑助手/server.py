@@ -160,14 +160,16 @@ class Handler(SafeHandler):
                 if stream.read(3) != b"\xff\xd8\xff":
                     raise media.MediaError("短片画面不完整，请重新导出")
             output = work / "film.mp4"
+            media.check_studio_frames(source, audio_bytes)
             media.run([
-                config.FFMPEG, "-v", "error", "-nostdin", "-f", "mjpeg", "-framerate", "24",
+                config.FFMPEG, "-v", "error", "-nostdin", "-xerror", "-f", "mjpeg", "-framerate", "24",
                 "-skip_initial_bytes", str(audio_bytes), "-i", str(source),
                 "-f", "s16le", "-ar", "24000", "-ac", "1", "-i", str(work / "mix.pcm"),
                 "-t", "15", "-c:v", "libx264", "-threads:v", "4", "-preset", "veryfast",
                 "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k",
                 "-movflags", "+faststart", str(output),
             ])
+            media.check_studio_output(output)
             return self.send_file(output, "video/mp4")
 
     def post_analyze(self) -> None:

@@ -118,6 +118,7 @@
   }
 
   async function startRender(batch) {
+    window.YH.founder.recheck();
     const version = revision;
     if (state.busy) return;
     const bridge = editor();

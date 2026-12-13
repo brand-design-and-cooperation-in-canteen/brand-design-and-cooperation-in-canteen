@@ -31,6 +31,32 @@ def run(args: list[str], timeout: int = 300, *, cwd: Path | None = None) -> subp
         raise MediaError(f"媒体处理失败：{detail}") from exc
 
 
+def check_studio_frames(source: Path, offset: int) -> None:
+    if not config.FFPROBE:
+        raise MediaError("未找到 ffprobe，无法核对短片帧数")
+    result = run([config.FFPROBE, "-v", "error", "-f", "mjpeg", "-skip_initial_bytes", str(offset),
+                  "-count_packets", "-show_entries", "stream=nb_read_packets,width,height", "-of", "json", str(source)])
+    streams = json.loads(result.stdout).get("streams", [])
+    if len(streams) != 1 or streams[0].get("nb_read_packets") != "360":
+        raise MediaError("短片画面必须完整包含 360 帧，请重新导出")
+    if (streams[0].get("width"), streams[0].get("height")) != (1080, 1920):
+        raise MediaError("短片画面尺寸应为 1080 × 1920")
+
+
+def check_studio_output(path: Path) -> None:
+    result = run([config.FFPROBE, "-v", "error", "-show_entries", "stream=codec_type,nb_frames,duration",
+                  "-of", "json", str(path)])
+    streams = {s["codec_type"]: s for s in json.loads(result.stdout).get("streams", [])}
+    try:
+        complete = int(streams["video"]["nb_frames"]) == 360 and all(
+            abs(float(streams[kind]["duration"]) - 15) < .025 for kind in ("video", "audio")
+        )
+    except (KeyError, TypeError, ValueError):
+        complete = False
+    if not complete:
+        raise MediaError("短片音画不完整，请重新导出")
+
+
 def probe(path: Path) -> dict:
     """返回时长、分辨率、帧率、是否含音轨。"""
     if not config.FFPROBE:

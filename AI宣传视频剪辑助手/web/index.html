@@ -142,7 +142,8 @@
             <details id="filmShots"><summary>分镜与拍摄提示</summary><div id="filmList"></div></details>
             <div class="film-actions">
               <button type="button" class="button primary" id="filmUse">应用到剪辑台</button>
-              <button type="button" class="button ghost" id="filmExport">导出拍摄脚本</button>
+              <button type="button" class="button ghost" id="filmExport">导出对外脚本</button>
+              <button type="button" class="button ghost" id="filmInternal">内部拍摄稿（含出处）</button>
               <button type="button" class="button ghost" id="filmSrt">导出旁白 SRT</button>
               <small id="filmTip" role="status"></small>
             </div>
@@ -255,6 +256,8 @@
                   <select id="speechAsset" aria-label="原声素材"></select>
                   <select id="speechModel" aria-label="离线字幕模型"></select>
                   <button id="speechRun" class="button ghost" disabled>识别中文字幕</button>
+                  <button id="speechImport" class="button ghost" disabled>导入 SRT</button>
+                  <input id="speechFile" type="file" accept=".srt" hidden>
                   <button id="speechSrt" class="button ghost" disabled>导出素材字幕 SRT</button>
                 </div>
                 <p id="speechStatus" role="status"></p>
