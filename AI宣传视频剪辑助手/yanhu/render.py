@@ -83,7 +83,7 @@ def save_upload_stream(session: str, asset_id: str, filename: str, stream, lengt
     directory = session_dir(session)
     directory.touch(exist_ok=True)
     suffix = Path(filename).suffix.lower() or ".mp4"
-    if suffix not in {".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi"}:
+    if suffix not in {".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi", ".wav", ".mp3", ".m4a", ".ogg", ".flac"}:
         suffix = ".mp4"
     target = directory / "media" / f"{_safe(asset_id, 40)}{suffix}"
     written = 0
@@ -127,14 +127,52 @@ def _wrap(text: str, width: int = 13) -> str:
     return "\n".join(lines[:3])
 
 
-def _drawtext_escape(value: str) -> str:
-    return value.replace("\\", r"\\").replace(":", r"\:").replace("'", r"\'").replace("%", r"\%")
+def _promo_filters(promo, job_dir, font, width, height, total):
+    if not isinstance(promo, dict):
+        raise media.MediaError("宣传内容格式无效")
+    if not font:
+        raise media.MediaError("宣传标题需要中文字体，请设置 YANHU_FONT")
+    def field(name, limit):
+        value = promo.get(name, "")
+        if not isinstance(value, str) or len(value) > limit or "\x00" in value:
+            raise media.MediaError("宣传文字过长或含无效字符")
+        return " ".join(value.split())
+
+    title, action = field("title", 18), field("action", 18)
+    detail = " · ".join(filter(None, [field("detail", 26), field("price", 16)]))
+    store = field("store", 26)
+    if not (title and action and store):
+        raise media.MediaError("请补全宣传菜名、门店和行动提示")
+    span = min(3, total / 2)
+    layers = []
+    for tag, headline, subline, condition in [
+        ("open", title, detail, f"lt(t,{span:.4f})"),
+        ("close", action, store, f"gte(t,{total - span:.4f})"),
+    ]:
+        for key, text, y, scale, color in [
+            ("title", headline, .15, .071, "white"),
+            ("detail", subline, .15 + .102 * min(width, height) / height, .043, "0xffe3a9"),
+        ]:
+            if not text:
+                continue
+            size = int(min(min(width, height) * scale, width * .86 / len(text)))
+            path = job_dir / f"promo_{tag}_{key}.txt"
+            path.write_text(text, encoding="utf-8")
+            layers.append(
+                f"drawtext=expansion=none:fontfile={font}:textfile={path.name}:"
+                f"fontsize={size}:fontcolor={color}:box=1:boxcolor=black@0.65:"
+                f"boxborderw={size // 5}:x=w*0.07:y=h*{y:.5f}:enable='{condition}'"
+            )
+    return layers
 
 
 def build_command(payload: dict, job_dir: Path) -> tuple[list[str], float]:
     clips = payload.get("clips") or []
     if not clips:
         raise media.MediaError("时间线为空，无法渲染")
+    if len(clips) > 32:
+        raise media.MediaError("时间线超过 32 段，请先精简")
+    motion = payload.get("motionPush") is True
 
     width, height = RATIOS.get(payload.get("ratio") or "9:16", RATIOS["9:16"])
     session = session_dir(payload.get("session") or "")
@@ -144,7 +182,7 @@ def build_command(payload: dict, job_dir: Path) -> tuple[list[str], float]:
     total = 0.0
     sources: dict[str, tuple[Path, dict]] = {}
 
-    for index, clip in enumerate(clips[:32]):
+    for index, clip in enumerate(clips):
         name = _safe(clip.get("asset") or "", 40)
         if name not in sources:
             source = next((session / "media").glob(f"{name}.*"), None)
@@ -158,16 +196,21 @@ def build_command(payload: dict, job_dir: Path) -> tuple[list[str], float]:
         if end <= start:
             raise media.MediaError(f"片段时长不合法：{clip.get('asset')}")
         duration = min(end - start, max(0.1, info["duration"] - start))
-        if duration <= 0.05:
-            continue
+        if duration <= 0.05 or start >= info["duration"]:
+            raise media.MediaError("片段过短或超出素材时长")
 
         inputs.extend(["-i", str(source)])
-        filters.append(
-            f"[{index}:v]trim=start={start:.3f}:end={start + duration:.3f},"
-            f"setpts=PTS-STARTPTS,scale={width}:{height}:force_original_aspect_ratio=decrease,"
-            f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black,"
-            f"setsar=1,fps=30,format=yuv420p[v{index}]"
-        )
+        framing = (f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
+                   f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black")
+        if motion:
+            focus = {"left": .2, "right": .8}.get(clip.get("focus"), .5)
+            frames = max(1, round(duration * 30) - 1)
+            framing = (f"scale={width}:{height}:force_original_aspect_ratio=increase,"
+                       f"crop={width}:{height}:(iw-ow)*{focus}:(ih-oh)/2,"
+                       f"zoompan=z='1+0.04*(1-cos(PI*min(1,on/{frames})))':"
+                       f"x='(iw-iw/zoom)*{focus}':y='(ih-ih/zoom)/2':d=1:s={width}x{height}:fps=30")
+        filters.append(f"[{index}:v]trim=start={start:.3f}:end={start + duration:.3f},"
+                       f"setpts=PTS-STARTPTS,fps=30,{framing},setsar=1,format=yuv420p[v{index}]")
         if info["hasAudio"]:
             filters.append(
                 f"[{index}:a]atrim=start={start:.3f}:end={start + duration:.3f},"
@@ -193,8 +236,30 @@ def build_command(payload: dict, job_dir: Path) -> tuple[list[str], float]:
         filters.append("[acat]highpass=f=65,afftdn=nr=6,dynaudnorm=f=150:g=7[clean]")
         audio_label = "clean"
 
+    music = payload.get("music")
+    if music:
+        music_id = _safe(music.get("asset"), 40)
+        track = next((session / "media").glob(f"{music_id}.*"), None)
+        if not track or not media.probe(track)["hasAudio"]:
+            raise media.MediaError("请选择含音轨的配乐文件")
+        inputs.extend(["-stream_loop", "-1", "-i", str(track)])
+        gain = max(0, min(100, int(music.get("gain", 20)))) / 100
+        filters.append(f"[{len(clips)}:a]aresample=48000,atrim=duration={total:.4f},asetpts=PTS-STARTPTS,"
+                       f"aformat=channel_layouts=stereo,volume={gain},afade=t=out:st={max(0,total-1):.4f}:d=1[bed]")
+        bed = "bed"
+        if music.get("duck") is True:
+            filters.append(f"[{audio_label}]asplit=2[original][key]")
+            filters.append("[bed][key]sidechaincompress=threshold=0.025:ratio=8:attack=20:release=450[ducked]")
+            audio_label, bed = "original", "ducked"
+        filters.append(f"[{audio_label}][{bed}]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95:latency=1[mixed]")
+        audio_label = "mixed"
+
     font = _font_for_job(job_dir)
     label = "vcat"
+    if payload.get("promotion"):
+        layers = _promo_filters(payload["promotion"], job_dir, font, width, height, total)
+        filters.append(f"[{label}]{','.join(layers)}[promoted]")
+        label = "promoted"
     if font:
         font_size = max(26, round(height / 32))
         border = max(2, round(font_size / 18))
@@ -209,19 +274,22 @@ def build_command(payload: dict, job_dir: Path) -> tuple[list[str], float]:
             text_file = job_dir / f"sub_{index}.txt"
             if not text_file.exists():
                 text_file.write_text(text, encoding="utf-8")
+            color = "0xffdf93" if motion else "white"
+            fade = f":alpha='min(1,max(0,(t-{start:.3f})*8))'" if motion else ""
             filters.append(
                 f"[{label}]drawtext=expansion=none:fontfile={font}:textfile={text_file.name}:"
-                f"fontsize={font_size}:fontcolor=white:borderw={border}:"
+                f"fontsize={font_size}:fontcolor={color}{fade}:borderw={border}:"
                 f"bordercolor=black@0.85:box=1:boxcolor=black@0.25:boxborderw={round(font_size / 3)}:"
                 f"line_spacing={round(font_size / 5)}:x=(w-text_w)/2:y=h-text_h-{margin}:"
-                f"enable='between(t,{start:.2f},{end:.2f})'[v{label}{index}]"
+                f"enable='gte(t,{start:.6f})*lt(t,{end:.6f})'[caption{index}]"
             )
-            label = f"v{label}{index}"
+            label = f"caption{index}"
 
-        watermark = _drawtext_escape((payload.get("watermark") or payload.get("brand") or "").strip()[:16])
+        watermark = (payload.get("watermark") or payload.get("brand") or "").strip()[:16]
         if watermark:
+            (job_dir / "watermark.txt").write_text(watermark, encoding="utf-8")
             filters.append(
-                f"[{label}]drawtext=fontfile={font}:text='{watermark}':"
+                f"[{label}]drawtext=expansion=none:fontfile={font}:textfile=watermark.txt:"
                 f"fontsize={round(font_size * 0.62)}:fontcolor=white@0.72:"
                 f"borderw=2:bordercolor=black@0.45:x={round(width * 0.045)}:y={round(height * 0.045)}"
                 f"[vfinal]"

@@ -75,10 +75,11 @@
           const step = type === "number" ? ' step="0.01" min="0"' : "";
           return `<td><input data-key="${key}" type="${type}" value="${esc(dish[key])}"${step} /></td>`;
         }).join("")}
-        <td class="menu-row-actions"><button type="button" class="mini" data-act="remove">删除</button></td>
+        <td class="menu-row-actions"><button type="button" class="mini" data-act="promo">做宣传</button><button type="button" class="mini" data-act="remove">删除</button></td>
       </tr>`).join("");
     els.state.textContent = `${state.dishes.length} 道菜`;
     document.querySelector("#menuEmpty").classList.toggle("hidden", state.dishes.length > 0);
+    document.dispatchEvent(new CustomEvent("yh:menu-change"));
   }
 
   els.body.addEventListener("input", event => {
@@ -92,10 +93,19 @@
     const key = event.target.dataset.key;
     if (!row || !key) return;
     state.dishes[Number(row.dataset.index)][key] = event.target.value;
+    document.dispatchEvent(new CustomEvent("yh:menu-change"));
   });
   els.body.addEventListener("click", event => {
     const row = event.target.closest("tr");
-    if (!row || event.target.dataset.act !== "remove") return;
+    if (!row) return;
+    if (event.target.dataset.act === "promo") {
+      const dish = state.dishes[Number(row.dataset.index)];
+      if (!dish.name.trim()) return toast("请先填写菜名");
+      window.YH.promo.selectDish(dish);
+      document.querySelector("#render").scrollIntoView();
+      return;
+    }
+    if (event.target.dataset.act !== "remove") return;
     state.dishes.splice(Number(row.dataset.index), 1);
     renderTable();
   });
@@ -283,6 +293,7 @@
       </div>`;
   }
 
+  window.YH.menuDishes = () => state.dishes.filter(dish => dish.name.trim());
   const ready = () => renderTable();
   document.addEventListener("yh:brand-ready", ready, { once: true });
   if (window.YH?.brand?.ready) ready(); else renderTable();

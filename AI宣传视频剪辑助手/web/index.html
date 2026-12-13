@@ -38,7 +38,7 @@
         <header class="topbar">
           <div>
             <span class="eyebrow">WJ-2026-07 · 全流程版 v0.4.1</span>
-            <h1>餐饮品牌内容生产工作台</h1>
+            <h1>何世榴 · 品牌影像工作台</h1>
           </div>
           <div class="top-actions">
             <span id="saveState" class="save-state">已自动保存</span>
@@ -53,6 +53,48 @@
             <p>用餐饮场景模板生成可执行的旁白、镜头清单和拍摄建议。</p>
           </div>
 
+          <section id="founder" aria-labelledby="filmName">
+            <div class="film-bar">
+              <div><small>何世榴 · 主理人成长片</small><h3 id="filmName">从三张台开始</h3></div>
+              <div class="film-versions" role="group" aria-label="传播版本">
+                <button data-film="main" aria-pressed="true">60 秒成长片</button>
+                <button data-film="store" aria-pressed="false">30 秒门店版</button>
+                <button data-film="social" aria-pressed="false">15 秒预告</button>
+              </div>
+            </div>
+            <div class="film-desk">
+              <div class="film-take">
+                <div id="filmReader"><small id="filmClock"></small><p id="filmLine"></p></div>
+                <div class="film-transport">
+                  <button type="button" id="filmPrev" aria-label="上一镜" title="上一镜">‹</button>
+                  <button type="button" id="filmPlay">开始提词</button>
+                  <button type="button" id="filmNext" aria-label="下一镜" title="下一镜">›</button>
+                  <label>语速 <select id="filmSpeed"><option value="0.75">0.75×</option><option selected value="1">1×</option><option value="1.25">1.25×</option></select></label>
+                </div>
+                <progress id="filmProgress" value="0" max="60" aria-label="提词进度"></progress>
+                <p id="filmAudience"></p>
+              </div>
+              <div class="film-form field">
+                <label>门店落点<select id="filmStore"><option>品牌通用</option><option>温江店</option><option>院子店</option><option>自贡店</option></select></label>
+                <details class="interview-desk"><summary>从采访原文提取故事线</summary>
+                  <textarea rows="5" id="interviewRaw" maxlength="6000" aria-label="采访原文" placeholder="粘贴已获准处理的采访原文"></textarea>
+                  <button type="button" id="extractQuotes" class="button ghost">整理采访</button>
+                  <small id="quoteStatus" role="status"></small><div id="quoteList"></div>
+                </details>
+                <label>采访整理 · 为什么开始、遇到什么难题、做了什么选择<textarea rows="3" id="filmInterview" maxlength="60" placeholder="由主理人确认后填写，保留她的用词"></textarea></label>
+                <label>出处与时间码<input id="filmSource" placeholder="访谈日期、录音或视频位置" maxlength="100"></label>
+                <label class="film-consent"><input type="checkbox" id="filmConsent"> 原话和使用范围已确认</label>
+                <small id="filmCheck" role="status"></small>
+              </div>
+            </div>
+            <details id="filmShots"><summary>分镜与拍摄提示</summary><div id="filmList"></div></details>
+            <div class="film-actions">
+              <button type="button" class="button primary" id="filmUse">应用到剪辑台</button>
+              <button type="button" class="button ghost" id="filmExport">导出拍摄脚本</button>
+              <button type="button" class="button ghost" id="filmSrt">导出旁白 SRT</button>
+              <small id="filmTip" role="status"></small>
+            </div>
+          </section>
           <div class="brief-grid">
             <form id="briefForm" class="paper panel">
               <div class="paper-title"><span>创作简报</span><em>CREATIVE BRIEF</em></div>
@@ -189,6 +231,7 @@
               </div>
               <div id="programStage" class="program-stage ratio-vertical">
                 <video id="programVideo" playsinline preload="auto"></video>
+                <div id="promoOverlay" hidden><b></b><span></span></div>
                 <div id="programEmpty" class="program-empty"><span>▶</span><b>这里将连续播放最终成片</b><small>先分析素材，再让 AI 生成第一版剪辑</small></div>
                 <div id="programSubtitle" class="program-subtitle hidden"></div>
                 <div class="safe-area"></div>
@@ -390,10 +433,40 @@
 
         <section id="render" class="workspace-section subdued">
           <div class="section-heading">
-            <div><span class="section-no">06</span><h2>交付：把成片真正导出来</h2></div>
-            <p>浏览器里预览的是时间线，最终交付需要成片文件；这一步由本地 ffmpeg 完成。</p>
+            <div><span class="section-no">06</span><h2>菜品宣传与成片交付</h2></div>
           </div>
 
+          <div id="promo" class="panel">
+            <div class="panel-toolbar">
+              <b>主推一道菜</b>
+              <label><input type="checkbox" id="promoEnabled"> 在成片中显示片头和片尾</label>
+            </div>
+            <div class="promo-layout">
+              <div class="promo-edit">
+                <label class="field">主推菜品<select id="promoDish"></select></label>
+                <label class="field">发布渠道<select id="promoChannel"><option>抖音</option><option>小红书</option><option>视频号</option><option>菜单详情页</option></select></label>
+                <label class="field">片头菜名<input id="promoTitle" maxlength="18" placeholder="输入菜名"></label>
+                <label class="field">一句话卖点<input id="promoDetail" maxlength="26" placeholder="例如，仔姜现切，鲜锅现炒"></label>
+                <label class="field">片尾门店<input id="promoStore" maxlength="26"></label>
+                <label class="field">行动提示<input id="promoAction" maxlength="18"></label>
+                <label class="promo-wide"><input type="checkbox" id="promoPrice"> 展示菜单售价</label>
+                <label class="field promo-wide">发布文案<textarea id="promoCopy" rows="4"></textarea></label>
+                <div class="promo-wide speech-controls">
+                  <button class="button ghost" id="promoBrief">带入创作简报</button>
+                  <button class="button ghost" id="promoRefresh">重新生成文案</button>
+                  <button class="button dark" id="promoCopyBtn">复制发布文案</button>
+                  <span id="promoStatus" role="status"></span>
+                </div>
+              </div>
+              <div class="promo-art">
+                <canvas id="promoCanvas" width="1080" height="1350" aria-label="宣传封面预览"></canvas>
+                <div class="speech-controls">
+                  <button class="button ghost" id="promoFrame">取剪辑台当前帧</button>
+                  <button class="button primary" id="promoSave">下载封面 PNG</button>
+                </div>
+              </div>
+            </div>
+          </div>
           <div class="render-layout">
             <div class="panel render-panel">
               <div class="panel-toolbar">
@@ -413,9 +486,14 @@
                 </label>
                 <label class="checkbox"><input id="renderSubtitles" type="checkbox" checked /> 烧录字幕</label>
                 <label class="checkbox"><input id="speechClean" type="checkbox" /> 原声轻降噪与音量均衡</label>
+                <label class="checkbox"><input type="checkbox" id="motionPush" /> 主体缓推与字幕强调</label>
+                <label>背景音乐<input type="file" id="musicFile" accept="audio/*" /></label>
+                <label>配乐音量 <input id="musicGain" type="range" min="0" max="100" value="20" /></label>
+                <label class="checkbox"><input id="musicDuck" type="checkbox" checked /> 有原声时压低配乐</label>
               </div>
               <div class="render-actions">
                 <button id="renderBtn" class="button primary" disabled>▶ 渲染成片 MP4</button>
+                <button id="batchRender" class="button dark" disabled>导出五个渠道版本</button>
                 <div class="render-progress"><i id="renderProgress"></i></div>
                 <span id="renderProgressText">等待渲染</span>
               </div>
@@ -436,11 +514,14 @@
 
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
     <script src="./js/utils.js"></script>
+    <script src="./js/subtitles.js"></script>
     <script src="./js/vision-analysis.js"></script>
     <script src="./brand.js"></script>
     <script src="./app.js"></script>
     <script src="./capture.js"></script>
     <script src="./menu.js"></script>
+    <script src="./js/promo.js"></script>
+    <script src="./js/founder.js"></script>
     <script src="./render.js"></script>
   </body>
 </html>

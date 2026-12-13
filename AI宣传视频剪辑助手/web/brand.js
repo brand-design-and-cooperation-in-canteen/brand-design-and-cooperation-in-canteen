@@ -56,6 +56,7 @@ window.YH = window.YH || {};
   }
 
   function persist() {
+    document.dispatchEvent(new CustomEvent("yh:brand-change"));
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify({
         brand: state.brand,

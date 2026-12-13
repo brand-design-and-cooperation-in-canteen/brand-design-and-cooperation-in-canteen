@@ -79,7 +79,7 @@
       shots: ["成品极近景开场", "辣椒与食材快切", "下锅爆炒", "颠勺慢动作", "浇汁细节", "夹菜拉近", "菜名与到店引导"]
     },
     "人物故事": {
-      hook: subject => `做 ${subject} 这件事，他认真了很多年。`,
+      hook: subject => `做${subject}，哪一步最舍不得省？`,
       music: "温暖木吉他 · 环境原声",
       shots: ["人物准备工作的背影", "手部动作细节", "自然采访同期声", "与团队沟通", "烹饪过程", "人物与菜同框", "一句朴素的收尾"]
     },
@@ -472,7 +472,7 @@
       updateAnalysisBoard(`${asset.name}：分析第 ${current}/${total} 帧`));
     asset.thumbnail = result.thumbnail;
     asset.analysis = result.analysis;
-    asset.status = "ready"; renderAssets(); updateAnalysisBoard(`${asset.name}：分析完成，推荐 ${segments.length} 个片段`); return asset.analysis;
+    asset.status = "ready"; renderAssets(); updateAnalysisBoard(`${asset.name}：分析完成，推荐 ${asset.analysis.segments.length} 个片段`); return asset.analysis;
   }
 
   async function analyzeAll() {
@@ -547,12 +547,34 @@
 
   els.semanticAllBtn.addEventListener("click", semanticAnalyzeAll);
 
+  function matchStory(candidates, shots) {
+    const roles = {
+      开场: /碗筷|开场|餐桌/, 悬念: /碗筷|开场|餐桌/, 入席: /顾客|餐桌/,
+      起步: /门头|旧照|开门/, 起点: /门头|旧照|开门/,
+      选择: /主理人|采访|人物|口述/, 手艺: /后厨|烹饪|厨师|炒锅/, 上菜: /菜品|成品|装盘/,
+      传递: /传菜|上菜|员工|互动|顾客/, 三店: /门店|招牌|店面|环境/, 成长: /门店|环境/,
+      落点: /顾客|餐桌|收尾|成品/, 邀请: /顾客|餐桌|互动/, 记忆: /成品|餐桌|菜品/
+    };
+    const ordered = [];
+    for (const shot of shots) {
+      const best = candidates.find(item => {
+        const meta = item.asset.semantic || {};
+        const context = [item.semanticLabel, meta.category, meta.tags, item.asset.name];
+        return roles[shot.name]?.test(context.join(" ")) && !ordered.some(c =>
+          c.asset === item.asset && c.start < item.end && c.end > item.start);
+      });
+      if (best) ordered.push({...best, end: Math.min(best.end, best.start + shot.duration), shot: shot.name});
+    }
+    return ordered;
+  }
+
   async function autoCut() {
     if (!state.assets.length) { document.querySelector("#material").scrollIntoView(); return toast("请先导入至少一个视频片段"); }
     if (!state.script) {
       state.brief = getBrief(); state.script = generateScript(state.brief); renderScript(); saveLocal(); updateAnalysisBoard();
     }
     if (state.assets.some(asset => asset.status !== "ready")) { toast("先进行本地内容分析，再生成合理选段"); await analyzeAll(); }
+    if (state.timeline.some(clip => clip.locked)) return toast("请先解除镜头锁定再重新粗剪");
     remember(); stopProgram();
     const target = Number(state.brief.duration), style = state.brief.style;
     const candidates = state.assets.flatMap(asset => {
@@ -582,14 +604,27 @@
       if (duration > .35) { selected.push(pick); usage.set(pick.asset.id, (usage.get(pick.asset.id) || 0) + 1); elapsed += duration; } else break;
     }
     if (style === "菜品冲击") selected.sort((a, b) => b.motion - a.motion); else if (style === "精致东方") selected.sort((a, b) => a.motion - b.motion); else selected.sort((a, b) => b.score - a.score);
-    state.timeline = selected.map((pick, index) => ({ id: uid(), assetId: pick.asset.id, name: pick.asset.name, start: pick.start, end: Math.min(pick.end, pick.start + (index === 0 ? Math.min(1.8, pick.end - pick.start) : pick.end - pick.start)), locked: false, reason: pick.semanticLabel ? `AI：${pick.semanticLabel} · 质量 ${pick.score}` : `质量 ${pick.score} · ${pick.motion > 15 ? "动作高点" : "稳定画面"}` }));
+    const matched = state.script.storyCues ? matchStory(candidates, state.script.shots) : [];
+    const picks = matched.length ? matched : selected;
+    state.timeline = picks.map((pick, index) => {
+      const moment = pick.asset.semantic?.moments?.find(m => m.time >= pick.start && m.time < pick.end);
+      return { id: uid(), assetId: pick.asset.id, name: pick.asset.name, start: pick.start,
+        end: index || matched.length ? pick.end : Math.min(pick.end, pick.start + 1.8),
+        focus: moment?.focus || "center", locked: false,
+        // 保留匹配时的素材区间；后续裁剪、分割和调序不应重排整份剧本。
+        ...(state.script.storyCues ? { storyMatch: pick.shot
+          ? { name: pick.shot, start: pick.start, end: pick.end } : null } : {}),
+        reason: [pick.shot, pick.semanticLabel, `质量 ${pick.score}`].filter(Boolean).join(" · ") };
+    });
     state.suggestions = [
       { id: uid(), type: "节奏", title: "压缩开场停顿", text: "前三秒建议使用动作最强的镜头，并将单镜头控制在 1.5 秒以内。", action: "speed-opening", status: "open" },
       { id: uid(), type: "品牌", title: "保留一处人物温度", text: "在连续菜品特写后加入主理人或厨师镜头，避免成片像普通菜品广告。", action: "lock-character", status: "open" },
       { id: uid(), type: "字幕", title: "生成重点字幕", text: `建议将“${state.script.hook}”作为开场字幕，品牌名在结尾停留。`, action: "captions", status: "open" }
     ];
     state.captionsEnabled = true; renderTimeline(); renderCaptions(); renderSuggestions(); resetProgram(true);
-    toast(`已按内容质量生成 ${state.timeline.length} 个片段，可连续预览成片`);
+    const missing = state.script.storyCues ? state.script.shots.filter(s => !matched.some(c => c.shot === s.name)) : [];
+    if (missing.length) updateAnalysisBoard(`建议补拍：${missing.map(s => s.name).join("、")}`);
+    toast(matched.length ? `已匹配 ${matched.length} 个镜头，待补 ${missing.length} 场` : `已按内容质量生成 ${state.timeline.length} 个片段`);
   }
 
   $("#autoCutBtn").addEventListener("click", autoCut);
@@ -654,7 +689,7 @@
   }
 
   function renderCaptions() {
-    if (state.timeline.some(clip => state.assets.find(asset => asset.id === clip.assetId)?.offlineTranscript)) {
+    if (state.script?.storyCues || state.timeline.some(clip => state.assets.find(asset => asset.id === clip.assetId)?.offlineTranscript)) {
       state.captionsEnabled = true;
       els.captionTrack.innerHTML = window.YH.editor.getSubtitles().map(cue =>
         `<div class="caption-segment">${esc(cue.text)}</div>`).join("");
@@ -718,6 +753,9 @@
 
   function currentSubtitle(time) {
     if (!state.captionsEnabled || !state.timeline.length) return "";
+    if (state.script?.storyCues) {
+      return window.YH.editor.getSubtitles().find(cue => cue.start <= time && time < cue.end)?.text || "";
+    }
     const location = locateGlobal(time), clip = location && state.timeline[location.index], asset = clip && state.assets.find(item => item.id === clip.assetId);
     if (asset?.offlineTranscript) {
       const t = clip.start + location.offset;
@@ -742,6 +780,7 @@
     els.programTime.textContent = `${formatTime(current)}.${Math.floor(current % 1 * 10)}`;
     els.programDuration.textContent = `${formatTime(total)}.${Math.floor(total % 1 * 10)}`;
     els.programScrubber.max = Math.max(total, .01); els.programScrubber.value = current;
+    window.YH.promo?.preview(current, total);
     els.programPlayBtn.textContent = state.program.playing ? "Ⅱ" : "▶";
     els.programStatus.textContent = state.timeline.length ? `${state.program.clipIndex + 1}/${state.timeline.length} · ${state.program.playing ? "正在播放" : "已暂停"}` : "等待生成时间线";
     const subtitle = currentSubtitle(current); els.programSubtitle.textContent = subtitle; els.programSubtitle.classList.toggle("hidden", !subtitle);
@@ -840,6 +879,7 @@
   $("#exportBtn").addEventListener("click", () => {
     const exportData = {
       version: "0.4.1", exportedAt: new Date().toISOString(), engine: "yanhu-editor",
+      promotion: window.YH.promo.snapshot(),
       brief: state.brief, script: state.script,
       assets: state.assets.map(({ id, name, size, duration, type, status, analysis, semanticStatus, semantic, offlineTranscript }) => ({ id, name, size, duration, type, status, analysis, semanticStatus, semantic, offlineTranscript })),
       editDecisionList: state.timeline.map((clip, order) => ({ order, ...clip, duration: clipDuration(clip) })),
@@ -851,6 +891,12 @@
 
   $("#newProjectBtn").addEventListener("click", () => {
     if (!confirm("确定新建项目？当前素材与时间线会被清空。")) return;
+    window.YH.promo.reset();
+    window.YH.founder.reset();
+    $("#musicFile").value = "";
+    $("#motionPush").checked = false;
+    $("#musicGain").value = "20";
+    $("#musicDuck").checked = true;
     state.assets.forEach(asset => URL.revokeObjectURL(asset.url));
     stopProgram(); Object.assign(state, { brief: { ...initialBrief }, script: null, assets: [], timeline: [], suggestions: [], selectedClipId: null, history: [], analysisRunning: false, captionsEnabled: false, program: { playing: false, currentTime: 0, clipIndex: 0, raf: 0, switching: false } });
     Object.entries(initialBrief).forEach(([key, value]) => { els.briefForm.elements[key].value = value; });
@@ -873,10 +919,23 @@
   // 对外的数据桥：品牌层、菜单模块、渲染面板通过它读取当前项目状态
   window.YH = window.YH || {};
   window.YH.editor = {
+    useStory(brief, script) {
+      state.brief = {...getBrief(), ...brief};
+      for (const [key, value] of Object.entries(state.brief)) {
+        if (els.briefForm.elements[key]) els.briefForm.elements[key].value = value;
+      }
+      state.script = script;
+      state.captionsEnabled = true;
+      renderScript();
+      updatePreviewRatio();
+      updateAnalysisBoard();
+      renderTimeline();
+      saveLocal();
+    },
     getTimeline() {
       return state.timeline.map(clip => ({
         id: clip.id, assetId: clip.assetId, name: clip.name,
-        start: clip.start, end: clip.end, locked: clip.locked
+        start: clip.start, end: clip.end, locked: clip.locked, focus: clip.focus
       }));
     },
     getAssets() {
@@ -899,7 +958,8 @@
       const cues = [];
       for (const clip of state.timeline) {
         const asset = state.assets.find(item => item.id === clip.assetId);
-        const transcript = asset?.offlineTranscript || asset?.semantic?.transcript;
+        const semantic = asset?.semantic?.transcript;
+        const transcript = asset?.offlineTranscript || (semantic?.segments?.length ? semantic : null);
         const sourceStart = transcript ? clip.start : offset;
         const sourceEnd = sourceStart + clipDuration(clip);
         for (const cue of transcript?.segments || scripted) {
@@ -915,6 +975,31 @@
     },
     getScriptSubtitles(total) {
       if (!state.script) return [];
+      if (state.script.storyCues) {
+        // 纯手工时间线沿用整稿配时。智能成片即使零匹配也不能借用缺失场次。
+        if (state.timeline.some(clip => "storyMatch" in clip)) {
+          const cues = [];
+          let offset = 0;
+          for (const clip of state.timeline) {
+            const match = clip.storyMatch;
+            const shot = match && state.script.shots.find(item => item.name === match.name);
+            if (shot && shot.duration > 0) {
+              const scale = (match.end - match.start) / shot.duration;
+              const project = t => offset + clamp(match.start + (t - shot.start) * scale - clip.start, 0, clipDuration(clip));
+              for (const cue of state.script.storyCues) {
+                if (cue.start < shot.start || cue.start >= shot.start + shot.duration) continue;
+                const start = project(cue.start);
+                const end = project(Math.min(cue.end, shot.start + shot.duration));
+                if (end > start) cues.push({ start, end, text: cue.text });
+              }
+            }
+            offset += clipDuration(clip);
+          }
+          return cues;
+        }
+        const scale = total / Number(state.brief.duration);
+        return state.script.storyCues.map(cue => ({...cue, start: cue.start * scale, end: cue.end * scale}));
+      }
       const lines = (state.script.captions && state.script.captions.length)
         ? state.script.captions.filter(Boolean)
         : [state.script.hook].filter(Boolean);
