@@ -111,21 +111,36 @@ window.YH.director = (() => {
     return {clips: cuts, subtitles: enabled ? cues : subtitles, duration, bpm: profile.bpm};
   }
 
+  const littleEndian = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
   function wav(samples, rate, filename) {
     const count = samples.length;
     const buffer = new ArrayBuffer(44 + 2 * count), data = new DataView(buffer);
-    const text = (at, s) => [...s].forEach((ch, i) => data.setUint8(at + i, ch.charCodeAt(0)));
+    const text = (at, s) => { for (let i = 0; i < s.length; i++) data.setUint8(at + i, s.charCodeAt(i)); };
     const u32 = (at, n) => data.setUint32(at, n, true);
     const u16 = (at, n) => data.setUint16(at, n, true);
     text(0, "RIFF"); u32(4, buffer.byteLength - 8); text(8, "WAVEfmt ");
     u32(16, 16); u16(20, 1); u16(22, 1); u32(24, rate); u32(28, rate * 2);
     u16(32, 2); u16(34, 16); text(36, "data"); u32(40, count * 2);
-    samples.forEach((v, i) => data.setInt16(44 + i * 2, Math.round(Math.max(-1, Math.min(v, 1)) * 32767), true));
+    if (littleEndian) {
+      const pcm = new Int16Array(buffer, 44, count);
+      for (let i = 0; i < count; i++) {
+        const v = samples[i];
+        pcm[i] = Math.round((v > 1 ? 1 : v < -1 ? -1 : v) * 32767);
+      }
+    } else {
+      for (let i = 0; i < count; i++) {
+        const v = samples[i];
+        data.setInt16(44 + i * 2, Math.round((v > 1 ? 1 : v < -1 ? -1 : v) * 32767), true);
+      }
+    }
     return new File([buffer], filename, {type: "audio/wav"});
   }
 
+  const scoreCache = new Map();
   // Two bars of plucked notes. Integer sample counts keep the loop on the beat.
   function score(bpm) {
+    const cached = scoreCache.get(bpm);
+    if (cached) return cached;
     const rate = 24000, beat = Math.round(60 * rate / bpm);
     const notes = [62, 69, 74, 76, 78, 76, 69, 66, 59, 66, 71, 74, 76, 74, 69, 66];
     const count = beat * 8;
@@ -143,7 +158,9 @@ window.YH.director = (() => {
       if (i % 4 === 0) pluck(start, note - 12, .28, 3);
       pluck(start, note, i % 2 ? .14 : .28, 5);
     });
-    return wav(samples, rate, `盐火-${bpm}.wav`);
+    const file = wav(samples, rate, `盐火-${bpm}.wav`);
+    scoreCache.set(bpm, file);
+    return file;
   }
   function matchStory(candidates, script, assets) {
     const roles = {

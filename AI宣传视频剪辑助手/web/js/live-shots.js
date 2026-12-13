@@ -27,6 +27,7 @@ window.YH.liveShots = (() => {
     URL.revokeObjectURL(video.src);
     video.removeAttribute("src");
     video.load();
+    shot.live.file = null;
     shot.live = null;
   }
 
@@ -36,7 +37,7 @@ window.YH.liveShots = (() => {
     video.muted = true;
     video.playsInline = true;
     video.preload = "auto";
-    const live = {video, name: file.name, offset: 0, level: 0, audio: null};
+    const live = {video, file, name: file.name, offset: 0, level: 0, audio: null};
     try {
       const ready = waitFor(video, "loadeddata");
       video.src = URL.createObjectURL(file);

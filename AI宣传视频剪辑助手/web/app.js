@@ -240,7 +240,18 @@
       state.assets.push(asset);
       const probe = document.createElement("video");
       probe.preload = "metadata"; probe.muted = true; probe.src = asset.url;
-      probe.onloadedmetadata = () => { asset.duration = Number.isFinite(probe.duration) && probe.duration > 0 ? probe.duration : recordedDuration; renderAssets(); updateAnalysisBoard(); };
+      probe.onloadedmetadata = () => {
+        asset.duration = Number.isFinite(probe.duration) && probe.duration > 0 ? probe.duration : recordedDuration;
+        const card = els.assetGrid.querySelector(`.asset-card[data-id="${asset.id}"] .asset-duration`);
+        if (card) {
+          card.textContent = formatTime(asset.duration);
+          if (selectedSpeechAsset() === asset) showSpeechLines();
+          document.dispatchEvent(new Event("yh:assets-updated"));
+        } else {
+          renderAssets();
+        }
+        updateAnalysisBoard();
+      };
     });
     renderAssets(); updateAnalysisBoard();
     previewAsset(state.assets[state.assets.length - videos.length].id);
@@ -372,6 +383,7 @@
         asset.offlineTranscript = transcript;
         transcript.edited = true;
         segment.text = input.value;
+        invalidateSubtitles();
         $("#cutReview").replaceChildren();
         $("#speechSrt").disabled = !transcript.segments.some(cue => cue.text.trim());
         updateProgramUI();
@@ -738,6 +750,7 @@
   }
 
   function notifyTimeline() {
+    invalidateSubtitles();
     updateCoverage();
     document.dispatchEvent(new CustomEvent("yh:timeline-change"));
   }
@@ -757,7 +770,36 @@
     updateProgramUI();
   }, previewAsset);
 
+  let subtitleVersion = 0;
+  let subtitleCache = { version: -1, cues: [] };
+  function invalidateSubtitles() { subtitleVersion++; }
+
+  function updateTimelineClipClasses() {
+    const nodes = els.videoTrack.querySelectorAll(".timeline-clip");
+    nodes.forEach((node, idx) => {
+      const id = node.dataset.id;
+      node.classList.toggle("is-selected", state.selectedClipId === id);
+      node.classList.toggle("is-playing", state.program.clipIndex === idx && state.program.playing);
+    });
+  }
+
+  function updateTimelineZoom() {
+    const nodes = els.videoTrack.querySelectorAll(".timeline-clip");
+    if (nodes.length !== state.timeline.length) return renderTimeline();
+    for (let i = 0; i < nodes.length; i++) {
+      const width = Math.max(54, clipDuration(state.timeline[i]) * state.timelineZoom);
+      nodes[i].style.width = `${width}px`;
+    }
+    const head = $("#playhead");
+    if (head && state.timeline.length) {
+      const total = totalDuration();
+      const current = clamp(state.program.currentTime, 0, total || 0);
+      head.style.left = `${12 + current * state.timelineZoom + state.program.clipIndex * 3}px`;
+    }
+  }
+
   function renderTimeline() {
+    invalidateSubtitles();
     const total = totalDuration();
     els.timelineMeta.textContent = `总时长 ${formatTime(total)} · ${state.timeline.length} 个片段`;
     if (!state.timeline.length) {
@@ -766,14 +808,21 @@
       els.clipInspector.classList.add("hidden");
       updateProgramUI(); notifyTimeline(); return;
     }
-    els.videoTrack.innerHTML = state.timeline.map(clip => {
-      const asset = state.assets.find(item => item.id === clip.assetId);
+    const assetsById = new Map(state.assets.map(item => [item.id, item]));
+    els.videoTrack.innerHTML = state.timeline.map((clip, idx) => {
+      const asset = assetsById.get(clip.assetId);
       const width = Math.max(54, clipDuration(clip) * state.timelineZoom);
-      return `<div class="timeline-clip ${clip.locked ? "is-locked" : ""} ${state.selectedClipId === clip.id ? "is-selected" : ""} ${state.program.clipIndex === state.timeline.indexOf(clip) && state.program.playing ? "is-playing" : ""}" style="width:${width}px" draggable="true" data-id="${clip.id}">
+      return `<div class="timeline-clip ${clip.locked ? "is-locked" : ""} ${state.selectedClipId === clip.id ? "is-selected" : ""} ${state.program.clipIndex === idx && state.program.playing ? "is-playing" : ""}" style="width:${width}px" draggable="true" data-id="${clip.id}">
         ${asset?.thumbnail ? `<img src="${asset.thumbnail}" alt="" />` : ""}<div><b>${esc(clip.name)}</b><small>${clip.start.toFixed(1)}s – ${clip.end.toFixed(1)}s · ${esc(clip.reason || "人工片段")}</small></div></div>`;
     }).join("");
     $$(".timeline-clip", els.videoTrack).forEach(node => {
-      node.addEventListener("click", () => { state.selectedClipId = node.dataset.id; const index = state.timeline.findIndex(c => c.id === node.dataset.id); seekProgram(globalStartOf(index), false); renderTimeline(); });
+      node.addEventListener("click", () => {
+        state.selectedClipId = node.dataset.id;
+        const index = state.timeline.findIndex(c => c.id === node.dataset.id);
+        updateTimelineClipClasses();
+        renderInspector();
+        seekProgram(globalStartOf(index), false);
+      });
       node.addEventListener("dragstart", () => { state.draggedClipId = node.dataset.id; });
       node.addEventListener("dragend", () => { state.draggedClipId = null; });
       node.addEventListener("dragover", event => event.preventDefault());
@@ -878,7 +927,7 @@
     state.program.switching = false; els.programEmpty.classList.add("hidden");
     if (autoplay) { try { await els.programVideo.play(); state.program.playing = true; } catch { state.program.playing = false; } }
     else { els.programVideo.pause(); state.program.playing = false; }
-    updateProgramUI(); renderTimeline();
+    updateProgramUI(); updateTimelineClipClasses();
   }
 
   function seekProgram(time, autoplay = state.program.playing) {
@@ -929,8 +978,8 @@
     const head = $("#playhead"); if (head && state.timeline.length) head.style.left = `${12 + current * state.timelineZoom + state.program.clipIndex * 3}px`;
   }
 
-  els.programVideo.addEventListener("play", () => { state.program.playing = true; updateProgramUI(); });
-  els.programVideo.addEventListener("pause", () => { if (!state.program.switching) { state.program.playing = false; updateProgramUI(); } });
+  els.programVideo.addEventListener("play", () => { state.program.playing = true; updateProgramUI(); updateTimelineClipClasses(); });
+  els.programVideo.addEventListener("pause", () => { if (!state.program.switching) { state.program.playing = false; updateProgramUI(); updateTimelineClipClasses(); } });
   els.programVideo.addEventListener("timeupdate", () => {
     const clip = state.timeline[state.program.clipIndex]; if (!clip || state.program.switching) return;
     state.program.currentTime = globalStartOf(state.program.clipIndex) + clamp(els.programVideo.currentTime - clip.start, 0, clipDuration(clip)); updateProgramUI();
@@ -981,7 +1030,7 @@
 
   $("#deleteSelectedBtn").addEventListener("click", deleteSelected); $("#duplicateBtn").addEventListener("click", duplicateSelected); $("#splitBtn").addEventListener("click", splitAtPlayhead);
   $("#undoBtn").addEventListener("click", undoTimeline);
-  $("#timelineZoom").addEventListener("input", event => { state.timelineZoom = Number(event.target.value); renderTimeline(); });
+  $("#timelineZoom").addEventListener("input", event => { state.timelineZoom = Number(event.target.value); updateTimelineZoom(); });
 
   function renderSuggestions() {
     if (!state.suggestions.length) {
@@ -1161,7 +1210,10 @@
       return `${brand.name || "盐火"}-${state.brief.style || "宣传片"}-${new Date().toISOString().slice(0, 10)}`;
     },
     getSubtitles() {
-      return window.YH.subtitles.project(state, totalDuration(), clipDuration);
+      if (subtitleCache.version !== subtitleVersion) {
+        subtitleCache = { version: subtitleVersion, cues: window.YH.subtitles.project(state, totalDuration(), clipDuration) };
+      }
+      return subtitleCache.cues;
     },
     totalDuration
   };
