@@ -23,30 +23,47 @@ window.YH.audition = function ({stop, mix, select, rate, duration}) {
     }
     return {last, gapStart, gap};
   }
-  const lastActive = buffer => activity(buffer).last;
+  const lastActiveCache = new WeakMap();
+  const lastActive = buffer => {
+    if (!buffer) return 0;
+    let cached = lastActiveCache.get(buffer);
+    if (cached === undefined) {
+      cached = activity(buffer).last;
+      lastActiveCache.set(buffer, cached);
+    }
+    return cached;
+  };
 
   async function prepare(decoded) {
     const count = Math.min(decoded.length, duration * rate);
     const raw = new AudioBuffer({length: count, sampleRate: rate, numberOfChannels: 1});
     const data = raw.getChannelData(0);
+    const invChannels = 1 / decoded.numberOfChannels;
     for (let i = 0; i < decoded.numberOfChannels; i++) {
       const channel = decoded.getChannelData(i);
-      for (let n = 0; n < count; n++) data[n] += channel[n] / decoded.numberOfChannels;
+      for (let n = 0; n < count; n++) data[n] += channel[n] * invChannels;
     }
     const result = {raw, marks: [], start: 0, end: Math.min(2, raw.duration), chosen: "raw"};
     try {
-      const body = Int16Array.from(data, v => Math.round(Math.min(1, Math.max(-1, v)) * 32767));
+      const body = new Int16Array(count);
+      for (let i = 0; i < count; i++) {
+        const v = data[i];
+        body[i] = Math.round((v > 1 ? 1 : v < -1 ? -1 : v) * 32767);
+      }
       const response = await fetch("/api/studio/audition", {method: "POST", body});
       if (!response.ok) throw new Error((await response.json()).error);
       const levels = JSON.parse(response.headers.get("X-Levels"));
       const filtered = new Int16Array(await response.arrayBuffer());
       if (filtered.length !== count) throw new Error("处理音轨长度异常");
       const clean = new AudioBuffer({length: count, sampleRate: rate, numberOfChannels: 1});
-      clean.copyToChannel(Float32Array.from(filtered, v => v / 32768), 0);
-      for (const [key, buffer] of Object.entries({clean, raw})) {
-        const samples = buffer.getChannelData(0), gain = 10 ** (levels[key].gain / 20);
-        for (let i = 0; i < count; i++) samples[i] *= gain;
+      const cleanSamples = clean.getChannelData(0);
+      const cleanGain = 10 ** (levels.clean.gain / 20);
+      const rawGain = 10 ** (levels.raw.gain / 20);
+      for (let i = 0; i < count; i++) {
+        cleanSamples[i] = (filtered[i] / 32768) * cleanGain;
+        data[i] *= rawGain;
       }
+      lastActiveCache.delete(raw);
       Object.assign(result, {clean, levels, chosen: "clean"});
     } catch (error) {
       result.warning = error.message || "处理失败，使用原声";
@@ -61,22 +78,43 @@ window.YH.audition = function ({stop, mix, select, rate, duration}) {
     loop.textContent = "循环选区";
   }
 
+  const waveCache = document.createElement("canvas");
+  let waveCacheBuffer = null, waveCacheW = 0, waveCacheH = 0;
+  function ensureWaveCache(buffer, width, height) {
+    if (waveCacheBuffer === buffer && waveCacheW === width && waveCacheH === height) return;
+    waveCache.width = width;
+    waveCache.height = height;
+    const wctx = waveCache.getContext("2d");
+    wctx.clearRect(0, 0, width, height);
+    const samples = buffer.getChannelData(0);
+    const len = samples.length;
+    for (let x = 0; x < width; x += 3) {
+      const first = Math.floor(x * len / width);
+      const last = Math.floor((x + 3) * len / width);
+      let peak = 0;
+      for (let i = first; i < last; i++) {
+        const s = samples[i];
+        const a = s < 0 ? -s : s;
+        if (a > peak) peak = a;
+      }
+      const h = Math.max(2, Math.sqrt(peak) * height);
+      wctx.fillStyle = peak >= .995 ? "#ff8775" : "#d8eee6";
+      wctx.fillRect(x, (height - h) / 2, 2, h);
+    }
+    waveCacheBuffer = buffer;
+    waveCacheW = width;
+    waveCacheH = height;
+  }
+
   function draw() {
     const {start, end, raw, marks} = current;
     const {width, height} = wave, scale = width / raw.duration;
-    const samples = (current[listen.value] || current[take.value]).getChannelData(0);
+    const buffer = current[listen.value] || current[take.value];
+    ensureWaveCache(buffer, width, height);
     context.clearRect(0, 0, width, height);
     context.fillStyle = "#446760";
     context.fillRect(start * scale, 0, (end - start) * scale, height);
-    for (let x = 0; x < width; x += 3) {
-      const first = Math.floor(x * samples.length / width);
-      const last = Math.floor((x + 3) * samples.length / width);
-      let peak = 0;
-      for (let i = first; i < last; i++) peak = Math.max(peak, Math.abs(samples[i]));
-      const h = Math.max(2, Math.sqrt(peak) * height);
-      context.fillStyle = peak >= .995 ? "#ff8775" : "#d8eee6";
-      context.fillRect(x, (height - h) / 2, 2, h);
-    }
+    context.drawImage(waveCache, 0, 0);
     context.fillStyle = "#ffb968";
     context.fillRect(Math.min(width - 3, lastActive(current[take.value]) * scale), 0, 3, height);
     for (const mark of marks) context.fillRect(mark.start * scale, 0, (mark.end - mark.start) * scale, 6);

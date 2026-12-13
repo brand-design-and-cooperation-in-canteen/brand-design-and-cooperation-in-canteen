@@ -20,9 +20,10 @@
   ];
   ui.Channel.replaceChildren(...channels.map(c => new Option(c.name, c.name)));
   const drafts = new Map();
-  let view = "cover", imageRevision = 0;
+  let view = "cover", imageRevision = 0, draftRevision = 0;
   let dish, frame, dishes = [];
   let filmQuestion = "";
+  const snapshotCache = new Map();
 
   function snapshot(channel = ui.Channel.value) {
     const price = Number(dish?.price);
@@ -30,15 +31,21 @@
     const preset = channels.find(c => c.name === channel);
     const title = ui.Title.value.trim();
     const detail = ui.Detail.value.trim();
+    const store = ui.Store.value.trim();
+    const enabled = ui.Enabled.checked;
+    const key = `${enabled ? 1 : 0}|${title}|${detail}|${store}|${amount}|${filmQuestion}|${dish?.ingredients || ""}|${draftRevision}`;
+    const cached = snapshotCache.get(channel);
+    if (cached && cached.key === key) return cached.plan;
     const draft = drafts.get(channel) || {};
     const [hook, beat, action] = filmQuestion ? preset.film : [title, "", preset.action];
     const plan = {
       interviewQuote: draft.interviewQuote,
-      enabled: ui.Enabled.checked, channel, ratio: preset.ratio, title, detail, price: amount, story: !!filmQuestion,
-      store: ui.Store.value.trim(), hook: draft.hook ?? hook, beat: draft.beat ?? beat,
+      enabled, channel, ratio: preset.ratio, title, detail, price: amount, story: !!filmQuestion,
+      store, hook: draft.hook ?? hook, beat: draft.beat ?? beat,
       action: draft.action ?? action
     };
     plan.copy = draft.copy ?? compose(plan);
+    snapshotCache.set(channel, {key, plan});
     return plan;
   }
 
@@ -76,15 +83,26 @@
     return [headline, [line, plan.price].filter(Boolean).join(" · ")];
   }
 
+  let paintRaf = 0;
+  function schedulePaint() {
+    if (paintRaf) return;
+    paintRaf = requestAnimationFrame(() => { paintRaf = 0; paint(); });
+  }
+
   function paint() {
+    if (paintRaf) { cancelAnimationFrame(paintRaf); paintRaf = 0; }
     const scene = view;
     const plan = snapshot();
     const {title, detail, store, price, channel} = plan;
     const cover = scene === "cover";
     const [width, height] = cover ? [1080, {抖音: 1920, 小红书: 1440, 视频号: 1350, 门店电视: 608, 菜单详情页: 1080}[channel]]
       : {"9:16": [1080, 1920], "4:5": [1080, 1350], "16:9": [1920, 1080], "1:1": [1080, 1080]}[plan.ratio];
-    canvas.width = width;
-    canvas.height = height;
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+    }
+    context.shadowColor = "transparent";
+    context.shadowBlur = 0;
     context.fillStyle = "#38201a";
     context.fillRect(0, 0, canvas.width, height);
     if (frame) {
@@ -158,6 +176,7 @@
   }
 
   function refresh() {
+    draftRevision++;
     const plan = snapshot();
     for (const key of ["Hook", "Beat", "Action", "Copy"]) {
       if (document.activeElement !== ui[key]) ui[key].value = plan[key.toLowerCase()];
@@ -176,7 +195,7 @@
       return row;
     }));
     preview(Number($("#programScrubber").value), window.YH.editor.totalDuration());
-    paint();
+    schedulePaint();
   }
 
   function selectDish(next) {
@@ -381,6 +400,7 @@
         ui.Beat.value = sentence;
         ui.Beat.dispatchEvent(new Event("input"));
         drafts.get(ui.Channel.value).interviewQuote = sentence;
+        draftRevision++;
         showView("beat");
       };
       quotes.append(button);

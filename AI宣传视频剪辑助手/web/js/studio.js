@@ -1,25 +1,52 @@
 (() => {
   const { $, formatTime } = window.YH.utils;
+  const FULL_W = 1080, FULL_H = 1920;
   const canvas = $("#adCanvas"), ctx = canvas.getContext("2d", {alpha: false});
   const strip = $("#adStrip"), status = $("#adStatus"), preset = $("#adPreset");
   const media = $("#adMedia"), timeline = $("#adTime"), play = $("#adPlay");
+  const creditInput = $("#adCredit"), locationInput = $("#adLocation");
+  const framingDetails = $("#adFraming"), volumeInput = $("#adVolume"), speechLevelInput = $("#adSpeechLevel");
+  const evLabel = $("#adEVLabel"), warmLabel = $("#adWarmLabel");
   const rate = 24000, duration = 15, fps = 24;
   const pictures = new Map();
   const footage = window.YH.liveShots;
   const framing = window.YH.framing, focusMap = $("#adFocusMap"), fit = $("#adFit");
+  const grader = framing.createGrader();
   let tracking, anchor;
   const inPoint = $("#adIn"), liveGain = $("#adLiveGain");
   const visual = scene => scene.live?.video || scene.photo || pictures.get(scene.key);
   let singleEnd = null;
   const transition = $("#adTransition"), length = $("#adLength");
   const incoming = document.createElement("canvas");
-  incoming.width = canvas.width;
-  incoming.height = canvas.height;
   const layer = incoming.getContext("2d");
-  const graded = document.createElement("canvas");
-  graded.width = canvas.width;
-  graded.height = canvas.height;
-  const grading = graded.getContext("2d", {willReadFrequently: true});
+  let exportCanvas = null, exportCtx = null;
+  function getExportSurface() {
+    if (!exportCanvas) {
+      exportCanvas = document.createElement("canvas");
+      exportCanvas.width = FULL_W;
+      exportCanvas.height = FULL_H;
+      exportCtx = exportCanvas.getContext("2d", {alpha: false});
+    }
+    return {canvas: exportCanvas, ctx: exportCtx};
+  }
+  function syncPreviewSize() {
+    const cssW = canvas.clientWidth || 322;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const w = Math.min(FULL_W, Math.max(322, Math.round(cssW * dpr)));
+    const h = Math.round(w * FULL_H / FULL_W);
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
+      canvas.height = h;
+      return true;
+    }
+    return false;
+  }
+  syncPreviewSize();
+  if (typeof ResizeObserver !== "undefined") {
+    new ResizeObserver(() => {
+      if (syncPreviewSize() && scenes) scheduleDraw();
+    }).observe(canvas);
+  }
   const ev = $("#adEV"), warm = $("#adWarm");
   let reference;
   const names = {table: "桌边上菜", door: "木门与光影", kitchen: "筷尖特写", store: "温江门头", pork: "红烧肉",
@@ -65,57 +92,108 @@
     const pan = scene.motion === "pan";
     const progress = pan ? 1 : scene.motion === "still" ? 0 : ease(scene.motion === "in" ? t : 1 - t);
     const {width, height} = framing.crop(image, ratio, box, 1 + .065 * progress);
-    const shift = pan ? (ease(t) - .5) * Math.min(142 * width / canvas.width, 1 - width) : 0;
+    const shift = pan ? (ease(t) - .5) * Math.min(142 * width / FULL_W, 1 - width) : 0;
     const x = window.YH.utils.clamp((1 - width) * scene.x + shift, 0, 1 - width);
     return {x, y: (1 - height) * scene.y, width, height};
   }
 
-  function picture(scene, target, clock) {
+  function picture(scene, target, clock, settings) {
+    const outW = target.canvas.width, outH = target.canvas.height;
     const image = visual(scene);
     if (!image) {
       target.fillStyle = "#382922";
-      target.fillRect(0, 0, canvas.width, canvas.height);
+      target.fillRect(0, 0, outW, outH);
       return;
     }
+    const adjust = settings && (settings.ev || settings.warm);
     if (scene.fit === "contain") {
-      const scale = Math.min(canvas.width / image.width, canvas.height / image.height);
+      const scale = Math.min(outW / image.width, outH / image.height);
       const w = image.width * scale, h = image.height * scale;
+      const dx = (outW - w) / 2, dy = (outH - h) / 2;
       target.fillStyle = "#201a16";
-      target.fillRect(0, 0, canvas.width, canvas.height);
-      target.drawImage(image, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
+      target.fillRect(0, 0, outW, outH);
+      if (adjust) grader.draw(target, image, {x: 0, y: 0, width: 1, height: 1}, settings, dx, dy, w, h);
+      else target.drawImage(image, dx, dy, w, h);
       return;
     }
-    const frame = shotCrop(scene, image, canvas.width / canvas.height, clock);
-    target.drawImage(image, frame.x * image.width, frame.y * image.height, frame.width * image.width,
-      frame.height * image.height, 0, 0, canvas.width, canvas.height);
+    const frame = shotCrop(scene, image, FULL_W / FULL_H, clock);
+    if (adjust) {
+      grader.draw(target, image, frame, settings, 0, 0, outW, outH);
+    } else {
+      target.drawImage(image, frame.x * image.width, frame.y * image.height, frame.width * image.width,
+        frame.height * image.height, 0, 0, outW, outH);
+    }
   }
 
-  function lettering(scene, reveal, closing) {
+  const overlayCache = {canvas: document.createElement("canvas"), key: ""};
+  function drawStaticOverlay(target, closing) {
+    const outW = target.canvas.width, outH = target.canvas.height;
+    const hasSeal = pictures.has("seal");
+    const showBadge = !closing || !hasSeal;
+    const credit = creditInput.value;
+    const key = `${outW}x${outH}|${showBadge ? 1 : 0}|${credit}`;
+    if (overlayCache.key !== key) {
+      const ov = overlayCache.canvas;
+      if (ov.width !== outW || ov.height !== outH) { ov.width = outW; ov.height = outH; }
+      const octx = ov.getContext("2d");
+      octx.clearRect(0, 0, outW, outH);
+      octx.save();
+      octx.scale(outW / FULL_W, outH / FULL_H);
+      const shade = octx.createLinearGradient(0, 0, 0, FULL_H);
+      shade.addColorStop(0, "rgba(14,9,5,.68)");
+      shade.addColorStop(.09, "rgba(14,9,5,.5)");
+      shade.addColorStop(.25, "rgba(14,9,5,0)");
+      shade.addColorStop(.45, "rgba(14,9,5,.05)");
+      shade.addColorStop(.72, "rgba(14,9,5,.83)");
+      shade.addColorStop(1, "#110e0b");
+      octx.fillStyle = shade;
+      octx.fillRect(0, 0, FULL_W, FULL_H);
+      if (showBadge) {
+        octx.fillStyle = "#b63023";
+        octx.fillRect(80, 122, 76, 76);
+        octx.font = 'bold 55px KaiTi, serif';
+        octx.fillStyle = "#fff7e9";
+        octx.fillText("榴", 90, 179);
+        octx.font = 'bold 43px "Microsoft YaHei", sans-serif';
+        octx.fillText("何世榴   /   新派自贡菜", 185, 176);
+      }
+      octx.font = '30px "Microsoft YaHei", sans-serif';
+      octx.fillStyle = "#ddcdb9";
+      octx.fillText(credit, 84, 1730, 900);
+      octx.restore();
+      overlayCache.key = key;
+    }
+    target.drawImage(overlayCache.canvas, 0, 0);
+  }
+
+  function lettering(scene, reveal, closing, target = ctx) {
     if (reveal <= 0) return;
+    const outW = target.canvas.width, outH = target.canvas.height;
     const base = closing ? 1300 : 1320;
     const size = Math.min(closing ? 132 : 108, 901 / Math.max(1, Array.from(scene.title).length));
-    ctx.save();
-    ctx.translate(0, 30 * (1 - reveal));
-    ctx.globalAlpha = reveal;
+    target.save();
+    target.scale(outW / FULL_W, outH / FULL_H);
+    target.translate(0, 30 * (1 - reveal));
+    target.globalAlpha = reveal;
     if (closing && pictures.has("seal")) {
       const logo = pictures.get("seal");
       const w = 270 * logo.width / logo.height;
-      ctx.drawImage(logo, 980 - w, 140, w, 270);
+      target.drawImage(logo, 980 - w, 140, w, 270);
     }
-    ctx.fillStyle = "#e5bd78";
-    ctx.fillRect(84, base - 164, 86, 6);
-    ctx.fillStyle = "#fffaf1";
-    ctx.font = `bold ${size}px STKaiti, KaiTi, serif`;
-    ctx.fillText(scene.title, 78, base, 916);
-    ctx.font = '48px "Microsoft YaHei", sans-serif';
-    ctx.fillStyle = "#f9e6c9";
-    ctx.fillText(scene.line, 84, base + 104, 910);
+    target.fillStyle = "#e5bd78";
+    target.fillRect(84, base - 164, 86, 6);
+    target.fillStyle = "#fffaf1";
+    target.font = `bold ${size}px STKaiti, KaiTi, serif`;
+    target.fillText(scene.title, 78, base, 916);
+    target.font = '48px "Microsoft YaHei", sans-serif';
+    target.fillStyle = "#f9e6c9";
+    target.fillText(scene.line, 84, base + 104, 910);
     if (closing) {
-      ctx.font = 'bold 42px "Microsoft YaHei", sans-serif';
-      ctx.fillStyle = "#e5bd78";
-      ctx.fillText($("#adLocation").value, 84, base + 218, 910);
+      target.font = 'bold 42px "Microsoft YaHei", sans-serif';
+      target.fillStyle = "#e5bd78";
+      target.fillText(locationInput.value, 84, base + 218, 910);
     }
-    ctx.restore();
+    target.restore();
   }
 
   function overlap(scene) {
@@ -123,77 +201,68 @@
   }
 
   function drawShot(i, t, target) {
-    const settings = scenes[i].grade;
-    const adjust = settings && (settings.ev || settings.warm);
-    picture(scenes[i], adjust ? grading : target, t);
-    if (adjust) {
-      framing.grade(grading, settings);
-      target.drawImage(graded, 0, 0);
-    }
+    picture(scenes[i], target, t, scenes[i].grade);
   }
 
-  function blend(i, t) {
+  function blend(i, t, target) {
+    const outW = target.canvas.width, outH = target.canvas.height;
     const scene = scenes[i];
     const p = ease(.5 + (t - scene.start) / (2 * overlap(scene)));
-    ctx.save();
+    target.save();
     if (scene.transition === "dip") {
-      drawShot(t < scene.start ? i - 1 : i, t, ctx);
-      ctx.fillStyle = `rgba(18,12,8,${1 - Math.abs(2 * p - 1)})`;
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      drawShot(t < scene.start ? i - 1 : i, t, target);
+      target.fillStyle = `rgba(18,12,8,${1 - Math.abs(2 * p - 1)})`;
+      target.fillRect(0, 0, outW, outH);
     } else {
-      drawShot(i - 1, t, ctx);
+      drawShot(i - 1, t, target);
       if (scene.transition === "wipe") {
+        if (incoming.width !== outW || incoming.height !== outH) {
+          incoming.width = outW;
+          incoming.height = outH;
+        }
         drawShot(i, t, layer);
-        const edge = p * (canvas.width + 480) - 240;
-        const mask = layer.createLinearGradient(edge - 210, 0, edge + 210, 0);
+        const scaleX = outW / FULL_W;
+        const edge = p * (outW + 480 * scaleX) - 240 * scaleX;
+        const feather = 210 * scaleX;
+        const mask = layer.createLinearGradient(edge - feather, 0, edge + feather, 0);
         mask.addColorStop(0, "black");
         mask.addColorStop(1, "transparent");
         layer.save();
         layer.globalCompositeOperation = "destination-in";
         layer.fillStyle = mask;
-        layer.fillRect(0, 0, canvas.width, canvas.height);
+        layer.fillRect(0, 0, outW, outH);
         layer.restore();
-        ctx.drawImage(incoming, 0, 0);
+        target.drawImage(incoming, 0, 0);
       } else {
-        ctx.globalAlpha = p;
-        drawShot(i, t, ctx);
+        target.globalAlpha = p;
+        drawShot(i, t, target);
       }
     }
-    ctx.restore();
+    target.restore();
   }
 
-  function draw(t) {
+  let drawRaf = 0;
+  function scheduleDraw() {
+    if (drawRaf) return;
+    drawRaf = requestAnimationFrame(() => {
+      drawRaf = 0;
+      if (scenes) draw(time);
+    });
+  }
+
+  function draw(t, target = ctx, skipFocus = false) {
     t = frameTime(t);
     const i = scenes.findIndex((_, j) => t < endAt(j) || j === scenes.length - 1);
     const scene = scenes[i];
     const boundary = scenes.findIndex(s => Math.abs(t - s.start) < overlap(s));
-    if (boundary > 0) blend(boundary, t);
-    else drawShot(i, t, ctx);
-    const shade = ctx.createLinearGradient(0, 0, 0, canvas.height);
-    shade.addColorStop(0, "rgba(14,9,5,.68)");
-    shade.addColorStop(.09, "rgba(14,9,5,.5)");
-    shade.addColorStop(.25, "rgba(14,9,5,0)");
-    shade.addColorStop(.45, "rgba(14,9,5,.05)");
-    shade.addColorStop(.72, "rgba(14,9,5,.83)");
-    shade.addColorStop(1, "#110e0b");
-    ctx.fillStyle = shade;
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    if (i !== scenes.length - 1 || !pictures.has("seal")) {
-      ctx.fillStyle = "#b63023";
-      ctx.fillRect(80, 122, 76, 76);
-      ctx.font = 'bold 55px KaiTi, serif';
-      ctx.fillStyle = "#fff7e9";
-      ctx.fillText("榴", 90, 179);
-      ctx.font = 'bold 43px "Microsoft YaHei", sans-serif';
-      ctx.fillText("何世榴   /   新派自贡菜", 185, 176);
-    }
-    ctx.font = '30px "Microsoft YaHei", sans-serif';
-    ctx.fillStyle = "#ddcdb9";
-    ctx.fillText($("#adCredit").value, 84, 1730, 900);
+    if (boundary > 0) blend(boundary, t, target);
+    else drawShot(i, t, target);
+    const closing = i === scenes.length - 1;
+    drawStaticOverlay(target, closing);
     const enter = ease((t - scene.start - overlap(scene) * .45) / .34);
     const exit = scenes[i + 1] ? ease((endAt(i) - t - overlap(scenes[i+1]) * .55) / .22) : 1;
-    lettering(scene, enter * exit, i === scenes.length - 1);
-    if (!exporting && !tracking && $("#adFraming").open) drawFocus(scene, t);
+    lettering(scene, enter * exit, closing, target);
+    if (!skipFocus && !exporting && !tracking && framingDetails.open) drawFocus(scene, t);
     return i;
   }
 
@@ -309,27 +378,37 @@
     play.textContent = "▶";
   }
 
+  let underscoreCache = {key: "", samples: null};
   function underscore(audio) {
-    const bed = audio.createBuffer(1, rate * duration, rate);
-    const data = bed.getChannelData(0);
-    const family = activePreset === "gather";
-    const chords = family ? [[50,57,66], [47,54,62], [43,50,59], [45,52,61], [50,57,66]]
-                          : [[48,55,64], [45,52,60], [41,48,57], [43,50,59], [48,55,64]];
-    function note(start, pitch, sustain, level) {
-      const first = Math.round(start * rate);
-      const omega = 2 * Math.PI * 440 * 2 ** ((pitch - 69) / 12);
-      for (let n = first; n < Math.min(data.length, first + sustain * rate); n++) {
-        const t = (n - first) / rate;
-        const amp = level * Math.min(1, t / .024) * Math.exp(-3.8 * t / sustain) * Math.min(1, (sustain - t) / .15);
-        const angle = omega * t;
-        data[n] += amp * (Math.sin(angle) + .26 * Math.sin(2.002 * angle) + .09 * Math.sin(3 * angle));
+    const key = `${activePreset}|${scenes.map(s => s.start).join(",")}`;
+    let cached = underscoreCache.key === key ? underscoreCache.samples : null;
+    if (!cached) {
+      cached = new Float32Array(rate * duration);
+      const family = activePreset === "gather";
+      const chords = family ? [[50,57,66], [47,54,62], [43,50,59], [45,52,61], [50,57,66]]
+                            : [[48,55,64], [45,52,60], [41,48,57], [43,50,59], [48,55,64]];
+      function note(start, pitch, sustain, level) {
+        const first = Math.round(start * rate);
+        const last = Math.min(cached.length, first + sustain * rate);
+        const omega = 2 * Math.PI * 440 * 2 ** ((pitch - 69) / 12);
+        const invRate = 1 / rate;
+        const decay = -3.8 / sustain;
+        for (let n = first; n < last; n++) {
+          const t = (n - first) * invRate;
+          const amp = level * Math.min(1, t / .024) * Math.exp(decay * t) * Math.min(1, (sustain - t) / .15);
+          const angle = omega * t;
+          cached[n] += amp * (Math.sin(angle) + .26 * Math.sin(2.002 * angle) + .09 * Math.sin(3 * angle));
+        }
       }
+      scenes.forEach((scene, i) => {
+        const chord = chords[i];
+        chord.forEach((pitch, k) => note(scene.start + k * .085, pitch, 4.1, .18 - k * .025));
+        if (i !== 2) note(endAt(i) - (i === 4 ? 2.3 : .68), chord[1] + 12, 2.1, .12);
+      });
+      underscoreCache = {key, samples: cached};
     }
-    scenes.forEach((scene, i) => {
-      const chord = chords[i];
-      chord.forEach((pitch, k) => note(scene.start + k * .085, pitch, 4.1, .18 - k * .025));
-      if (i !== 2) note(endAt(i) - (i === 4 ? 2.3 : .68), chord[1] + 12, 2.1, .12);
-    });
+    const bed = audio.createBuffer(1, rate * duration, rate);
+    bed.copyToChannel(cached, 0);
     return bed;
   }
 
@@ -338,12 +417,29 @@
     bed.buffer = underscore(audio);
     // Look ahead one short window. Let the bed return gradually between sentences.
     let duck = 1;
+    const stepSamples = Math.round(rate / 40);
+    const blockCount = duration * 40 + 4;
+    let blockPeaks = null;
+    if (speech && speechLevel) {
+      blockPeaks = new Float32Array(blockCount);
+      for (let b = 0; b < blockCount; b++) {
+        const s0 = b * stepSamples;
+        const s1 = Math.min(speech.length, s0 + stepSamples);
+        let p = 0;
+        for (let n = s0; n < s1; n++) {
+          const v = speech[n];
+          const a = v < 0 ? -v : v;
+          if (a > p) p = a;
+        }
+        blockPeaks[b] = p;
+      }
+    }
     for (let step = 0; step <= duration * 40; step++) {
       const t = step / 40;
-      const start = Math.round(t * rate);
       let peak = 0;
-      if (speech && speechLevel) {
-        for (let n = start; n < Math.min(speech.length, start + 2400); n++) peak = Math.max(peak, Math.abs(speech[n]));
+      if (blockPeaks) {
+        const p0 = blockPeaks[step], p1 = blockPeaks[step + 1], p2 = blockPeaks[step + 2], p3 = blockPeaks[step + 3];
+        peak = Math.max(p0, p1, p2, p3);
       }
       const target = peak * speechLevel > .025 ? .32 : 1;
       duck += (target - duck) * (target < duck ? .58 : .042);
@@ -358,8 +454,8 @@
     const audio = new OfflineAudioContext(1, duration * rate, rate);
     if (activeTake && timing.value === "mute") return audio.startRendering();
     const take = voice;
-    const level = Number($("#adVolume").value) / 100;
-    const speechLevel = Number($("#adSpeechLevel").value) / 100;
+    const level = Number(volumeInput.value) / 100;
+    const speechLevel = Number(speechLevelInput.value) / 100;
     if (level) addMusic(audio, take?.getChannelData(0), speechLevel, level);
     if (!musicOnly) scenes.forEach((scene, i) => {
       if (scene.live) footage.mix(audio, scene, endAt(i));
@@ -381,9 +477,15 @@
     }
     const mixed = await audio.startRendering();
     const data = mixed.getChannelData(0);
-    const peak = data.reduce((max, sample) => Math.max(max, Math.abs(sample)), 0);
+    let peak = 0;
+    for (let i = 0; i < data.length; i++) {
+      const v = data[i];
+      const a = v < 0 ? -v : v;
+      if (a > peak) peak = a;
+    }
     if (peak > .94) {
-      for (let i = 0; i < data.length; i++) data[i] *= .94 / peak;
+      const scale = .94 / peak;
+      for (let i = 0; i < data.length; i++) data[i] *= scale;
     }
     return mixed;
   }
@@ -536,12 +638,18 @@
       status.textContent = "";
     } catch { status.textContent = "请选择 24 MB 以内的 JPG、PNG 或 WebP 照片"; }
   };
-  function setGrade(settings) {
+  function setGrade(settings, immediate = true) {
     scenes[index].grade = settings;
     cachedFilm = null;
-    updateFocus();
+    if (immediate) {
+      updateFocus();
+    } else {
+      evLabel.textContent = `${Number(ev.value).toFixed(2)} EV`;
+      warmLabel.textContent = warm.value;
+      scheduleDraw();
+    }
   }
-  ev.oninput = warm.oninput = () => setGrade({ev: Number(ev.value), warm: Number(warm.value)});
+  ev.oninput = warm.oninput = () => setGrade({ev: Number(ev.value), warm: Number(warm.value)}, false);
   $("#adOriginal").onclick = () => setGrade(null);
   $("#adReference").onclick = () => {
     try {
@@ -642,7 +750,7 @@
     const scale = Math.max(canvas.clientWidth / im.width, canvas.clientHeight / im.height);
     scene.x = window.YH.utils.clamp(drag.startX - (e.clientX - drag.x) / Math.max(1, im.width * scale - canvas.clientWidth), 0, 1);
     scene.y = window.YH.utils.clamp(drag.startY - (e.clientY - drag.y) / Math.max(1, im.height * scale - canvas.clientHeight), 0, 1);
-    draw(time);
+    scheduleDraw();
   };
   canvas.onlostpointercapture = () => { drag = null; thumbnails(); };
   $("#adCenter").onclick = () => { Object.assign(scenes[index], {x: .5, y: .5}); thumbnails(); draw(time); };
@@ -1019,11 +1127,161 @@
     showTake(null);
   };
 
-  function jpeg() {
-    return new Promise((resolve, reject) => canvas.toBlob(blob => {
+  function jpeg(sourceCanvas = canvas) {
+    return new Promise((resolve, reject) => sourceCanvas.toBlob(blob => {
       if (blob) resolve(blob);
       else reject(new Error("画面生成失败"));
     }, "image/jpeg", .86));
+  }
+  function bytesToBase64(bytes) {
+    let bin = "";
+    const step = 0x8000;
+    for (let i = 0; i < bytes.length; i += step) {
+      bin += String.fromCharCode.apply(null, bytes.subarray(i, Math.min(bytes.length, i + step)));
+    }
+    return btoa(bin);
+  }
+  async function renderOverlayPngBase64(scene, closing) {
+    const ov = document.createElement("canvas");
+    ov.width = FULL_W;
+    ov.height = FULL_H;
+    const octx = ov.getContext("2d");
+    drawStaticOverlay(octx, closing);
+    lettering(scene, 1, closing, octx);
+    const blob = await new Promise((resolve, reject) => ov.toBlob(b => b ? resolve(b) : reject(new Error("标题层生成失败")), "image/png"));
+    return bytesToBase64(new Uint8Array(await blob.arrayBuffer()));
+  }
+  function audioToPcmInt16(audio) {
+    const src = audio.getChannelData(0);
+    const pcm = new Int16Array(src.length);
+    for (let i = 0; i < src.length; i++) {
+      const v = src[i];
+      pcm[i] = Math.round((v > 1 ? 1 : v < -1 ? -1 : v) * 32767);
+    }
+    return pcm;
+  }
+  async function tryExportEdl(pcm, signal) {
+    const uploader = window.YH.uploadSession;
+    if (!uploader) return null;
+    if (!scenes.some(s => s.live?.file)) return null;
+    if (scenes.some(s => s.track || s.photo || (s.live && !s.live.file))) return null;
+    status.textContent = "正在准备直出素材…";
+    const uploadedAssets = new Map();
+    for (const scene of scenes) {
+      if (!scene.live?.file) continue;
+      signal.throwIfAborted();
+      if (!uploadedAssets.has(scene.live.file)) {
+        const res = await uploader.uploadFile(scene.live.file, scene.live.name, "", signal);
+        uploadedAssets.set(scene.live.file, res.assetId);
+      }
+    }
+    status.textContent = "正在生成标题层…";
+    const scenePayload = [];
+    for (let i = 0; i < scenes.length; i++) {
+      signal.throwIfAborted();
+      const s = scenes[i];
+      const overlayPngBase64 = await renderOverlayPngBase64(s, i === scenes.length - 1);
+      scenePayload.push({
+        start: s.start,
+        end: endAt(i),
+        source: s.live
+          ? {kind: "upload", asset: uploadedAssets.get(s.live.file), offset: s.live.offset || 0}
+          : {kind: "preset", key: s.key},
+        fit: s.fit === "contain" ? "contain" : s.fit === "follow" ? "follow" : "cover",
+        motion: s.motion,
+        x: s.x,
+        y: s.y,
+        box: s.box || {x: .5, y: .5, w: .2, h: .25},
+        grade: s.grade || {ev: 0, warm: 0},
+        transition: s.transition,
+        length: s.length || 0,
+        overlayPngBase64
+      });
+    }
+    status.textContent = "正在本机直出合成 MP4…";
+    const pcmBytes = new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength);
+    const response = await fetch("/api/studio/film-edl", {
+      method: "POST",
+      signal,
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({
+        session: uploader.session,
+        pcmBase64: bytesToBase64(pcmBytes),
+        duration,
+        fps,
+        width: FULL_W,
+        height: FULL_H,
+        scenes: scenePayload
+      })
+    });
+    if (!response.ok) return null;
+    return await response.blob();
+  }
+  async function tryExportWebCodecs(pcm, signal) {
+    if (typeof VideoEncoder === "undefined" || typeof VideoFrame === "undefined") return null;
+    let chosenConfig = null;
+    for (const hardwareAcceleration of ["prefer-hardware", "prefer-software"]) {
+      const candidate = {
+        codec: "avc1.640028",
+        width: FULL_W,
+        height: FULL_H,
+        bitrate: 8_000_000,
+        framerate: fps,
+        hardwareAcceleration,
+        avc: {format: "annexb"}
+      };
+      const support = await VideoEncoder.isConfigSupported(candidate).catch(() => ({supported: false}));
+      if (support?.supported) { chosenConfig = candidate; break; }
+    }
+    if (!chosenConfig) return null;
+    const surface = getExportSurface();
+    const chunks = [];
+    let encodeError = null;
+    const encoder = new VideoEncoder({
+      output: chunk => {
+        const buf = new Uint8Array(chunk.byteLength);
+        chunk.copyTo(buf);
+        chunks.push(buf);
+      },
+      error: err => { encodeError = err; }
+    });
+    try {
+      encoder.configure(chosenConfig);
+      const totalFrames = fps * duration;
+      const frameDurUs = Math.round(1_000_000 / fps);
+      for (let i = 0; i < totalFrames; i++) {
+        signal.throwIfAborted();
+        if (encodeError) throw encodeError;
+        await prepareFrame(i / fps, signal);
+        draw(i / fps, surface.ctx, true);
+        const vf = new VideoFrame(surface.canvas, {timestamp: Math.round(i * 1_000_000 / fps), duration: frameDurUs});
+        encoder.encode(vf, {keyFrame: i % (fps * 2) === 0});
+        vf.close();
+        if (encoder.encodeQueueSize > 8) await new Promise(r => setTimeout(r, 0));
+        if (i % 6 === 0) status.textContent = `正在硬件编码画面 ${Math.round(i * 100 / totalFrames)}%`;
+      }
+      await encoder.flush();
+      if (encodeError) throw encodeError;
+      status.textContent = "正在封装声音与画面…";
+      const response = await fetch("/api/studio/film-mux", {
+        method: "POST",
+        signal,
+        headers: {
+          "Content-Type": "application/octet-stream",
+          "X-Video-Codec": "h264",
+          "X-Fps": String(fps),
+          "X-Audio-Bytes": String(pcm.byteLength)
+        },
+        body: new Blob([pcm, ...chunks])
+      });
+      if (!response.ok) return null;
+      return await response.blob();
+    } catch (error) {
+      if (signal.aborted) throw error;
+      return null;
+    } finally {
+      try { if (encoder.state !== "closed") encoder.close(); } catch {}
+    }
   }
   function busy(value) {
     if (!value) {
@@ -1039,8 +1297,8 @@
     $("#adCancel").textContent = "取消";
   }
   function filmState() {
-    const key = JSON.stringify([activePreset, timing.value, activeTake?.greetingAt, $("#adLocation").value,
-      $("#adCredit").value, $("#adVolume").value, $("#adSpeechLevel").value,
+    const key = JSON.stringify([activePreset, timing.value, activeTake?.greetingAt, locationInput.value,
+      creditInput.value, volumeInput.value, speechLevelInput.value,
       scenes.map(s => [s.start, s.key, s.title, s.line, s.motion, s.x, s.y, s.transition, s.length,
         s.fit, s.box, s.track, s.grade, s.live?.offset, s.live?.level])]);
     const sources = [voice, activeTake?.greeting, pictures.get("seal"), ...scenes.map(visual)];
@@ -1058,6 +1316,7 @@
     status.textContent = insert ? "短片已加入素材库" : "已导出竖屏 MP4 · 1080 × 1920";
   }
   async function exportFilm(insert) {
+    await ensurePresetImages();
     window.YH.founder.recheck();
     if (exporting) return;
     const missing = scenes.findIndex(s => !visual(s));
@@ -1090,24 +1349,34 @@
         status.textContent = "已暂停导出，请复听混音或补入现场招呼";
         return;
       }
-      const pcm = new Int16Array(audio.length);
-      audio.getChannelData(0).forEach((v, i) => pcm[i] = Math.round(Math.max(-1, Math.min(v, 1)) * 32767));
-      const parts = [pcm];
-      let size = pcm.byteLength;
-      for (let i = 0; i < fps * duration; i++) {
+      const pcm = audioToPcmInt16(audio);
+      let blob = await tryExportEdl(pcm, signal).catch(err => {
+        if (signal.aborted) throw err;
+        return null;
+      });
+      if (!blob) {
         signal.throwIfAborted();
-        await prepareFrame(i / fps, signal);
-        draw(i / fps);
-        const frame = await jpeg();
-        size += frame.size;
-        if (size > 200 * 1024 * 1024) throw new Error("画面数据超过 200 MB，请更换素材后重试");
-        parts.push(frame);
-        if (i % 6 === 0) status.textContent = `正在生成画面 ${Math.round(i * 100 / (duration * fps))}%`;
+        blob = await tryExportWebCodecs(pcm, signal);
       }
-      status.textContent = "正在合成声音与画面…";
-      const response = await fetch("/api/studio/film", {method: "POST", signal, body: new Blob(parts)});
-      if (!response.ok) throw new Error((await response.json()).error || "短片合成失败");
-      const blob = await response.blob();
+      if (!blob) {
+        const surface = getExportSurface();
+        const parts = [pcm];
+        let size = pcm.byteLength;
+        for (let i = 0; i < fps * duration; i++) {
+          signal.throwIfAborted();
+          await prepareFrame(i / fps, signal);
+          draw(i / fps, surface.ctx, true);
+          const frame = await jpeg(surface.canvas);
+          size += frame.size;
+          if (size > 200 * 1024 * 1024) throw new Error("画面数据超过 200 MB，请更换素材后重试");
+          parts.push(frame);
+          if (i % 6 === 0) status.textContent = `正在生成画面 ${Math.round(i * 100 / (duration * fps))}%`;
+        }
+        status.textContent = "正在合成声音与画面…";
+        const response = await fetch("/api/studio/film", {method: "POST", signal, body: new Blob(parts)});
+        if (!response.ok) throw new Error((await response.json()).error || "短片合成失败");
+        blob = await response.blob();
+      }
       signal.throwIfAborted();
       window.YH.founder.recheck();
       signal.throwIfAborted();
@@ -1126,15 +1395,17 @@
   $("#adInsert").onclick = () => exportFilm(true);
   $("#adCancel").onclick = () => speechJob ? cancelSpeech() : (tracking || exporting)?.abort();
   $("#adCover").onclick = async () => {
+    await ensurePresetImages();
     window.YH.founder.recheck();
     stop();
     const id = revision;
     try {
       await prepareFrame(time);
       if (id !== revision) return;
-      draw(time);
+      const surface = getExportSurface();
+      draw(time, surface.ctx, true);
       const initial = filmState();
-      const blob = await jpeg();
+      const blob = await jpeg(surface.canvas);
       window.YH.founder.recheck();
       if (matchesFilm(initial, filmState())) window.YH.subtitles.download(blob, "何世榴-封面.jpg", "image/jpeg");
     } catch (error) { status.textContent = error.message; }
@@ -1180,6 +1451,7 @@
     scenes.forEach((s, i) => { s.words = (cues[i] || "").slice(0, 32); });
     renderScript([...new Set(cues.filter(Boolean))].map(cue => /[。！？]$/.test(cue) ? cue : cue + "。").join(""));
     $("#adLocation").value = plan.store;
+    ensurePresetImages();
     thumbnails();
     seek(.6);
     $("#studio").scrollIntoView();
@@ -1189,13 +1461,30 @@
   }
   window.YH.studio = {reset: newReel, applyPromotion, stop};
   reset();
-  Promise.allSettled([...Object.keys(names), "seal"].map(async key => {
-    const response = await fetch(`/api/studio/image/${key}`);
-    if (response.ok) pictures.set(key, await createImageBitmap(await response.blob()));
-  })).then(() => {
-    for (const option of media.options) option.disabled = !pictures.has(option.value);
-    thumbnails();
-    draw(time);
-    if (!Object.keys(names).some(key => pictures.has(key))) status.textContent = "请为每个镜头选择本地素材";
-  });
+  let presetLoadPromise = null;
+  function ensurePresetImages() {
+    if (presetLoadPromise) return presetLoadPromise;
+    presetLoadPromise = Promise.allSettled([...Object.keys(names), "seal"].map(async key => {
+      const response = await fetch(`/api/studio/image/${key}`);
+      if (response.ok) pictures.set(key, await createImageBitmap(await response.blob()));
+    })).then(() => {
+      for (const option of media.options) option.disabled = !pictures.has(option.value);
+      thumbnails();
+      draw(time);
+      if (!Object.keys(names).some(key => pictures.has(key))) status.textContent = "请为每个镜头选择本地素材";
+    });
+    return presetLoadPromise;
+  }
+  const studioSection = $("#studio");
+  if (typeof IntersectionObserver !== "undefined" && studioSection) {
+    const io = new IntersectionObserver(entries => {
+      if (entries.some(e => e.isIntersecting)) {
+        io.disconnect();
+        ensurePresetImages();
+      }
+    }, {rootMargin: "300px"});
+    io.observe(studioSection);
+  } else {
+    ensurePresetImages();
+  }
 })();

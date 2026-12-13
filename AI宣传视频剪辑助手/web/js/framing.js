@@ -109,12 +109,17 @@ window.YH.framing = (() => {
     return {ev: Number(ev.toFixed(2)), warm};
   }
 
+  function gradeGains(settings) {
+    const gain = 2 ** ((settings?.ev || 0) / 2.2);
+    const warm = (settings?.warm || 0) / 100;
+    return [gain * (1 + warm), gain, gain * (1 - warm)];
+  }
+
   // Correct the picture layer before compositing titles and transitions.
   function grade(ctx, settings) {
     const frame = ctx.getImageData(0, 0, ctx.canvas.width, ctx.canvas.height);
     const data = frame.data;
-    const gain = 2 ** (settings.ev / 2.2);
-    const red = gain * (1 + settings.warm / 100), blue = gain * (1 - settings.warm / 100);
+    const [red, gain, blue] = gradeGains(settings);
     for (let i = 0; i < data.length; i += 4) {
       data[i] *= red;
       data[i+1] *= gain;
@@ -122,5 +127,156 @@ window.YH.framing = (() => {
     }
     ctx.putImageData(frame, 0, 0);
   }
-  return {crop, retention, position, track, sample, balance, grade};
+
+  // Hardware-accelerated WebGL2 grading with automatic SVG feColorMatrix / CPU fallback.
+  function createGrader() {
+    let glCanvas = null, gl = null, program = null, texture = null;
+    let uGainLoc = null, uCropLoc = null, lastImage = null, lastW = 0, lastH = 0;
+    let glFailed = false;
+    let svgMatrix = null, svgFilterId = null;
+    let cpuCanvas = null, cpuCtx = null;
+
+    function initWebGL2() {
+      if (glFailed) return false;
+      if (gl && !gl.isContextLost()) return true;
+      try {
+        glCanvas ||= document.createElement("canvas");
+        gl = glCanvas.getContext("webgl2", {
+          alpha: false, antialias: false, depth: false, stencil: false,
+          premultipliedAlpha: false, preserveDrawingBuffer: false, powerPreference: "high-performance"
+        });
+        if (!gl) { glFailed = true; return false; }
+        glCanvas.addEventListener("webglcontextlost", e => { e.preventDefault(); lastImage = null; }, {once: true});
+        const vs = `#version 300 es
+          in vec2 aPos;
+          out vec2 vUv;
+          void main() {
+            vUv = vec2(aPos.x * 0.5 + 0.5, 0.5 - aPos.y * 0.5);
+            gl_Position = vec4(aPos, 0.0, 1.0);
+          }`;
+        const fs = `#version 300 es
+          precision highp float;
+          uniform sampler2D uTex;
+          uniform vec3 uGain;
+          uniform vec4 uCrop;
+          in vec2 vUv;
+          out vec4 fragColor;
+          void main() {
+            vec2 uv = uCrop.xy + vUv * uCrop.zw;
+            vec3 c = texture(uTex, uv).rgb * uGain;
+            fragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+          }`;
+        const compile = (type, src) => {
+          const s = gl.createShader(type);
+          gl.shaderSource(s, src);
+          gl.compileShader(s);
+          if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) || "shader");
+          return s;
+        };
+        program = gl.createProgram();
+        gl.attachShader(program, compile(gl.VERTEX_SHADER, vs));
+        gl.attachShader(program, compile(gl.FRAGMENT_SHADER, fs));
+        gl.linkProgram(program);
+        if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program) || "link");
+        gl.useProgram(program);
+        const buf = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+        const aPos = gl.getAttribLocation(program, "aPos");
+        gl.enableVertexAttribArray(aPos);
+        gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+        texture = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, texture);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        uGainLoc = gl.getUniformLocation(program, "uGain");
+        uCropLoc = gl.getUniformLocation(program, "uCrop");
+        lastImage = null;
+        return true;
+      } catch {
+        glFailed = true;
+        gl = null;
+        return false;
+      }
+    }
+
+    function ensureSvgFilter() {
+      if (svgMatrix) return true;
+      if (typeof document === "undefined" || !document.body) return false;
+      try {
+        const ns = "http://www.w3.org/2000/svg";
+        svgFilterId = "yhGradeMatrix_" + Math.random().toString(36).slice(2, 8);
+        const svg = document.createElementNS(ns, "svg");
+        svg.setAttribute("width", "0");
+        svg.setAttribute("height", "0");
+        svg.style.position = "absolute";
+        svg.style.pointerEvents = "none";
+        const filter = document.createElementNS(ns, "filter");
+        filter.id = svgFilterId;
+        filter.setAttribute("color-interpolation-filters", "sRGB");
+        svgMatrix = document.createElementNS(ns, "feColorMatrix");
+        svgMatrix.setAttribute("type", "matrix");
+        filter.appendChild(svgMatrix);
+        svg.appendChild(filter);
+        document.body.appendChild(svg);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
+    function draw(targetCtx, image, cropRect, settings, dstX, dstY, dstW, dstH) {
+      const [red, gain, blue] = gradeGains(settings);
+      const outW = Math.max(1, Math.round(dstW));
+      const outH = Math.max(1, Math.round(dstH));
+      if (initWebGL2()) {
+        if (glCanvas.width !== outW || glCanvas.height !== outH) {
+          glCanvas.width = outW;
+          glCanvas.height = outH;
+          gl.viewport(0, 0, outW, outH);
+        }
+        const isVideo = typeof HTMLVideoElement !== "undefined" && image instanceof HTMLVideoElement;
+        const iw = image.videoWidth || image.width;
+        const ih = image.videoHeight || image.height;
+        if (isVideo || image !== lastImage || iw !== lastW || ih !== lastH) {
+          gl.bindTexture(gl.TEXTURE_2D, texture);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
+          lastImage = isVideo ? null : image;
+          lastW = iw;
+          lastH = ih;
+        }
+        gl.useProgram(program);
+        gl.uniform3f(uGainLoc, red, gain, blue);
+        gl.uniform4f(uCropLoc, cropRect.x, cropRect.y, cropRect.width, cropRect.height);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        targetCtx.drawImage(glCanvas, 0, 0, outW, outH, dstX, dstY, dstW, dstH);
+        return "webgl2";
+      }
+      if ("filter" in targetCtx && ensureSvgFilter()) {
+        svgMatrix.setAttribute("values", `${red} 0 0 0 0  0 ${gain} 0 0 0  0 0 ${blue} 0 0  0 0 0 1 0`);
+        targetCtx.save();
+        targetCtx.filter = `url(#${svgFilterId})`;
+        targetCtx.drawImage(image, cropRect.x * image.width, cropRect.y * image.height,
+          cropRect.width * image.width, cropRect.height * image.height, dstX, dstY, dstW, dstH);
+        targetCtx.restore();
+        return "svg";
+      }
+      cpuCanvas ||= document.createElement("canvas");
+      if (cpuCanvas.width !== outW || cpuCanvas.height !== outH) {
+        cpuCanvas.width = outW;
+        cpuCanvas.height = outH;
+        cpuCtx = cpuCanvas.getContext("2d", {willReadFrequently: true});
+      }
+      cpuCtx.drawImage(image, cropRect.x * image.width, cropRect.y * image.height,
+        cropRect.width * image.width, cropRect.height * image.height, 0, 0, outW, outH);
+      grade(cpuCtx, settings);
+      targetCtx.drawImage(cpuCanvas, 0, 0, outW, outH, dstX, dstY, dstW, dstH);
+      return "cpu";
+    }
+
+    return {draw, get mode() { return initWebGL2() ? "webgl2" : ("filter" in (document.createElement("canvas").getContext("2d") || {})) ? "svg" : "cpu"; }};
+  }
+  return {crop, retention, position, track, sample, balance, grade, gradeGains, createGrader};
 })();

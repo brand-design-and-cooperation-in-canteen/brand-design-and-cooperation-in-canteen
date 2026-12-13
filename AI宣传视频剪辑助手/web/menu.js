@@ -173,25 +173,23 @@
     els.bundleBtn.textContent = "多店生成中…";
     try {
       const brand = window.YH.brand.brand;
-      const bundle = { brand: brand.name, generatedAt: new Date().toISOString(), stores: [] };
-      for (const store of stores) {
+      const results = await Promise.all(stores.map(async store => {
         const response = await fetch("/api/menu", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ brand, store, dishes })
         });
         const data = await response.json();
-        if (data.ok) {
-          bundle.stores.push({
-            store: { name: store.name, city: store.city, highlight: store.highlight },
-            items: data.items.map(item => ({
-              name: item.name, menuName: item.menuName, oneLiner: item.oneLiner,
-              card: item.card, pricing: item.pricing
-            })),
-            structure: data.structure
-          });
-        }
-      }
+        return data.ok ? {
+          store: { name: store.name, city: store.city, highlight: store.highlight },
+          items: data.items.map(item => ({
+            name: item.name, menuName: item.menuName, oneLiner: item.oneLiner,
+            card: item.card, pricing: item.pricing
+          })),
+          structure: data.structure
+        } : null;
+      }));
+      const bundle = { brand: brand.name, generatedAt: new Date().toISOString(), stores: results.filter(Boolean) };
       state.bundle = bundle;
       els.summary.textContent = `已生成 ${bundle.stores.length} 家门店的内容包，可直接导出分发`;
       toast("多店内容包已生成");
