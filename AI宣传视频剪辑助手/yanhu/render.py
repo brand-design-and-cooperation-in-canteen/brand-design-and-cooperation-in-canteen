@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 import shutil
 import subprocess
@@ -216,6 +217,20 @@ def _push_in(width: int, height: int, duration: float, focus: float) -> str:
             f"x1='{right}':y1='{top}':x2='{left}':y2='{bottom}':x3='{right}':y3='{bottom}'")
 
 
+def _dialogue_windows(clip, offset, duration):
+    windows = clip.get("dialogue", [])
+    if not isinstance(windows, list) or len(windows) > 500:
+        raise media.MediaError("人声时间标记无效")
+    for pair in windows:
+        if not isinstance(pair, list) or len(pair) != 2 or not all(
+            type(t) in (float, int) and math.isfinite(t) for t in pair
+        ):
+            raise media.MediaError("人声时间标记格式不正确")
+        start, end = max(0, pair[0]), min(duration, pair[1])
+        if end > start:
+            yield f"between(t,{offset + start:.4f},{offset + end:.4f})"
+
+
 def build_command(payload: dict, job_dir: Path) -> tuple[list[str], float]:
     clips = payload.get("clips") or []
     if not clips:
@@ -229,6 +244,8 @@ def build_command(payload: dict, job_dir: Path) -> tuple[list[str], float]:
     inputs: list[str] = []
     filters: list[str] = []
     concat_parts: list[str] = []
+    dialogue = []
+    tails = []
     total = 0.0
     sources: dict[str, tuple[Path, dict]] = {}
 
@@ -248,6 +265,8 @@ def build_command(payload: dict, job_dir: Path) -> tuple[list[str], float]:
         duration = min(end, info["duration"]) - start
         if duration <= 0.05 or start >= info["duration"]:
             raise media.MediaError("片段过短或超出素材时长")
+        dialogue.extend(_dialogue_windows(clip, total, duration))
+        next_clip = clips[index + 1] if index + 1 < len(clips) else None
 
         inputs.extend(["-i", str(source)])
         framing = (f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
@@ -258,6 +277,12 @@ def build_command(payload: dict, job_dir: Path) -> tuple[list[str], float]:
             framing = _push_in(width, height, duration, focus)
         trimmed = (f"[{index}:v]trim=start={start:.3f}:end={start + duration:.3f},"
                    "setpts=PTS-STARTPTS,fps=30")
+        fades = ""
+        if payload.get("transition") == "dip" and duration >= .8 and not clip.get("steady"):
+            if index and clips[index - 1].get("role") != clip.get("role"):
+                fades += ",fade=t=in:d=0.16"
+            if next_clip and next_clip.get("role") != clip.get("role"):
+                fades += f",fade=t=out:st={duration - .16:.4f}:d=0.16"
         # Keep the complete shot in the foreground when adapting portrait footage to wide screens.
         if payload.get("promotion") and not push and info.get("width", 0) * height != info.get("height", 0) * width:
             filters.extend([
@@ -265,11 +290,20 @@ def build_command(payload: dict, job_dir: Path) -> tuple[list[str], float]:
                 f"[bg{index}]scale={width//4}:{height//4}:force_original_aspect_ratio=increase,"
                 f"crop={width//4}:{height//4},gblur=sigma=13,eq=brightness=-0.15,scale={width}:{height},setsar=1[soft{index}]",
                 f"[fg{index}]scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1[sharp{index}]",
-                f"[soft{index}][sharp{index}]overlay=(W-w)/2:(H-h)/2:shortest=1,format=yuv420p[v{index}]",
+                f"[soft{index}][sharp{index}]overlay=(W-w)/2:(H-h)/2:shortest=1,format=yuv420p{fades}[v{index}]",
             ])
         else:
-            filters.append(f"{trimmed},{framing},setsar=1,format=yuv420p[v{index}]")
+            filters.append(f"{trimmed},{framing},setsar=1,format=yuv420p{fades}[v{index}]")
         if info["hasAudio"]:
+            if (payload.get("soundBridge") is True and next_clip and clip.get("allowTail") is True
+                    and not clip.get("steady") and not next_clip.get("steady") and not clip.get("dialogue")):
+                tail = min(.18, info["duration"] - end, (float(next_clip["end"]) - float(next_clip["start"])) / 2)
+                if tail >= .04:
+                    delay = round((total + duration) * 48000)
+                    filters.append(f"[{index}:a]atrim=start={end:.3f}:duration={tail:.4f},asetpts=PTS-STARTPTS,"
+                                   f"aresample=48000,aformat=channel_layouts=stereo,afade=t=out:d={tail:.4f},"
+                                   f"adelay={delay}S:all=1[tail{index}]")
+                    tails.append(f"[tail{index}]")
             filters.append(
                 f"[{index}:a]atrim=start={start:.3f}:end={start + duration:.3f},"
                 f"asetpts=PTS-STARTPTS,aresample=48000,"
@@ -291,10 +325,12 @@ def build_command(payload: dict, job_dir: Path) -> tuple[list[str], float]:
     filters.append(f"{''.join(concat_parts)}concat=n={len(concat_parts)}:v=1:a=1[vcat][acat]")
     audio_label = "acat"
     if payload.get("cleanSpeech") is True:
-        filters.append("[acat]highpass=f=65,afftdn=nr=6,dynaudnorm=f=150:g=7[clean]")
+        filters.append(f"[acat]apad=pad_len=2400,highpass=f=65,afftdn=nr=6,atrim=start_sample=1200:"
+                       f"end_sample={1200+round(total*48000)},asetpts=PTS-STARTPTS,dynaudnorm=f=150:g=7[clean]")
         audio_label = "clean"
 
     music = payload.get("music")
+    extras = tails
     if music:
         music_id = _safe(music.get("asset"), 40)
         track = next((session / "media").glob(f"{music_id}.*"), None)
@@ -305,11 +341,39 @@ def build_command(payload: dict, job_dir: Path) -> tuple[list[str], float]:
         filters.append(f"[{len(clips)}:a]aresample=48000,atrim=duration={total:.4f},asetpts=PTS-STARTPTS,"
                        f"aformat=channel_layouts=stereo,volume={gain},afade=t=out:st={max(0,total-1):.4f}:d=1[bed]")
         bed = "bed"
-        if music.get("duck") is True:
-            filters.append(f"[{audio_label}]asplit=2[original][key]")
+        legacy = all("dialogue" not in clip for clip in clips)
+        if music.get("duck") is True and (legacy or dialogue):
+            filters.append(f"[{audio_label}]asplit=2[original][detector]")
+            if legacy:
+                filters.append("[detector]anull[key]")
+            else:
+                filters.append(f"[detector]volume=0:enable='not({'+'.join(dialogue)})'[key]")
             filters.append("[bed][key]sidechaincompress=threshold=0.025:ratio=8:attack=20:release=450[ducked]")
             audio_label, bed = "original", "ducked"
-        filters.append(f"[{audio_label}][{bed}]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95:latency=1[mixed]")
+        extras.append(f"[{bed}]")
+    ambience = payload.get("ambience")
+    if ambience:
+        if not isinstance(ambience, dict):
+            raise media.MediaError("环境声参数无效")
+        start = ambience.get("start", 0)
+        gain = ambience.get("gain", 24)
+        if type(start) not in (float, int) or not 0 <= start < total or type(gain) not in (int, float) or not 0 <= gain <= 100:
+            raise media.MediaError("请检查环境声入点和音量")
+        room_id = _safe(ambience.get("asset"), 40)
+        track = next((session / "media").glob(f"{room_id}.*"), None)
+        if not track or not media.probe(track)["hasAudio"]:
+            raise media.MediaError("请选择含音轨的环境声文件")
+        inputs.extend(["-stream_loop", "-1", "-i", str(track)])
+        span = total - start
+        fade = min(span / 3, .4)
+        filters.append(f"[{len(clips)+int(bool(music))}:a]aresample=48000,atrim=duration={span:.6f},"
+                       f"asetpts=PTS-STARTPTS,aformat=channel_layouts=stereo,volume={gain/100:.4f},"
+                       f"afade=t=in:d={fade:.6f},afade=t=out:st={span-fade:.6f}:d={fade:.6f},"
+                       f"adelay={round(start*48000)}S:all=1[room]")
+        extras.append("[room]")
+    if extras:
+        filters.append(f"[{audio_label}]{''.join(extras)}amix=inputs={1+len(extras)}:duration=first:normalize=0,"
+                       "alimiter=limit=0.95:level=0:latency=1[mixed]")
         audio_label = "mixed"
 
     font = _font_for_job(job_dir)

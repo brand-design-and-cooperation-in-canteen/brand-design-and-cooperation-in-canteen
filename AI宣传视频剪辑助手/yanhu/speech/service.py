@@ -78,10 +78,14 @@ def transcribe_file(source, name: str) -> dict:
             media.run([config.FFMPEG, "-v", "error", "-i", str(source), "-vn",
                        "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(wav)])
             output = work / "result"
-            engine = executable()
-            media.run(adapters.command(engine, model_file(name), wav, output,
-                                       min(os.cpu_count() or 4, 8)),
-                      timeout=1800, cwd=Path(engine).parent)
+            engine = str(Path(executable()).resolve())
+            model = model_file(name).resolve()
+            cwd = Path(engine).parent
+            # Windows builds using narrow argv can lose CJK directory names.
+            if os.name == "nt" and not str(model).isascii():
+                cwd, model = model.parent, Path(model.name)
+            media.run(adapters.command(engine, model, wav, output, min(os.cpu_count() or 4, 8)),
+                      timeout=1800, cwd=cwd)
             segments = adapters.load_segments(output.with_suffix(".json"), info["duration"])
             return {"ok": True, "language": "zh", "model": name,
                     "engine": source_label(), "segments": segments}

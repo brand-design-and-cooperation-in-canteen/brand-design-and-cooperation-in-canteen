@@ -58,9 +58,12 @@ window.YH.director = (() => {
     const shots = clips.map(clip => {
       const asset = media.get(clip.assetId);
       const role = roleOf(clip, asset);
-      const speech = role === "采访" || asset?.transcript?.segments?.some(c =>
-        c.end > clip.start && c.start < clip.end && c.text?.trim());
-      const original = {clip, role, offset, speech, fixed: !!(speech || clip.locked || clip.scene || role === "其他")};
+      const segments = clip.interview?.parts || asset?.transcript?.segments || [];
+      const dialogue = segments.filter(c => c.end > clip.start && c.start < clip.end && c.text?.trim())
+        .map(c => [Math.max(0, c.start - clip.start), Math.min(clip.end, c.end) - clip.start]);
+      if (role === "采访" && !dialogue.length) dialogue.push([0, clip.end - clip.start]);
+      const speech = dialogue.length > 0;
+      const original = {clip, role, offset, speech, dialogue, fixed: !!(speech || clip.locked || clip.scene || role === "其他")};
       offset += Math.max(.1, clip.end - clip.start);
       return original;
     });
@@ -76,7 +79,7 @@ window.YH.director = (() => {
     }
     let duration = 0;
     const cues = [];
-    const cuts = shots.map(({clip, role, offset, fixed, speech}, i) => {
+    const cuts = shots.map(({clip, role, offset, fixed, speech, dialogue}, i) => {
       const length = clip.end - clip.start;
       const limit = i === 0 && channel === "抖音" ? 2 : profile.seconds;
       const span = enabled && !fixed ? Math.min(length, limit) : length;
@@ -89,7 +92,9 @@ window.YH.director = (() => {
       }
       duration += span;
       return {asset: clip.assetId, start: clip.start, end: clip.start + span, focus: clip.focus,
-        steady: !!(clip.locked || speech), role};
+        steady: !!(clip.locked || speech), role, dialogue,
+        allowTail: !clip.locked && !speech && ["后厨", "菜品", "门店"].includes(role) &&
+          !media.get(clip.assetId)?.transcript?.segments?.length};
     });
     return {clips: cuts, subtitles: enabled ? cues : subtitles, duration, bpm: profile.bpm};
   }

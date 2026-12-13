@@ -422,7 +422,7 @@ h1 { margin: 7px 0 0; font-family: STKaiti, KaiTi, serif; font-size: clamp(23px,
 .interview-desk summary { cursor: pointer; color: var(--red-dark); }
 #quoteList button { display: block; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line); background: transparent; padding: 7px 0; overflow-wrap: anywhere; }
 .render-actions, .render-done { flex-wrap: wrap; }
-.render-fields label, #musicFile { max-width: 100%; min-width: 0; }
+.render-fields label, .render-fields input, .render-fields select { max-width: 100%; min-width: 0; }
 #directorPlan { padding: 0 18px; font-size: 12px; }
 #directorPlan > div { display: grid; grid-template-columns: 70px minmax(0,1fr) auto; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
 #directorPlan small { color: var(--ink-soft); }

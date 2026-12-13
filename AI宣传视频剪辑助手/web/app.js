@@ -968,6 +968,11 @@
     window.YH.founder.reset();
     window.YH.studio.reset();
     $("#musicFile").value = "";
+    $("#ambienceFile").value = "";
+    $("#ambienceGain").value = "24";
+    $("#ambienceStart").value = "0";
+    $("#soundBridge").checked = false;
+    $("#chapterTransition").value = "cut";
     $("#directEdit").checked = false;
     $("#scoreMode").value = "file";
     $("#musicFile").disabled = false;
