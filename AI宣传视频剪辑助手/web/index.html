@@ -20,6 +20,7 @@
         </a>
 
         <nav class="steps" aria-label="制作步骤">
+          <button class="step" data-target="studio"><i>▶</i><span>品牌短片<small>15 秒广告</small></span></button>
           <button class="step is-active" data-target="brief"><i>01</i><span>策划与剧本<small>建立宣传叙事</small></span></button>
           <button class="step" data-target="material"><i>02</i><span>导入素材<small>识别可用镜头</small></span></button>
           <button class="step" data-target="edit"><i>03</i><span>协同剪辑<small>人与 AI 共创</small></span></button>
@@ -37,16 +38,57 @@
       <main>
         <header class="topbar">
           <div>
-            <span class="eyebrow">WJ-2026-07 · 全流程版 v0.4.1</span>
+            <span class="eyebrow">WJ-2026-07 · 盐火</span>
             <h1>何世榴 · 品牌影像工作台</h1>
           </div>
           <div class="top-actions">
-            <span id="saveState" class="save-state">已自动保存</span>
+            <span id="saveState" class="save-state"></span>
             <button id="newProjectBtn" class="button ghost">新建项目</button>
             <button id="exportBtn" class="button dark">导出项目 JSON</button>
           </div>
         </header>
 
+        <section id="studio" class="workspace-section" aria-label="品牌短片">
+          <div class="studio-screen">
+            <canvas id="adCanvas" width="1080" height="1920" aria-label="品牌短片画面"></canvas>
+            <div class="studio-player">
+              <button id="adPlay" aria-label="播放或暂停" title="播放或暂停">▶</button>
+              <input id="adTime" type="range" min="0" max="15" step="0.01" value="0" aria-label="短片播放位置">
+              <output id="adClock">00:00 / 00:15</output>
+            </div>
+          </div>
+          <div class="studio-edit">
+            <div class="studio-heading"><h2>品牌短片</h2><select id="adPreset" aria-label="宣传主题"><option value="origin">主理人 · 三张桌子</option><option value="gather">到店 · 一桌家宴</option></select></div>
+            <div id="adStrip" aria-label="镜头列表"></div>
+            <fieldset id="adSettings">
+              <label>画面主标题<input id="adTitle" maxlength="26"></label>
+              <label>画面副标题<input id="adLine" maxlength="32"></label>
+              <label>运镜<select id="adMotion"><option value="in">缓慢推近</option><option value="out">缓慢拉远</option><option value="still">固定镜头</option></select></label>
+              <label>画面素材<select id="adMedia"></select></label>
+              <label>接入当前镜头<select id="adTransition"><option value="dissolve">柔和叠化</option><option value="wipe">柔边擦入</option><option value="dip">淡入暗场</option><option value="cut">直接切换</option></select></label>
+              <label>衔接时长<select id="adLength"><option value="0.25">0.25 秒</option><option value="0.5">0.5 秒</option><option value="0.75">0.75 秒</option></select></label>
+              <div class="ad-tools"><button class="button ghost" id="adReplace">更换照片</button><input type="file" id="adPhoto" accept="image/jpeg,image/png,image/webp" hidden><button class="button ghost" id="adCenter">构图居中</button><button class="button ghost" id="adQuote" hidden>带入已确认原话</button></div>
+              <label>门店落款<input id="adLocation" maxlength="28" value="温江 · 自贡"></label>
+              <label>封面与片中署名<input id="adCredit" maxlength="20" value="图文示意 · AI 辅助策划"></label>
+              <label>配乐音量<input id="adVolume" type="range" min="0" max="100" value="0"></label>
+              <label>旁白音量<input id="adSpeechLevel" type="range" min="0" max="150" value="100"></label>
+              <div class="ad-tools"><button class="button ghost" id="adVoiceBtn">导入旁白</button><input type="file" id="adVoice" accept="audio/*" hidden><button class="button dark" id="adRecord">录制旁白</button><button class="button ghost" id="adClearVoice" hidden>移除旁白</button><small id="adVoiceInfo">15 秒内</small></div>
+              <details id="adDubbing"><summary>中文旁白</summary>
+                <div class="ad-tools">
+                  <select id="adReading" aria-label="配音方式"><option value="flow">整段连读</option><option value="shots">逐镜配音</option></select>
+                  <select id="adSpeaker" aria-label="中文音色"><option value="31">女声 · 舒缓</option><option value="16">女声 01</option><option value="3">女声 02</option><option value="58">男声 01</option><option value="68">男声 02</option></select>
+                  <select id="adSpeed" aria-label="语速"><option value="0.92">慢读 0.92×</option><option value="1" selected>原速 1×</option><option value="1.08">快读 1.08×</option></select>
+                </div>
+                <textarea id="adParagraph" aria-label="整段旁白" maxlength="96" rows="4" placeholder="写下 15 秒内能说完的一段话"></textarea>
+                <div id="adScript" hidden></div>
+                <div class="ad-tools"><button class="button primary" id="adSpeak" disabled>生成并试听</button><button class="button ghost" id="adSaveVoice" hidden>下载纯人声 WAV</button><small id="adEngine"></small></div>
+              </details>
+            </fieldset>
+            <div class="ad-tools" id="adRecording" hidden><strong id="adTimer"></strong><button class="button primary" id="adStop">结束录音</button><button class="button ghost" id="adDiscard">放弃录音</button></div>
+            <div class="ad-tools"><button class="button primary" id="adExport">导出 15 秒 MP4</button><button id="adCover" class="button ghost">保存当前帧</button><button id="adInsert" class="button dark">送入素材库</button><button id="adCancel" class="button ghost" hidden>取消</button></div>
+            <small id="adStatus" role="status"></small>
+          </div>
+        </section>
         <section id="brief" class="workspace-section">
           <div class="section-heading">
             <div><span class="section-no">01</span><h2>先讲清楚，要拍什么故事</h2></div>
@@ -207,6 +249,7 @@
                 </div>
                 <p id="speechStatus" role="status"></p>
                 <div id="speechLines"></div>
+                <div id="interviewPicks" aria-live="polite"></div>
                 <button id="reviewSpeech" class="button ghost" disabled>检查口播剪点</button>
                 <div id="cutReview" aria-live="polite"></div>
               </section>
@@ -438,34 +481,48 @@
 
           <div id="promo" class="panel">
             <div class="panel-toolbar">
-              <b>主推一道菜</b>
-              <label><input type="checkbox" id="promoEnabled"> 在成片中显示片头和片尾</label>
+              <b>品牌传播 · 渠道编排</b>
+              <label><input type="checkbox" id="promoEnabled"> 将宣传文字叠入成片</label>
             </div>
             <div class="promo-layout">
               <div class="promo-edit">
                 <label class="field">主推菜品<select id="promoDish"></select></label>
-                <label class="field">发布渠道<select id="promoChannel"><option>抖音</option><option>小红书</option><option>视频号</option><option>菜单详情页</option></select></label>
-                <label class="field">片头菜名<input id="promoTitle" maxlength="18" placeholder="输入菜名"></label>
+                <label class="field">发布渠道<select id="promoChannel"></select></label>
+                <label class="field">片名或菜名<input id="promoTitle" maxlength="18" placeholder="输入片名或菜名"></label>
                 <label class="field">一句话卖点<input id="promoDetail" maxlength="26" placeholder="例如，仔姜现切，鲜锅现炒"></label>
                 <label class="field">片尾门店<input id="promoStore" maxlength="26"></label>
-                <label class="field">行动提示<input id="promoAction" maxlength="18"></label>
+                <label class="field">片尾邀请<input id="promoAction" maxlength="18"></label>
+                <label class="field">开场钩子<input id="promoHook" maxlength="24" placeholder="默认使用片名"></label>
+                <label class="field">片中记忆点<input id="promoBeat" maxlength="26" placeholder="一道工序、一句原话或一段来历"></label>
+                <div id="promoQuotes" class="promo-wide" hidden></div>
                 <label class="promo-wide"><input type="checkbox" id="promoPrice"> 展示菜单售价</label>
                 <label class="field promo-wide">发布文案<textarea id="promoCopy" rows="4"></textarea></label>
                 <div class="promo-wide speech-controls">
                   <button class="button ghost" id="promoBrief">带入创作简报</button>
+                  <button class="button primary" id="promoAd">带入 15 秒短片</button>
                   <button class="button ghost" id="promoRefresh">重新生成文案</button>
                   <button class="button dark" id="promoCopyBtn">复制发布文案</button>
+                  <button class="button ghost" id="campaignDownload">导出五版发布稿</button>
                   <span id="promoStatus" role="status"></span>
                 </div>
               </div>
               <div class="promo-art">
+                <div class="promo-tabs" id="promoTabs" role="group" aria-label="画面预览">
+                  <button data-view="cover" aria-pressed="true">封面</button>
+                  <button data-view="open" aria-pressed="false">开场</button>
+                  <button data-view="beat" aria-pressed="false">片中</button>
+                  <button data-view="end" aria-pressed="false">落版</button>
+                </div>
                 <canvas id="promoCanvas" width="1080" height="1350" aria-label="宣传封面预览"></canvas>
                 <div class="speech-controls">
                   <button class="button ghost" id="promoFrame">取剪辑台当前帧</button>
+                  <label class="button ghost" for="promoImage">选封面照片</label>
+                  <input type="file" id="promoImage" accept="image/png,image/jpeg,image/webp" hidden />
                   <button class="button primary" id="promoSave">下载封面 PNG</button>
                 </div>
               </div>
             </div>
+            <div id="campaignRows" aria-label="五渠道传播计划"></div>
           </div>
           <div class="render-layout">
             <div class="panel render-panel">
@@ -486,11 +543,14 @@
                 </label>
                 <label class="checkbox"><input id="renderSubtitles" type="checkbox" checked /> 烧录字幕</label>
                 <label class="checkbox"><input id="speechClean" type="checkbox" /> 原声轻降噪与音量均衡</label>
-                <label class="checkbox"><input type="checkbox" id="motionPush" /> 主体缓推与字幕强调</label>
+                <label class="checkbox"><input type="checkbox" id="motionPush" /> 平滑缓推</label>
+                <label class="checkbox"><input type="checkbox" id="directEdit" /> 按渠道重排镜头与节奏</label>
+                <label>配乐策略<select id="scoreMode"><option value="file">只用自选音乐</option><option value="auto">按渠道自动配乐</option></select></label>
                 <label>背景音乐<input type="file" id="musicFile" accept="audio/*" /></label>
                 <label>配乐音量 <input id="musicGain" type="range" min="0" max="100" value="20" /></label>
                 <label class="checkbox"><input id="musicDuck" type="checkbox" checked /> 有原声时压低配乐</label>
               </div>
+              <div id="directorPlan" hidden></div>
               <div class="render-actions">
                 <button id="renderBtn" class="button primary" disabled>▶ 渲染成片 MP4</button>
                 <button id="batchRender" class="button dark" disabled>导出五个渠道版本</button>
@@ -515,6 +575,8 @@
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
     <script src="./js/utils.js"></script>
     <script src="./js/subtitles.js"></script>
+    <script src="./js/director.js"></script>
+    <script src="./js/studio.js"></script>
     <script src="./js/vision-analysis.js"></script>
     <script src="./brand.js"></script>
     <script src="./app.js"></script>

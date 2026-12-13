@@ -423,6 +423,16 @@ h1 { margin: 7px 0 0; font-family: STKaiti, KaiTi, serif; font-size: clamp(23px,
 #quoteList button { display: block; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line); background: transparent; padding: 7px 0; overflow-wrap: anywhere; }
 .render-actions, .render-done { flex-wrap: wrap; }
 .render-fields label, #musicFile { max-width: 100%; min-width: 0; }
+#directorPlan { padding: 0 18px; font-size: 12px; }
+#directorPlan > div { display: grid; grid-template-columns: 70px minmax(0,1fr) auto; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+#directorPlan small { color: var(--ink-soft); }
+#interviewPicks > div { padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 12px; }
+#interviewPicks span { flex: 1 1 160px; overflow-wrap: anywhere; }
+.clip-inspector select { max-width: 110px; font-size: 12px; }
+@media (max-width: 600px) {
+  #directorPlan > div { grid-template-columns: 1fr auto; }
+  #directorPlan span { grid-row: 2; grid-column: 1/-1; }
+}
 #filmShots { border-block: 1px solid var(--line); font-size: 13px; }
 #filmShots summary { padding: 14px 20px; cursor: pointer; }
 #filmList button { display: grid; grid-template-columns: 110px 48px 1fr 1.4fr .8fr; gap: 10px; width: 100%; border: none; border-top: 1px solid var(--line); text-align: left; padding: 12px 20px; color: var(--ink); background: inherit; line-height: 1.6; overflow-wrap: anywhere; }
@@ -451,11 +461,67 @@ h1 { margin: 7px 0 0; font-family: STKaiti, KaiTi, serif; font-size: clamp(23px,
 .promo-art .speech-controls { justify-content: center; }
 #promoCanvas { max-width: 100%; max-height: 340px; width: auto; height: auto; object-fit: contain; }
 #promoStatus { color: var(--red-dark); }
-#promoOverlay { position: absolute; top: 15%; left: 7%; max-width: 86%; pointer-events: none; }
-#promoOverlay > * { display: table; background: rgba(0,0,0,.65); padding: .2em; overflow-wrap: anywhere; }
-#promoOverlay b { font-size: 21px; color: white; }
-#promoOverlay span { font-size: 14px; color: #ffe3a9; margin-top: 4px; }
+#promoQuotes button { margin: 3px 6px; max-width: 95%; white-space: normal; overflow-wrap: anywhere; }
+#promoOverlay { position: absolute; inset: 15% 0 auto; padding: 8px 8.5%; color: #fffaf0; background: rgba(16,12,10,.78); pointer-events: none; overflow-wrap: anywhere; }
+#promoOverlay::before { content: ""; position: absolute; inset: 12% auto 12% 5.5%; width: 3px; background: #d1ab66; }
+#promoOverlay b { font-size: 17px; }
+#promoOverlay span { display: block; font-size: 12px; color: #ffe3a9; margin-top: 4px; }
+.promo-tabs { display: flex; border: 1px solid var(--line); }
+.promo-tabs button, #campaignRows button { border: 0; background: transparent; padding: 8px 10px; color: var(--ink); font-size: 12px; }
+.promo-tabs button[aria-pressed=true] { background: var(--ink); color: #fff0cc; }
+#campaignRows button { display: grid; width: 100%; grid-template-columns: 82px 84px 1fr 1fr 45px; gap: 10px; align-items: center; text-align: left; padding: 12px 18px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+#campaignRows button[aria-pressed=true] { box-shadow: inset 3px 0 var(--red); background: #f7ecdc; }
+#campaignRows button:hover { background: var(--paper-deep); }
+#campaignRows span:first-child { font-weight: 700; }
+#campaignRows span:nth-child(2), #campaignRows span:last-child { color: var(--ink-soft); }
+@media (max-width: 680px) {
+  #campaignRows button { grid-template-columns: 1fr 1fr 44px; gap: 6px; }
+  #campaignRows span:nth-child(3), #campaignRows span:nth-child(4) { grid-column: 1/-1; }
+  #campaignRows span:last-child { grid-column: 3; grid-row: 1; }
+}
 #promoOverlay span:empty { display: none; }
+#studio { display: grid; grid-template-columns: minmax(310px, .85fr) minmax(405px, 1.15fr); padding-block: 26px; gap: 30px; align-items: center; background: #fffdf8; }
+#studio [hidden] { display: none; }
+.studio-screen { display: grid; justify-items: center; background: #181917; color: #fcf8ef; padding: 20px 16px 10px; }
+#adCanvas { width: min(100%, 322px, 34vh); height: auto; aspect-ratio: 9/16; touch-action: none; cursor: grab; }
+#adCanvas:active { cursor: grabbing; }
+.studio-player, .studio-heading, .ad-tools { display: flex; align-items: center; gap: 10px; }
+.studio-player { margin-top: 12px; width: 100%; font-size: 12px; font-variant-numeric: tabular-nums; }
+.studio-player input { flex: 1; min-width: 50px; accent-color: #d9ad64; }
+.studio-player button { border: 0; width: 36px; height: 36px; color: white; background: transparent; }
+.studio-heading { justify-content: space-between; }
+.studio-heading h2 { margin: 0; font: bold 26px STKaiti, KaiTi, serif; }
+.studio-edit { min-width: 0; }
+.studio-edit select, #adSettings input:not([type=range]) { padding: 10px; border: 1px solid #d6ccbf; border-radius: 3px; background: white; color: var(--ink); font-size: 14px; min-width: 0; }
+#adStrip { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 7px; margin: 20px 0; }
+#adStrip button { padding: 3px; border: 2px solid transparent; background: transparent; color: var(--ink-soft); font-size: 12px; min-width: 0; }
+#adStrip button[aria-pressed=true] { border-color: var(--red); color: var(--red-dark); font-weight: bold; }
+#adStrip canvas { background: var(--paper-deep); display: block; width: 100%; margin-bottom: 5px; }
+#adSettings { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px; margin: 0 0 18px; padding: 0 0 18px; border: none; border-bottom: 1px solid var(--line); min-width: 0; }
+#adSettings > label { display: grid; gap: 6px; color: var(--ink-soft); font-size: 12px; min-width: 0; }
+#adSettings > label > * { width: 100%; accent-color: var(--red); }
+.ad-tools { flex-wrap: wrap; grid-column: 1/-1; }
+.ad-tools small { font-size: 12px; color: var(--ink-soft); overflow-wrap: anywhere; }
+#adStatus { display: block; margin-top: 10px; min-height: 18px; color: var(--red-dark); }
+#adDubbing { grid-column: 1/-1; color: var(--ink-soft); font-size: 13px; }
+#adDubbing summary { cursor: pointer; color: var(--red-dark); font-weight: 600; margin-bottom: 10px; }
+#adParagraph { width: 100%; margin-block: 12px; padding: 10px; border: 1px solid #d6ccbf; border-radius: 3px; color: var(--ink); font-size: 14px; line-height: 1.7; resize: vertical; }
+#adScript:not([hidden]) { margin-block: 12px; display: grid; gap: 6px; }
+#adScript label { display: grid; grid-template-columns: 52px minmax(0,1fr); align-items: center; }
+#adRecording { padding-bottom: 12px; color: var(--red-dark); }
+#adSettings input[type=range] { margin: 4px 0; }
+#studio button:disabled { opacity: .55; cursor: default; }
+@media (max-width: 1070px) { #studio { grid-template-columns: minmax(0,1fr); } }
+@media (max-width: 760px) {
+  #studio { scroll-margin-top: 66px; gap: 18px; }
+  .steps { overflow-x: auto; }
+  .steps .step { min-width: 62px; padding-inline: 7px; }
+  .studio-heading h2 { font-size: 22px; }
+  #adStrip { gap: 2px; margin: 12px 0; }
+  #adSettings > label:nth-child(-n+2) { grid-column: 1/-1; }
+}
+#promoOverlay.story-title { background: transparent; text-shadow: 0 2px 6px #160e08, 0 0 12px #160e08; }
+#promoOverlay.story-title::before { inset: 0 auto auto 8.5%; width: 24px; height: 2px; }
 @media (max-width: 850px) { .promo-layout { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 760px) {
   #promo, #brief, #render, #promo :is(input, textarea, select, button) { scroll-margin-top: 78px; }

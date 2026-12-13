@@ -17,6 +17,10 @@
     subtitles: document.querySelector("#renderSubtitles"),
     button: document.querySelector("#renderBtn"),
     batch: document.querySelector("#batchRender"),
+    direct: document.querySelector("#directEdit"),
+    score: document.querySelector("#scoreMode"),
+    plan: document.querySelector("#directorPlan"),
+    music: document.querySelector("#musicFile"),
     progress: document.querySelector("#renderProgress"),
     progressText: document.querySelector("#renderProgressText"),
     log: document.querySelector("#renderLog"),
@@ -57,8 +61,28 @@
       : "时间线为空：请先在剪辑台生成粗剪";
     els.button.disabled = !clips.length || state.busy;
     els.batch.disabled = els.button.disabled;
+    els.plan.hidden = !els.direct.checked && els.score.value !== "auto";
+    if (els.plan.hidden) return;
+    const assets = bridge.getAssets();
+    els.plan.replaceChildren(...window.YH.promo.plans().map(({channel}) => {
+      const edit = window.YH.director.arrange(channel, clips, assets, [], els.direct.checked);
+      const row = document.createElement("div");
+      const label = document.createElement("b");
+      label.textContent = channel;
+      const sequence = document.createElement("span");
+      sequence.textContent = edit.clips.map(c => `${c.role} ${(c.end-c.start).toFixed(1)}s`).join(" → ") || "等待镜头";
+      const detail = document.createElement("small");
+      detail.textContent = `${edit.duration.toFixed(1)} 秒` + (els.score.value === "auto" ? ` · ${edit.bpm} BPM` : "");
+      row.append(label, sequence, detail);
+      return row;
+    }));
   }
 
+  els.direct.onchange = updateMeta;
+  els.score.onchange = () => {
+    els.music.disabled = els.score.value === "auto";
+    updateMeta();
+  };
   document.addEventListener("yh:timeline-change", updateMeta);
   document.addEventListener("yh:brand-ready", () => {
     const brand = window.YH?.brand?.brand;
@@ -85,14 +109,6 @@
     return data;
   }
 
-  const channels = [
-    ["抖音", "9:16", "到店尝尝，评论区说说你的感受"],
-    ["小红书", "4:5", "收藏这家店，下次一起去"],
-    ["视频号", "9:16", "转给想一起吃饭的人"],
-    ["门店电视", "16:9", "欢迎入席"],
-    ["菜单详情页", "1:1", "喜欢这道菜？加入点单"]
-  ];
-
   async function startRender(batch) {
     if (state.busy) return;
     const bridge = editor();
@@ -101,8 +117,9 @@
     if (!clips.length) return toast("请先生成时间线");
     if (clips.length > 32) return toast("时间线超过 32 段，请先精简");
     const promotion = window.YH.promo.snapshot();
-    if (promotion.enabled && (!promotion.title || !promotion.store || !promotion.action))
-      return toast("请补全宣传菜名、门店和行动提示");
+    const plans = batch ? window.YH.promo.plans() : [{...promotion, ratio: els.ratio.value}];
+    const incomplete = plans.find(p => p.enabled && (!p.title || !p.store || !p.action));
+    if (incomplete) return toast(`请补全${incomplete.channel}的片名、门店和片尾邀请`);
 
     state.busy = true;
     els.button.disabled = els.batch.disabled = true;
@@ -113,21 +130,21 @@
     els.log.innerHTML = "";
 
     try {
-      const track = document.querySelector("#musicFile").files[0];
-      const music = track ? {asset: "music" + window.YH.utils.uid(),
-        gain: Number(document.querySelector("#musicGain").value),
-        duck: document.querySelector("#musicDuck").checked} : null;
+      const automatic = els.score.value === "auto";
+      const track = els.music.files[0];
+      const gain = Number(document.querySelector("#musicGain").value);
+      const duck = document.querySelector("#musicDuck").checked;
       const title = bridge.getProjectTitle();
-      const plans = batch ? channels : [[title, els.ratio.value, promotion.action]];
       const payload = {
-        session: state.session, music,
+        session: state.session,
         motionPush: document.querySelector("#motionPush").checked,
         watermark: els.watermark.value.trim(),
-        cleanSpeech: document.querySelector("#speechClean").checked,
-        clips: clips.map(clip => ({ asset: clip.assetId, start: clip.start, end: clip.end, focus: clip.focus })),
-        subtitles: els.subtitles.checked ? bridge.getSubtitles() : []
+        cleanSpeech: document.querySelector("#speechClean").checked
       };
       const assets = bridge.getAssets();
+      const subtitles = els.subtitles.checked ? bridge.getSubtitles() : [];
+      const edits = plans.map(plan => ({plan, edit: window.YH.director.arrange(
+        plan.channel, clips, assets, subtitles, els.direct.checked)}));
       const byId = new Map(assets.map(asset => [asset.id, asset]));
       const needed = [...new Set(clips.map(clip => clip.assetId))];
       for (const assetId of needed) {
@@ -136,15 +153,23 @@
         await upload(assetId, asset.file, asset.name);
       }
 
-      if (music) {
-        const audio = await upload(music.asset, track, track.name);
+      const trackId = "music" + window.YH.utils.uid();
+      if (!automatic && track) {
+        const audio = await upload(trackId, track, track.name);
         if (!audio.hasAudio) throw new Error("配乐文件没有音轨");
       }
       let completed = 0;
-      for (const [name, ratio, action] of plans) {
+      for (const {plan, edit} of edits) {
+        const name = batch ? `${plan.channel}-${plan.title || title}` : title;
         try {
-          await renderOne({...payload, ratio, title: name,
-            promotion: promotion.enabled ? {...promotion, action} : null});
+          const musicId = automatic ? `score-${edit.bpm}` : trackId;
+          if (automatic && !state.uploaded.has(musicId)) {
+            const backing = window.YH.director.score(edit.bpm);
+            await upload(musicId, backing, backing.name);
+          }
+          const music = automatic || track ? {asset: musicId, gain, duck} : null;
+          await renderOne({...payload, music, clips: edit.clips, subtitles: edit.subtitles, ratio: plan.ratio, title: name,
+            promotion: plan.enabled ? plan : null});
           completed++;
         } catch (error) {
           log(`${name} 失败：${error.message}`);

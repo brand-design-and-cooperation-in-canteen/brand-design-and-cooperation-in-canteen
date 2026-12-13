@@ -51,7 +51,7 @@
   const versions = {
     main: {title: "从三张台开始", ratio: "16:9", platform: "视频号", audience: "品牌介绍 · 给想开一家店的年轻人", question: "如果只摆得下三张台，你会把第一桌留给谁？"},
     store: {title: "这一桌，等谁来？", ratio: "16:9", platform: "视频号", audience: "门店候餐屏 · 静音可读，面向同桌家人", question: "下次来，你想给谁添一副碗筷？"},
-    social: {title: "三张台，十三年", ratio: "9:16", platform: "抖音", audience: "竖屏预告 · 给第一次听说何世榴的人", question: "你还记得第一次请家人吃饭的地方吗？"}
+    social: {title: "何世榴的三张桌子", ratio: "9:16", platform: "抖音", audience: "竖屏预告 · 给第一次听说何世榴的人", question: "这一桌，你想请谁来坐？"}
   };
   const locations = {
     品牌通用: "温江与自贡的门头交叉剪辑，切回同一张餐桌",
@@ -87,10 +87,10 @@
         [5, "邀请", versions.store.question, finale, "落版后回到第一副碗筷，方便循环"]
       ],
       social: [
-        [3, "悬念", "三张台，能走多远？", intro, "三下瓷器轻响"],
-        [4, "起点", "何世榴，从三十平米起步。", origin, "门声接锅声"],
-        [4, "成长", "十三年，三家店。", where, "以节拍切换，保留人声"],
-        [4, "记忆", "何世榴 · 新派自贡菜", finale, "收在同桌人的笑声"]
+        [3, "悬念", "何世榴开第一家店时，", "从今天的餐桌切到何世榴，先让观众知道讲的是谁", "碗筷轻响，旁白直入"],
+        [4, "起点", "三十平方米，只摆了三张桌子。", origin, "旋律留白，让三张桌子落在重拍"],
+        [4, "成长", "十三年后，她开到了三家店。", where, "换景接门声，旋律展开"],
+        [4, "记忆", "这一桌新派自贡菜，你想请谁？", "石榴红烧肉上桌，停在菜品与店名的同框画面", "尾音留白，音乐淡出"]
       ]
     };
     let start = 0;
@@ -123,6 +123,7 @@
   }
   play.onclick = () => {
     if (timer) return pause();
+    window.YH.studio.stop();
     if (elapsed >= total()) seek(0);
     play.textContent = "暂停提词";
     lastTick = performance.now();
@@ -209,7 +210,8 @@
     });
     $("#renderRatio").value = ratio;
     $("#renderWatermark").value = label;
-    window.YH.promo.useFilm(title, label, question, platform);
+    const quote = mode === "main" && consent.checked ? interview.value.trim() : "";
+    window.YH.promo.useFilm(title, label, question, platform, quote);
     $("#filmTip").textContent = "已更新分镜、封面和字幕。更改后需重新应用，原声字幕优先。";
   };
   function reset() {
@@ -222,6 +224,6 @@
     speed.value = "1";
     refresh();
   }
-  window.YH.founder = {reset};
+  window.YH.founder = {reset, pause};
   reset();
 })();
