@@ -9,18 +9,41 @@ import tailwindcss from '@tailwindcss/vite';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PRECOMPRESS_EXTS = new Set(['.js', '.mjs', '.css', '.svg']);
 
+function copyDirRecursive(srcDir: string, destDir: string): void {
+  if (!fs.existsSync(srcDir)) return;
+  fs.mkdirSync(destDir, { recursive: true });
+  for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
+    const srcPath = path.join(srcDir, entry.name);
+    const destPath = path.join(destDir, entry.name);
+    if (entry.isDirectory()) {
+      copyDirRecursive(srcPath, destPath);
+    } else if (entry.isFile()) {
+      fs.copyFileSync(srcPath, destPath);
+    }
+  }
+}
+
 /**
- * Zero-dependency build-time Brotli-11 & Gzip-9 precompression plugin.
- * Saves ~16% transfer bytes over runtime br-q4 and eliminates server startup compression CPU.
- * Skipped entirely for the static-demo (Pages) build, which emits to
- * `pages-dist/admin` and must never write into the local `dist/`.
+ * Production dist post-processor:
+ * 1. Copies ONLY canonical `public/assets-webp/` into `dist/assets-webp/`
+ *    (never copies legacy hydrated `public/assets/` JPG/PNG duplicates).
+ * 2. Zero-dependency build-time Brotli-11 & Gzip-9 precompression of JS/CSS/SVG
+ *    bundles to save ~16% transfer bytes and eliminate startup compression CPU.
+ * Skipped for the static-demo (Pages) build (`pages-dist/admin`).
  */
-function buildTimePrecompressPlugin(outDir: string): Plugin {
+function buildTimePrecompressAndWebpPlugin(outDir: string): Plugin {
   return {
-    name: 'heshiliu-build-precompress',
+    name: 'heshiliu-build-precompress-and-webp',
     apply: 'build',
     closeBundle() {
-      const assetsDir = path.resolve(__dirname, outDir, 'assets');
+      const resolvedOut = path.resolve(__dirname, outDir);
+      // Copy canonical WebP assets only (zero legacy JPG/PNG duplication in dist/)
+      copyDirRecursive(
+        path.join(__dirname, 'public', 'assets-webp'),
+        path.join(resolvedOut, 'assets-webp'),
+      );
+
+      const assetsDir = path.join(resolvedOut, 'assets');
       if (!fs.existsSync(assetsDir)) return;
       for (const entry of fs.readdirSync(assetsDir, { withFileTypes: true })) {
         if (!entry.isFile()) continue;
@@ -43,14 +66,36 @@ function buildTimePrecompressPlugin(outDir: string): Plugin {
   };
 }
 
+/**
+ * Static-demo (GitHub Pages) helper: normalizes any legacy `/assets/*.jpg|png`
+ * fallback string to its canonical `.webp` counterpart in `public/assets-webp/`
+ * so Pages never serves 404s or duplicate JPG/PNGs.
+ */
+function staticDemoWebpRewritePlugin(): Plugin {
+  const webpRoot = path.resolve(__dirname, 'public', 'assets-webp');
+  return {
+    name: 'heshiliu-static-demo-webp-rewrite',
+    enforce: 'pre',
+    transform(code, id) {
+      if (id.includes('node_modules') || !/\.(ts|tsx|js|jsx|css)$/.test(id)) return null;
+      if (!code.includes('/assets/')) return null;
+      const next = code.replace(
+        /\/assets\/([^"'()\s]+?)\.(jpe?g|png)(?=["'`)\s?])/gi,
+        (match, rel) => (fs.existsSync(path.join(webpRoot, `${rel}.webp`)) ? `/assets/${rel}.webp` : match),
+      );
+      return next !== code ? { code: next, map: null } : null;
+    },
+  };
+}
+
 export default defineConfig(() => {
   const isStaticDemo = process.env.VITE_STATIC_DEMO === 'true';
   const outDir = isStaticDemo ? 'pages-dist/admin' : 'dist';
   return {
     base: process.env.VITE_BASE_PATH || '/',
     plugins: isStaticDemo
-      ? [react(), tailwindcss()]
-      : [react(), tailwindcss(), buildTimePrecompressPlugin(outDir)],
+      ? [staticDemoWebpRewritePlugin(), react(), tailwindcss()]
+      : [react(), tailwindcss(), buildTimePrecompressAndWebpPlugin(outDir)],
     resolve: {
       alias: {
         '@': path.resolve(__dirname, './src'),
@@ -63,9 +108,9 @@ export default defineConfig(() => {
     },
     build: {
       outDir,
-      // Static demo builds straight into pages-dist/admin; never copy public
-      // assets (shared ../assets is assembled by scripts/build-pages.mjs).
-      copyPublicDir: !isStaticDemo,
+      // Never bulk-copy public/ (which may contain hydrated legacy public/assets/ JPG/PNGs).
+      // Local dist/ gets canonical WebPs via plugin; Pages build assembles shared pages-dist/assets/.
+      copyPublicDir: false,
       rollupOptions: {
         output: {
           manualChunks(id) {
