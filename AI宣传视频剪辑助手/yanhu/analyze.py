@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import re
 import tempfile
 from pathlib import Path
@@ -142,17 +143,28 @@ def analyze_file(source: Path, filename: str, context: str = "") -> dict:
                     "type": "image_url",
                     "image_url": {"url": f"data:image/jpeg;base64,{encoded}", "detail": "low"},
                 })
-            semantic = llm.vision_chat(content)
-            audio = None
-            if config.API_ROUTE == "/chat/completions":
+            def _audio_task() -> tuple[dict, str]:
+                if config.API_ROUTE != "/chat/completions":
+                    return (
+                        {"text": "", "segments": [], "language": "unknown"},
+                        "当前网关使用独立对话接口。可在「按原声选段」生成本地字幕。",
+                    )
                 audio = media.extract_audio(video, directory)
-            else:
-                audio_note = "当前网关使用独立对话接口。可在「按原声选段」生成本地字幕。"
-            try:
-                transcript = llm.transcribe(audio) if audio else {"text": "", "segments": [], "language": "unknown"}
-            except llm.LLMError as exc:
-                audio_note = f"云端转写未完成（{exc}），可在「按原声选段」识别离线字幕"
-                transcript = {"text": "", "segments": [], "language": "unknown"}
+                if not audio:
+                    return {"text": "", "segments": [], "language": "unknown"}, ""
+                try:
+                    return llm.transcribe(audio), ""
+                except llm.LLMError as exc:
+                    return (
+                        {"text": "", "segments": [], "language": "unknown"},
+                        f"云端转写未完成（{exc}），可在「按原声选段」识别离线字幕",
+                    )
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                vision_fut = pool.submit(llm.vision_chat, content)
+                audio_fut = pool.submit(_audio_task)
+                semantic = vision_fut.result()
+                transcript, audio_note = audio_fut.result()
             engine = "openai"
 
     return {

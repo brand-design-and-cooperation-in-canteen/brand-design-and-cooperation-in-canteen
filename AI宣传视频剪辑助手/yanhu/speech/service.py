@@ -14,6 +14,8 @@ from . import adapters
 
 MODELS = {"Nano": "base", "Basic": "small", "Pro": "medium"}
 INFERENCE_SLOT = threading.BoundedSemaphore(1)
+_GPU_FALLBACK: set[str] = set()
+_GPU_LOCK = threading.Lock()
 
 
 def executable() -> str:
@@ -94,8 +96,21 @@ def transcribe_file(source, name: str) -> dict:
             # Windows builds using narrow argv can lose CJK directory names.
             if os.name == "nt" and not str(model).isascii():
                 cwd, model = model.parent, Path(model.name)
-            media.run(adapters.command(engine, model, wav, output, min(os.cpu_count() or 4, 8)),
-                      timeout=1800, cwd=cwd)
+            threads = max(4, (os.cpu_count() or 4) // 2)
+            with _GPU_LOCK:
+                try_gpu = engine not in _GPU_FALLBACK
+            if try_gpu:
+                try:
+                    media.run(adapters.command(engine, model, wav, output, threads, use_gpu=True),
+                              timeout=1800, cwd=cwd)
+                except media.MediaError:
+                    with _GPU_LOCK:
+                        _GPU_FALLBACK.add(engine)
+                    media.run(adapters.command(engine, model, wav, output, threads, use_gpu=False),
+                              timeout=1800, cwd=cwd)
+            else:
+                media.run(adapters.command(engine, model, wav, output, threads, use_gpu=False),
+                          timeout=1800, cwd=cwd)
             segments = adapters.load_segments(output.with_suffix(".json"), duration)
             return {"ok": True, "language": "zh", "model": name,
                     "engine": source_label(), "segments": segments}
