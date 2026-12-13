@@ -68,6 +68,13 @@
               <label>接入当前镜头<select id="adTransition"><option value="dissolve">柔和叠化</option><option value="wipe">柔边擦入</option><option value="dip">淡入暗场</option><option value="cut">直接切换</option></select></label>
               <label>衔接时长<select id="adLength"><option value="0.25">0.25 秒</option><option value="0.5">0.5 秒</option><option value="0.75">0.75 秒</option></select></label>
               <output id="adHandles" class="ad-tools" hidden></output>
+              <details id="adFraming"><summary>主体与取景</summary>
+                <div class="ad-tools"><select id="adFit" aria-label="画面取景"><option value="manual">手动铺满</option><option value="contain">保留全图</option><option value="follow">锁定主体</option></select>
+                <select id="adRatioCheck" aria-label="构图检查比例"><option value="0.5625">9:16 竖屏</option><option value="0.8">4:5 构图检查</option><option value="1">1:1 构图检查</option><option value="1.77777778">16:9 构图检查</option></select>
+                <button class="button ghost" id="adUndoFocus" title="撤销取景" aria-label="撤销取景">↶</button></div>
+                <canvas id="adFocusMap" width="480" height="270" aria-label="在原图框选主体" title="点击或拖动框选主体"></canvas>
+                <div class="ad-tools"><button class="button dark" id="adTrack">跟随主体</button><output id="adFocusInfo"></output></div>
+              </details>
               <div class="ad-tools"><button class="button dark" id="adVideoBtn">导入视频</button><input type="file" id="adVideo" accept="video/*" hidden><button class="button ghost" id="adReplace">更换照片</button><input type="file" id="adPhoto" accept="image/jpeg,image/png,image/webp" hidden><button class="button ghost" id="adCenter">构图居中</button><button class="button ghost" id="adQuote" hidden>带入已确认原话</button></div>
               <div id="adLive" hidden>
                 <output id="adSource"></output>
@@ -606,6 +613,7 @@
     <script src="./js/director.js"></script>
     <script src="./js/audition.js"></script>
     <script src="./js/live-shots.js"></script>
+    <script src="./js/framing.js"></script>
     <script src="./js/studio.js"></script>
     <script src="./js/vision-analysis.js"></script>
     <script src="./brand.js"></script>

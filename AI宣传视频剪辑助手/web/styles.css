@@ -501,6 +501,9 @@ h1 { margin: 7px 0 0; font-family: STKaiti, KaiTi, serif; font-size: clamp(23px,
 #adLive input { display: block; width: 100%; accent-color: var(--red); }
 #adLive output { font-variant-numeric: tabular-nums; }
 @media (max-width: 600px) { #adLive { grid-template-columns: minmax(0,1fr) auto; } #adLive label:first-of-type { grid-column: 1/-1; } }
+#adFraming { grid-column: 1/-1; min-width: 0; font-size: 13px; color: var(--ink-soft); }
+#adFraming summary { color: var(--red-dark); font-weight: 600; cursor: pointer; margin-bottom: 10px; }
+#adFocusMap { display: block; width: min(100%,480px); margin: 10px auto; touch-action: none; cursor: crosshair; background: #172524; }
 #adStrip { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 7px; margin: 20px 0; }
 #adStrip button { padding: 3px; border: 2px solid transparent; background: transparent; color: var(--ink-soft); font-size: 12px; min-width: 0; }
 #adStrip button[aria-pressed=true] { border-color: var(--red); color: var(--red-dark); font-weight: bold; }
