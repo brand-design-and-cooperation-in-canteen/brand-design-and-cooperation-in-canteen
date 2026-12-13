@@ -77,6 +77,12 @@ class Handler(SafeHandler):
                 return self.post_studio_film()
             if path == "/api/studio/voice":
                 return self._send(200, narration.synthesize(self.read_json()), "audio/wav")
+            if path == "/api/studio/audition":
+                with tempfile.TemporaryDirectory(prefix="yanhu-voice-") as tmp:
+                    source = Path(tmp) / "voice.pcm"
+                    self.read_body_to(source, limit=15 * 24000 * 2)
+                    pcm, levels = narration.audition(source)
+                    return self._send(200, pcm, "application/octet-stream", {"X-Levels": json.dumps(levels)})
             if path == "/api/finalize-recording":
                 mime = self.headers.get("Content-Type", "").split(";")[0]
                 if mime not in {"video/webm", "video/mp4"}:

@@ -2,6 +2,8 @@
 
 import importlib.util
 import io
+import json
+import math
 import os
 import re
 import sys
@@ -66,6 +68,37 @@ def _spoken_number(match: re.Match) -> str:
     if currency and not after.startswith("元"):
         spoken += "元"
     return "百分之" + spoken if percent else spoken
+
+
+def audition(source: Path) -> tuple[bytes, dict]:
+    """Compare two mono PCM takes without moving the selected time range."""
+    size = source.stat().st_size
+    if size % 2 or size < _rate:
+        raise media.MediaError("请使用至少半秒的完整人声")
+    fmt = ["-f", "s16le", "-ar", str(_rate), "-ac", "1"]
+    command = [config.FFMPEG, "-hide_banner", "-nostdin", "-threads", "1", *fmt, "-i"]
+    filtered = source.with_name("filtered.pcm")
+    # Flush afftdn's 25 ms analysis window and compensate its latency at 24 kHz.
+    filters = ("apad=pad_len=1200,highpass=f=70,afftdn=nr=6:nf=-48:gs=5,"
+               f"atrim=start_sample=600:end_sample={600 + size // 2}")
+    media.run([*command, str(source), "-af", filters, *fmt, str(filtered)], timeout=15)
+    levels = {}
+    for key, path in (("raw", source), ("clean", filtered)):
+        result = media.run([*command, str(path), "-af", "loudnorm=print_format=json", "-f", "null", "-"], timeout=15)
+        log = result.stderr.decode("utf-8", "replace")
+        try:
+            stats = json.loads(log[log.rindex("{"):log.rindex("}") + 1])
+            loudness, peak = float(stats["input_i"]), float(stats["input_tp"])
+        except (ValueError, KeyError) as exc:
+            raise media.MediaError("响度测量失败，可继续使用原声") from exc
+        if not math.isfinite(loudness) or not math.isfinite(peak):
+            raise media.MediaError("音量过低，已保留原声")
+        levels[key] = {"lufs": loudness, "peak": peak}
+    # Use the same reachable loudness for both takes with 2 dB true-peak headroom.
+    target = min(-22, *(v["lufs"] + min(12, -2 - v["peak"]) for v in levels.values()))
+    for values in levels.values():
+        values["gain"] = target - values["lufs"]
+    return filtered.read_bytes()[:size].ljust(size, b"\0"), levels
 
 
 def _clean(samples: list[float]) -> bytes:
@@ -143,7 +176,13 @@ def synthesize(payload: dict) -> bytes:
                     raise media.MediaError(f"旁白约 {len(samples) / _rate:.1f} 秒，请缩短文案或调快语速，留出片尾")
                 raise media.MediaError(f"第 {i+1} 镜读不完，请缩短这句或留空")
             start = round((boundaries[i] + .12) * _rate) * 2
-            data = _clean(samples)
+            if payload.get("raw") is True:
+                raw = array("h", (round(max(-1, min(1, x)) * 32767) for x in samples))
+                if sys.byteorder != "little":
+                    raw.byteswap()
+                data = raw.tobytes()
+            else:
+                data = _clean(samples)
             pcm[start:start + len(data)] = data
             if continuous:
                 del pcm[start + len(data):]
