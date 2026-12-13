@@ -398,6 +398,26 @@
       draw(time);
     }
   }
+  document.addEventListener("yh:interview-withdrawn", () => {
+    syncQuote();
+    cachedFilm = null;
+    if (scenes[2].promoQuote) {
+      const words = scenes[2].promoQuote;
+      delete scenes[2].promoQuote;
+      exporting?.abort();
+      stop();
+      if (activeTake?.script) clearVoice.onclick();
+      previousTake = null;
+      $("#adHistory").hidden = true;
+      paragraph.value = paragraph.value.replaceAll(words, "");
+      scenes[2].title = scenes[2].title.replaceAll(words, "");
+      scenes[2].words = scenes[2].words.replaceAll(words.slice(0, 32), "");
+      $("#adScript").querySelectorAll("input")[2].value = scenes[2].words;
+      thumbnails();
+      select(index);
+      draw(time);
+    }
+  });
   for (const field of [$("#filmConsent"), $("#filmSource"), $("#filmInterview")]) {
     field.addEventListener("change", syncQuote);
     field.addEventListener("input", syncQuote);
@@ -736,6 +756,7 @@
     Object.assign(scenes[0], {photo, x: .5, y: .5, title: plan.hook || plan.title,
       line: [plan.detail, plan.price].filter(Boolean).join(" · ").slice(0, 32)});
     if (plan.beat) scenes[2].title = plan.beat;
+    if (plan.interviewQuote && plan.beat.includes(plan.interviewQuote)) scenes[2].promoQuote = plan.interviewQuote;
     Object.assign(scenes[4], {title: plan.title, line: plan.action});
     const dish = plan.hook && plan.hook !== plan.title ? plan.title : "";
     const cues = [plan.hook || plan.title, plan.detail, plan.beat, [dish, plan.price].filter(Boolean).join("，"), plan.action];

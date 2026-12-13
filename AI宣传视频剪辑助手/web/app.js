@@ -54,7 +54,7 @@
 
   function saveLocal() {
     els.saveState.textContent = "保存中…";
-    localStorage.setItem("yanhu-project", JSON.stringify({ brief: state.brief, script: state.script }));
+    localStorage.setItem("yanhu-project", JSON.stringify({ brief: state.brief, script: state.script?.unquoted || state.script }));
     setTimeout(() => { els.saveState.textContent = "已保存剧本"; }, 350);
   }
 
@@ -283,6 +283,28 @@
     renderSpeechRows(asset, transcript, lines);
   }
 
+  function interviewActions(asset, cue) {
+    const context = document.createElement("button");
+    context.className = "button ghost";
+    context.textContent = "听前后文";
+    context.onclick = () => {
+      stopProgram();
+      previewAsset(asset.id, Math.max(0, cue.start - 2), Math.min(asset.duration, cue.end + 2));
+    };
+    const select = document.createElement("button");
+    select.className = "button dark";
+    select.textContent = "选作采访";
+    select.onclick = () => {
+      const text = cue.text.trim();
+      if (!text || text.length > 60 || cue.end - cue.start > 14 || cue.end - cue.start < .1 ||
+          cue.start < 0 || !(asset.duration >= cue.end)) return toast("请选择 14 秒、60 字以内的有效原声");
+      els.previewVideo.pause();
+      const parts = (cue.parts || [cue]).map(({start, end, text}) => ({start, end, text: text.trim()}));
+      window.YH.founder.selectInterview({assetId: asset.id, name: asset.name, start: cue.start, end: cue.end, text, parts});
+    };
+    return [context, select];
+  }
+
   function renderInterviewPicks(asset) {
     const picks = $("#interviewPicks");
     picks.replaceChildren();
@@ -291,7 +313,7 @@
       const row = document.createElement("div");
       row.className = "speech-controls";
       const quote = document.createElement("span");
-      quote.textContent = `${reason} · ${formatTime(cue.start)} ${cue.text}`;
+      quote.textContent = `${reason} · ${formatTime(cue.start)} 至 ${formatTime(cue.end)} ${cue.text}`;
       const listen = document.createElement("button");
       listen.className = "button ghost";
       listen.textContent = "试听";
@@ -300,7 +322,7 @@
       use.className = "button dark";
       use.textContent = "保留原声";
       use.onclick = () => addSpeech(asset, cue);
-      row.append(quote, listen, use);
+      row.append(quote, listen, ...interviewActions(asset, cue), use);
       picks.append(row);
     }
   }
@@ -315,6 +337,7 @@
       input.setAttribute("aria-label", "修改字幕 " + time.textContent);
       input.value = segment.text;
       input.oninput = () => {
+        window.YH.founder.sourceChanged(asset.id, segment);
         segment.text = input.value;
         $("#cutReview").replaceChildren();
         $("#speechSrt").disabled = !transcript.segments.some(cue => cue.text.trim());
@@ -331,7 +354,7 @@
       add.className = "button ghost";
       add.textContent = "加入粗剪";
       add.onclick = () => addSpeech(asset, segment);
-      row.append(time, input, listen, add);
+      row.append(time, input, listen, ...interviewActions(asset, segment), add);
       lines.append(row);
     }
   }
@@ -455,6 +478,7 @@
         headers: { "X-Whisper-Model": $("#speechModel").value }, body: asset.file });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "转写失败");
+      window.YH.founder.sourceChanged(asset.id);
       asset.offlineTranscript = result;
       state.captionsEnabled = true;
       renderTimeline();
@@ -554,6 +578,7 @@
     let payload;
     try { payload = await response.json(); } catch { payload = {}; }
     if (!response.ok) throw new Error(payload.error || payload.detail || `AI 服务错误 ${response.status}`);
+    if (!asset.offlineTranscript) window.YH.founder.sourceChanged(asset.id);
     asset.semantic = { ...payload.semantic, transcript: payload.transcript, engine: payload.engine };
     asset.semanticStatus = "ready";
     if (payload.duration) asset.duration = payload.duration;
@@ -586,7 +611,14 @@
     };
     const ordered = [];
     for (const shot of shots) {
+      const ref = state.script.interview;
+      if (shot.name === "选择" && ref) {
+        const asset = state.assets.find(item => item.id === ref.assetId);
+        if (asset) ordered.push({asset, start: ref.start, end: ref.end, shot: shot.name, interview: ref});
+        continue;
+      }
       const best = candidates.find(item => {
+        if (ref && item.asset.id === ref.assetId && item.start < ref.end && item.end > ref.start) return false;
         const meta = item.asset.semantic || {};
         const context = [item.semanticLabel, meta.category, meta.tags, item.asset.name];
         return roles[shot.name]?.test(context.join(" ")) && !ordered.some(c =>
@@ -603,7 +635,7 @@
       state.brief = getBrief(); state.script = generateScript(state.brief); renderScript(); saveLocal(); updateAnalysisBoard();
     }
     if (state.assets.some(asset => asset.status !== "ready")) { toast("先进行本地内容分析，再生成合理选段"); await analyzeAll(); }
-    if (state.timeline.some(clip => clip.locked)) return toast("请先解除镜头锁定再重新粗剪");
+    if (state.timeline.some(clip => clip.locked && !(clip.interview && state.script.interview))) return toast("请先解除镜头锁定再重新粗剪");
     remember(); stopProgram();
     const target = Number(state.brief.duration), style = state.brief.style;
     const candidates = state.assets.flatMap(asset => {
@@ -636,6 +668,7 @@
     const matched = state.script.storyCues ? matchStory(candidates, state.script.shots) : [];
     const picks = matched.length ? matched : selected;
     state.timeline = picks.map((pick, index) => {
+      if (pick.interview) return interviewClip(pick.interview);
       const moment = pick.asset.semantic?.moments?.find(m => m.time >= pick.start && m.time < pick.end);
       return { id: uid(), assetId: pick.asset.id, name: pick.asset.name, start: pick.start,
         end: index || matched.length ? pick.end : Math.min(pick.end, pick.start + 1.8),
@@ -714,6 +747,10 @@
     const roles = $("#clipRole");
     roles.replaceChildren(new Option("自动", ""), ...window.YH.director.roles.map(role => new Option(role, role)));
     roles.value = clip.role || "";
+    if (clip.interview) {
+      for (const control of [roles, $("#trimStart"), $("#trimEnd"), $("#lockClip")]) control.disabled = true;
+      $("#lockClip").textContent = "原话已锁定";
+    }
     roles.onchange = () => { remember(); clip.role = roles.value; notifyTimeline(); };
     $("#trimStart").addEventListener("change", event => { remember(); clip.start = clamp(Number(event.target.value), 0, clip.end - .1); renderTimeline(); resetProgram(false); });
     $("#trimEnd").addEventListener("change", event => { remember(); clip.end = clamp(Number(event.target.value), clip.start + .1, asset?.duration || 999); renderTimeline(); resetProgram(false); });
@@ -850,12 +887,14 @@
 
   function duplicateSelected() {
     const index = state.timeline.findIndex(item => item.id === state.selectedClipId); if (index < 0) return toast("请先选择片段");
+    if (state.timeline[index].interview) return toast("已确认的原话仅保留一次");
     remember(); const copy = { ...state.timeline[index], id: uid(), locked: false, reason: "复制片段" }; state.timeline.splice(index + 1, 0, copy); state.selectedClipId = copy.id; renderTimeline(); resetProgram(true); toast("片段已复制");
   }
 
   function splitAtPlayhead() {
     const location = locateGlobal(state.program.currentTime); if (!location) return toast("时间线上没有可分割片段");
     const clip = state.timeline[location.index], cut = clip.start + location.offset;
+    if (clip.interview) return toast("请在采访整理中重新选句");
     if (cut - clip.start < .2 || clip.end - cut < .2) return toast("播放头距离片段边缘太近");
     remember(); const right = { ...clip, id: uid(), start: cut, reason: "播放头分割" }; clip.end = cut; state.timeline.splice(location.index + 1, 0, right); state.selectedClipId = right.id; renderTimeline(); resetProgram(true); toast("已在播放头处分割片段");
   }
@@ -957,8 +996,46 @@
 
   // 对外的数据桥：品牌层、菜单模块、渲染面板通过它读取当前项目状态
   window.YH = window.YH || {};
+  function interviewClip(ref) {
+    return {id: uid(), assetId: ref.assetId, name: ref.name, start: ref.start, end: ref.end,
+      role: "采访", locked: true, interview: ref, reason: `已确认 · ${ref.source}`,
+      storyMatch: {name: "选择", start: ref.start, end: ref.end}};
+  }
+
   window.YH.editor = {
+    withdrawInterview() {
+      const affected = state.timeline.some(clip => clip.interview);
+      state.history = state.history.filter(entry => !JSON.parse(entry).timeline.some(clip => clip.interview));
+      if (state.script?.unquoted) {
+        state.script = state.script.unquoted;
+        renderScript();
+        saveLocal();
+      }
+      if (affected) {
+        stopProgram();
+        state.timeline = state.timeline.filter(clip => !clip.interview);
+        resetProgram(state.timeline.length > 0);
+      }
+      renderTimeline();
+      document.dispatchEvent(new Event("yh:interview-withdrawn"));
+    },
     useStory(brief, script) {
+      const clips = state.timeline.filter(c => !c.interview);
+      if (script.interview) {
+        if (clips.length >= 32 || clips.reduce((sum, c) => sum + clipDuration(c), 0) + script.interview.end - script.interview.start > 180) {
+          toast("请为采访留出时间，成片上限为 32 段、180 秒");
+          return false;
+        }
+        const at = clips.findIndex(c => ["手艺", "传递", "三店", "落点"].includes(c.storyMatch?.name));
+        const clip = interviewClip(script.interview);
+        clips.splice(at < 0 ? clips.length : at, 0, clip);
+        state.selectedClipId = clip.id;
+      }
+      if (script.interview || state.timeline.some(c => c.interview)) {
+        stopProgram();
+        state.timeline = clips;
+        resetProgram(clips.length > 0);
+      }
       state.brief = {...getBrief(), ...brief};
       for (const [key, value] of Object.entries(state.brief)) {
         if (els.briefForm.elements[key]) els.briefForm.elements[key].value = value;
@@ -970,12 +1047,13 @@
       updateAnalysisBoard();
       renderTimeline();
       saveLocal();
+      return true;
     },
     getTimeline() {
       return state.timeline.map(clip => ({
         id: clip.id, assetId: clip.assetId, name: clip.name,
         start: clip.start, end: clip.end, locked: clip.locked, focus: clip.focus,
-        role: clip.role, scene: clip.storyMatch?.name
+        role: clip.role, scene: clip.storyMatch?.name, interview: clip.interview
       }));
     },
     getAssets() {
@@ -997,6 +1075,13 @@
       let offset = 0;
       const cues = [];
       for (const clip of state.timeline) {
+        if (clip.interview) {
+          for (const part of clip.interview.parts) {
+            cues.push({start: offset + part.start - clip.start, end: offset + part.end - clip.start, text: part.text});
+          }
+          offset += clipDuration(clip);
+          continue;
+        }
         const asset = state.assets.find(item => item.id === clip.assetId);
         const semantic = asset?.semantic?.transcript;
         const transcript = asset?.offlineTranscript || (semantic?.segments?.length ? semantic : null);

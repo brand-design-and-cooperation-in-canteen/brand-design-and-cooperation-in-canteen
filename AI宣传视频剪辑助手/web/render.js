@@ -30,6 +30,12 @@
   };
 
   if (!els.button) return;
+  let revision = 0;
+  document.addEventListener("yh:interview-withdrawn", () => {
+    revision++;
+    els.result.replaceChildren();
+    els.progressText.textContent = "采访已撤回，请重新渲染";
+  });
 
   function toast(message) {
     const node = document.querySelector("#toast");
@@ -110,6 +116,7 @@
   }
 
   async function startRender(batch) {
+    const version = revision;
     if (state.busy) return;
     const bridge = editor();
     if (!bridge) return toast("剪辑台尚未就绪");
@@ -160,6 +167,7 @@
       }
       let completed = 0;
       for (const {plan, edit} of edits) {
+        if (version !== revision) return;
         const name = batch ? `${plan.channel}-${plan.title || title}` : title;
         try {
           const musicId = automatic ? `score-${edit.bpm}` : trackId;
@@ -168,8 +176,10 @@
             await upload(musicId, backing, backing.name);
           }
           const music = automatic || track ? {asset: musicId, gain, duck} : null;
+          if (version !== revision) return;
           await renderOne({...payload, music, clips: edit.clips, subtitles: edit.subtitles, ratio: plan.ratio, title: name,
             promotion: plan.enabled ? plan : null});
+          if (version !== revision) return;
           completed++;
         } catch (error) {
           log(`${name} 失败：${error.message}`);
@@ -190,6 +200,7 @@
   }
 
   async function renderOne(payload) {
+    const version = revision;
     log(`提交渲染：${payload.title} · ${payload.ratio} · ${payload.clips.length} 段`);
     const response = await fetch("/api/render", {
       method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(payload)
@@ -197,6 +208,7 @@
     let job = await response.json();
     if (!response.ok) throw new Error(job.error || "任务创建失败");
     while (job.status === "queued" || job.status === "running") {
+      if (version !== revision) return;
       els.progress.style.width = `${job.progress}%`;
       els.progressText.textContent = `${payload.title} · ${job.progress}%`;
       await new Promise(resolve => setTimeout(resolve, 700));
@@ -204,6 +216,7 @@
       job = await result.json();
       if (!result.ok) throw new Error(job.error || "任务查询失败");
     }
+    if (version !== revision) return;
     if (job.status !== "done") throw new Error(job.message || "渲染失败");
     els.progress.style.width = "100%";
     const row = document.createElement("div");
