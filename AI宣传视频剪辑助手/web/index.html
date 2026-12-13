@@ -83,10 +83,12 @@
               <div id="adHistory" class="ad-tools" hidden><button class="button ghost" id="adRestore">恢复上一版</button><small id="adDiff"></small></div>
               <details id="adDubbing"><summary>中文旁白</summary>
                 <div class="ad-tools">
+                  <select id="adProvider" aria-label="配音引擎"><option value="kokoro">Kokoro · 本机</option></select>
                   <select id="adReading" aria-label="配音方式"><option value="flow">整段连读</option><option value="shots">逐镜配音</option></select>
                   <select id="adSpeaker" aria-label="中文音色"><option value="31">女声 · 舒缓</option><option value="16">女声 01</option><option value="3">女声 02</option><option value="58">男声 01</option><option value="68">男声 02</option></select>
                   <select id="adSpeed" aria-label="语速"><option value="0.92">慢读 0.92×</option><option value="1" selected>原速 1×</option><option value="1.08">快读 1.08×</option></select>
                 </div>
+                <input id="adStyle" aria-label="语气指令" hidden maxlength="100" value="像跟朋友聊起一家熟悉的小店，语气温暖自然。">
                 <textarea id="adParagraph" aria-label="整段旁白" maxlength="96" rows="4" placeholder="写下 15 秒内能说完的一段话"></textarea>
                 <div id="adScript" hidden></div>
                 <div class="ad-tools"><button class="button primary" id="adSpeak" disabled>生成并试听</button><small id="adEngine"></small></div>

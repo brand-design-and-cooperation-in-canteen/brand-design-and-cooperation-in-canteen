@@ -420,11 +420,14 @@
   const clearVoice = $("#adClearVoice"), voiceInfo = $("#adVoiceInfo");
   const speak = $("#adSpeak"), record = $("#adRecord"), speaker = $("#adSpeaker");
   const reading = $("#adReading"), paragraph = $("#adParagraph"), speed = $("#adSpeed");
+  const provider = $("#adProvider"), style = $("#adStyle"), engineInfo = $("#adEngine");
+  const localSpeakers = [...speaker.options];
+  let engines = {};
   const audition = window.YH.audition({stop, mix, rate, duration, select: buffer => { voice = buffer; }});
   let recording, activeTake, previousTake;
   function scriptState() {
     return {text: paragraph.value, lines: scenes.map(s => s.words), mode: reading.value,
-      speaker: speaker.value, speed: speed.value};
+      speaker: speaker.value, speed: speed.value, engine: provider.value, style: style.value};
   }
   function showTake(item) {
     activeTake = item;
@@ -449,6 +452,9 @@
     previousTake = activeTake;
     if (item.script) {
       const state = item.script;
+      provider.value = state.engine;
+      syncProvider();
+      style.value = state.style;
       paragraph.value = state.text;
       speed.value = state.speed;
       speaker.value = state.speaker;
@@ -465,7 +471,7 @@
     paragraph.value = text;
     reading.value = "flow";
     syncReading();
-    speaker.value = activePreset === "gather" ? "31" : "68";
+    if (provider.value === "kokoro") speaker.value = activePreset === "gather" ? "31" : "68";
     speed.value = "1";
     $("#adScript").replaceChildren(...scenes.map(scene => {
       const row = document.createElement("label");
@@ -492,10 +498,31 @@
     showTake({...item, label, script: generated ? scriptState() : null});
     status.textContent = "";
   }
+  function syncProvider() {
+    const engine = engines[provider.value];
+    const local = provider.value === "kokoro";
+    reading.hidden = speed.hidden = !local;
+    style.hidden = !engine?.style;
+    if (local) {
+      speaker.replaceChildren(...localSpeakers);
+      speaker.value = activePreset === "gather" ? "31" : "68";
+    } else {
+      reading.value = "flow";
+      speed.value = "1";
+      speaker.replaceChildren(...Object.entries(engine?.speakers || {}).map(([key, name]) => new Option(name, key)));
+    }
+    syncReading();
+    speak.disabled = !engine;
+    engineInfo.textContent = engine ? engine.label : "可导入或录制旁白";
+  }
   fetch("/api/status").then(res => res.json()).then(info => {
-    speak.disabled = !info.narration;
-    $("#adEngine").textContent = info.narration ? "Kokoro · 本机合成" : "本机未配置 Kokoro";
-  }).catch(() => { $("#adEngine").textContent = "本地配音服务未连接"; });
+    engines = info.voiceEngines || (info.narration ? {kokoro: {label: "Kokoro · 本机"}} : {});
+    provider.replaceChildren(...Object.entries(engines).map(([key, spec]) => new Option(spec.label, key)));
+    provider.hidden = speaker.hidden = !provider.options.length;
+    syncProvider();
+  }).catch(() => { engineInfo.textContent = "本地配音服务未连接"; });
+  provider.onchange = () => { syncProvider(); invalidateVoice(); };
+  style.oninput = invalidateVoice;
   speaker.onchange = speed.onchange = paragraph.oninput = invalidateVoice;
   function syncReading() {
     paragraph.hidden = reading.value !== "flow";
@@ -503,16 +530,21 @@
   }
   reading.onchange = () => { syncReading(); invalidateVoice(); };
   speak.onclick = async () => {
+    const engine = provider.value;
+    if (engine === "api" && !confirm("将本段朗读稿发给已配置的语音 API 合成？")) return;
     stop();
     const id = revision;
     busy(true);
     $("#adCancel").hidden = true;
     const continuous = reading.value === "flow";
     const script = continuous ? {text: paragraph.value} : {lines: scenes.map(s => s.words)};
-    status.textContent = continuous ? "正在整段朗读…" : "正在为五个镜头配音…";
+    const voiceRequest = {engine, preset: activePreset, raw: true, speed: Number(speed.value), ...script,
+      speaker: engine === "kokoro" ? Number(speaker.value) : speaker.value};
+    if (!style.hidden) voiceRequest.style = style.value;
+    status.textContent = engine === "qwen" ? "正在本机加载 Qwen 并生成旁白，可能需要几分钟…" : "正在生成旁白…";
     try {
       const response = await fetch("/api/studio/voice", {method: "POST", headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({preset: activePreset, raw: true, speaker: Number(speaker.value), speed: Number(speed.value), ...script})});
+        body: JSON.stringify(voiceRequest)});
       if (!response.ok) throw new Error((await response.json()).error || "配音失败");
       await loadVoice(await response.blob(), speaker.selectedOptions[0].text, id, true);
       if (id === revision) { seek(0); await play.onclick(); }

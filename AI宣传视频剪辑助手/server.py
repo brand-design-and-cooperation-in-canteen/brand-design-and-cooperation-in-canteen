@@ -138,6 +138,7 @@ class Handler(SafeHandler):
             "aiConfigured": state["configured"],
             "offlineModels": offline_speech.available_models(),
             "narration": narration.available(),
+            "voiceEngines": narration.capabilities(),
             "offlineSpeech": offline_speech.source_label(),
             "engine": state["engine"],
             "mockMode": config.MOCK,
