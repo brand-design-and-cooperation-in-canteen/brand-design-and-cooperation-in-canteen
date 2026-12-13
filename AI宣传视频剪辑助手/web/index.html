@@ -63,11 +63,17 @@
             <fieldset id="adSettings">
               <label>画面主标题<input id="adTitle" maxlength="26"></label>
               <label>画面副标题<input id="adLine" maxlength="32"></label>
-              <label>运镜<select id="adMotion"><option value="in">缓慢推近</option><option value="out">缓慢拉远</option><option value="still">固定镜头</option></select></label>
+              <label>运镜<select id="adMotion"><option value="in">缓慢推近</option><option value="out">缓慢拉远</option><option value="pan">横向移镜</option><option value="still">固定镜头</option></select></label>
               <label>画面素材<select id="adMedia"></select></label>
               <label>接入当前镜头<select id="adTransition"><option value="dissolve">柔和叠化</option><option value="wipe">柔边擦入</option><option value="dip">淡入暗场</option><option value="cut">直接切换</option></select></label>
               <label>衔接时长<select id="adLength"><option value="0.25">0.25 秒</option><option value="0.5">0.5 秒</option><option value="0.75">0.75 秒</option></select></label>
-              <div class="ad-tools"><button class="button ghost" id="adReplace">更换照片</button><input type="file" id="adPhoto" accept="image/jpeg,image/png,image/webp" hidden><button class="button ghost" id="adCenter">构图居中</button><button class="button ghost" id="adQuote" hidden>带入已确认原话</button></div>
+              <div class="ad-tools"><button class="button dark" id="adVideoBtn">导入视频</button><input type="file" id="adVideo" accept="video/*" hidden><button class="button ghost" id="adReplace">更换照片</button><input type="file" id="adPhoto" accept="image/jpeg,image/png,image/webp" hidden><button class="button ghost" id="adCenter">构图居中</button><button class="button ghost" id="adQuote" hidden>带入已确认原话</button></div>
+              <div id="adLive" hidden>
+                <output id="adSource"></output>
+                <label>视频入点 <output id="adInLabel"></output><input id="adIn" type="range" min="0" step="0.01" value="0"></label>
+                <label>同期声 <output id="adLiveLevel"></output><input id="adLiveGain" type="range" min="0" max="100" value="35"></label>
+                <button class="button ghost" id="adShotPlay">预览本镜</button>
+              </div>
               <label>门店落款<input id="adLocation" maxlength="28" value="温江 · 自贡"></label>
               <label>封面与片中署名<input id="adCredit" maxlength="20" value="图文示意 · AI 辅助策划"></label>
               <label>配乐音量<input id="adVolume" type="range" min="0" max="100" value="0"></label>
@@ -598,6 +604,7 @@
     <script src="./js/subtitles.js"></script>
     <script src="./js/director.js"></script>
     <script src="./js/audition.js"></script>
+    <script src="./js/live-shots.js"></script>
     <script src="./js/studio.js"></script>
     <script src="./js/vision-analysis.js"></script>
     <script src="./brand.js"></script>

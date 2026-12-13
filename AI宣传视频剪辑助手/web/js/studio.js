@@ -5,12 +5,17 @@
   const media = $("#adMedia"), timeline = $("#adTime"), play = $("#adPlay");
   const rate = 24000, duration = 15, fps = 24;
   const pictures = new Map();
+  const footage = window.YH.liveShots;
+  const inPoint = $("#adIn"), liveGain = $("#adLiveGain");
+  const visual = scene => scene.live?.video || scene.photo || pictures.get(scene.key);
+  let singleEnd = null;
   const transition = $("#adTransition"), length = $("#adLength");
   const incoming = document.createElement("canvas");
   incoming.width = canvas.width;
   incoming.height = canvas.height;
   const layer = incoming.getContext("2d");
-  const names = {table: "桌边上菜", door: "木门与光影", kitchen: "筷尖特写", store: "温江门头", pork: "红烧肉", garden: "院落入口"};
+  const names = {table: "桌边上菜", door: "木门与光影", kitchen: "筷尖特写", store: "温江门头", pork: "红烧肉",
+    garden: "院落入口", court: "庭院绿意", zigong: "自贡店标", soup: "热汤上桌"};
   const scripts = {
     origin: "何世榴最早那家店，三十平米，摆了三张桌子。十三年，开到了三家店。这个周末，带爸妈来温江，吃顿自贡菜吧。",
     gather: "小时候，每次吃红烧肉，妈妈总把第一块夹到我碗里。今天我请妈妈来何世榴吃饭，这第一块，换我夹给她。"
@@ -19,13 +24,13 @@
     origin: [
       [0, "table", "何世榴的第一家店", "从三张桌子开始", "in", .48, "cut", 0, "何世榴的第一家店有多大？"],
       [3, "door", "三十平方米", "小店里只摆了三张桌子。", "out", .55, "wipe", .75, "三十平米，三张桌子。"],
-      [6.5, "store", "十三年，三家店", "温江店 · 院子店 · 自贡店", "still", .54, "dissolve", .5, "十三年后，开了三家店。"],
-      [9.5, "kitchen", "这个周末", "和家人一起，来温江坐坐。", "in", .46, "cut", .25, "周末来温江吧。"],
+      [6.5, "store", "十三年，三家店", "温江店 · 院子店 · 自贡店", "pan", .54, "dissolve", .5, "十三年后，开了三家店。"],
+      [9.5, "kitchen", "这个周末", "和家人一起，来温江坐坐。", "in", .33, "cut", .25, "周末来温江吧。"],
       [12, "pork", "何世榴", "带上家人，尝尝新派自贡菜。", "out", .36, "dissolve", .75, "一起尝尝自贡菜。"]
     ],
     gather: [
       [0, "pork", "第一块红烧肉", "小时候，妈妈总留给我。", "out", .36, "cut", 0, "第一块肉。"],
-      [2.5, "kitchen", "每次一上桌", "第一块就到了我碗里。", "in", .52, "dissolve", .75, "妈总留给我。"],
+      [2.5, "kitchen", "每次一上桌", "第一块就到了我碗里。", "in", .33, "dissolve", .75, "妈总留给我。"],
       [5.5, "garden", "今天我请妈妈吃饭", "何世榴 · 新派自贡菜", "still", .46, "wipe", .5, "今天我请客。"],
       [8.5, "table", "何世榴的红烧肉", "这回，换我给她夹。", "out", .48, "cut", .25, "妈，这块给你。"],
       [12, "door", "下次，带妈妈来", "何世榴 · 新派自贡菜", "in", .5, "dissolve", .75, "来何世榴聚聚。"]
@@ -37,25 +42,33 @@
   const endAt = i => scenes[i + 1]?.start ?? duration;
 
   function picture(scene, t, target) {
-    const image = scene.photo || pictures.get(scene.key);
+    const image = visual(scene);
     if (!image) {
       target.fillStyle = "#382922";
       target.fillRect(0, 0, canvas.width, canvas.height);
       return;
     }
-    const progress = scene.motion === "still" ? 0 : ease(scene.motion === "in" ? t : 1 - t);
+    const pan = scene.motion === "pan";
+    const progress = pan ? 1 : scene.motion === "still" ? 0 : ease(scene.motion === "in" ? t : 1 - t);
     const scale = Math.max(canvas.width / image.width, canvas.height / image.height) * (1 + .065 * progress);
     const w = image.width * scale, h = image.height * scale;
-    target.drawImage(image, (canvas.width - w) * scene.x, (canvas.height - h) * scene.y, w, h);
+    const x = (canvas.width - w) * scene.x;
+    const shift = pan ? (ease(t) - .5) * Math.min(142, w - canvas.width) : 0;
+    target.drawImage(image, Math.max(canvas.width - w, Math.min(0, x - shift)), (canvas.height - h) * scene.y, w, h);
   }
 
   function lettering(scene, reveal, closing) {
     if (reveal <= 0) return;
-    const base = closing ? 1260 : 1320;
+    const base = closing ? 1300 : 1320;
     const size = Math.min(closing ? 132 : 108, 901 / Math.max(1, Array.from(scene.title).length));
     ctx.save();
     ctx.translate(0, 30 * (1 - reveal));
     ctx.globalAlpha = reveal;
+    if (closing && pictures.has("seal")) {
+      const logo = pictures.get("seal");
+      const w = 270 * logo.width / logo.height;
+      ctx.drawImage(logo, 980 - w, 140, w, 270);
+    }
     ctx.fillStyle = "#e5bd78";
     ctx.fillRect(84, base - 164, 86, 6);
     ctx.fillStyle = "#fffaf1";
@@ -119,20 +132,23 @@
     if (boundary > 0) blend(boundary, t);
     else drawShot(i, t, ctx);
     const shade = ctx.createLinearGradient(0, 0, 0, canvas.height);
-    shade.addColorStop(0, "rgba(14,9,5,.55)");
+    shade.addColorStop(0, "rgba(14,9,5,.68)");
+    shade.addColorStop(.09, "rgba(14,9,5,.5)");
     shade.addColorStop(.25, "rgba(14,9,5,0)");
     shade.addColorStop(.45, "rgba(14,9,5,.05)");
     shade.addColorStop(.72, "rgba(14,9,5,.83)");
     shade.addColorStop(1, "#110e0b");
     ctx.fillStyle = shade;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.fillStyle = "#b63023";
-    ctx.fillRect(80, 122, 76, 76);
-    ctx.font = 'bold 55px KaiTi, serif';
-    ctx.fillStyle = "#fff7e9";
-    ctx.fillText("榴", 90, 179);
-    ctx.font = 'bold 43px "Microsoft YaHei", sans-serif';
-    ctx.fillText("何世榴   /   新派自贡菜", 185, 176);
+    if (i !== scenes.length - 1 || !pictures.has("seal")) {
+      ctx.fillStyle = "#b63023";
+      ctx.fillRect(80, 122, 76, 76);
+      ctx.font = 'bold 55px KaiTi, serif';
+      ctx.fillStyle = "#fff7e9";
+      ctx.fillText("榴", 90, 179);
+      ctx.font = 'bold 43px "Microsoft YaHei", sans-serif';
+      ctx.fillText("何世榴   /   新派自贡菜", 185, 176);
+    }
     ctx.font = '30px "Microsoft YaHei", sans-serif';
     ctx.fillStyle = "#ddcdb9";
     ctx.fillText($("#adCredit").value, 84, 1730, 900);
@@ -152,12 +168,37 @@
     transition.value = scene.transition;
     length.disabled = scene.transition === "cut";
     length.value = String(scene.length || .5);
-    media.value = scene.photo ? "custom" : scene.key;
+    media.value = scene.photo || scene.live ? "custom" : scene.key;
+    $("#adLive").hidden = !scene.live;
+    if (scene.live) {
+      const {video, offset, audio, level, name} = scene.live;
+      const span = endAt(i) - scene.start;
+      const hold = Math.max(0, span + offset - video.duration);
+      inPoint.max = Math.max(0, video.duration - .1);
+      inPoint.value = offset;
+      liveGain.value = level;
+      liveGain.disabled = !audio;
+      $("#adSource").textContent = `${name} · ${video.duration.toFixed(1)} 秒` + (hold > .04 ? ` · 末帧定格 ${hold.toFixed(1)} 秒` : "");
+      $("#adInLabel").textContent = `${offset.toFixed(2)} s`;
+      $("#adLiveLevel").textContent = audio ? `${level}%` : video.duration > 180 ? "超过 3 分钟，仅画面" : "无可用音轨";
+    }
     [...strip.children].forEach((btn, j) => btn.setAttribute("aria-pressed", String(j === index)));
+  }
+
+  function inFrame(scene, i, t) {
+    return scene.live && t >= scene.start - overlap(scene) && t <= endAt(i) + overlap(scenes[i + 1]);
+  }
+
+  async function prepareFrame(t, signal) {
+    await Promise.all(scenes.filter((scene, i) => inFrame(scene, i, t)).map(scene => footage.frame(scene, t, signal)));
   }
 
   function seek(t) {
     time = t;
+    scenes.forEach((scene, i) => {
+      if (inFrame(scene, i, t)) footage.sync(scene, t, !!player);
+      else scene.live?.video.pause();
+    });
     timeline.value = t;
     $("#adClock").textContent = `${formatTime(t)} / 00:15`;
     const i = draw(t);
@@ -170,14 +211,14 @@
       const thumb = document.createElement("canvas");
       thumb.width = 192;
       thumb.height = 136;
-      const image = scene.photo || pictures.get(scene.key);
+      const image = visual(scene);
       if (image) {
         const scale = Math.max(thumb.width / image.width, thumb.height / image.height);
         const w = image.width * scale, h = image.height * scale;
         thumb.getContext("2d").drawImage(image, (thumb.width - w) * scene.x, (thumb.height - h) * scene.y, w, h);
       }
       btn.title = scene.title;
-      btn.append(thumb, image ? `${scene.start}s` : "待选图");
+      btn.append(thumb, image ? `${scene.live ? "▶ " : ""}${scene.start}s` : "待选图");
       btn.onclick = () => { stop(); seek(scene.start + .55); };
       return btn;
     }));
@@ -185,6 +226,8 @@
   }
 
   function stop() {
+    singleEnd = null;
+    scenes?.forEach(scene => scene.live?.video.pause());
     audition.halt();
     if (recording) {
       if (recording.state !== "inactive") recording.stop();
@@ -250,6 +293,9 @@
     const level = Number($("#adVolume").value) / 100;
     const speechLevel = Number($("#adSpeechLevel").value) / 100;
     if (level) addMusic(audio, take?.getChannelData(0), speechLevel, level);
+    if (!musicOnly) scenes.forEach((scene, i) => {
+      if (scene.live) footage.mix(audio, scene, endAt(i));
+    });
     if (take && !musicOnly) {
       const narration = audio.createBufferSource();
       narration.buffer = take;
@@ -286,26 +332,34 @@
       const audio = await mix();
       if (revision !== id || exporting) return;
       if (time >= duration) seek(0);
+      await prepareFrame(time);
+      if (revision !== id || exporting) return;
       player = sound.createBufferSource();
       player.buffer = audio;
       player.connect(sound.destination);
       started = sound.currentTime - time;
-      player.start(0, time);
+      const until = singleEnd ?? duration;
+      player.start(0, time, until - time);
       play.textContent = "Ⅱ";
       function tick() {
-        seek(Math.min(duration, sound.currentTime - started));
-        if (time >= duration) stop();
+        const elapsed = sound.currentTime - started;
+        seek(Math.min(singleEnd ? until - 1 / fps : until, elapsed));
+        if (elapsed >= until) stop();
         else request = requestAnimationFrame(tick);
       }
       tick();
-    } catch { status.textContent = "无法播放声音，请检查浏览器音频设置"; }
+    } catch (error) {
+      if (id !== revision) return;
+      stop();
+      status.textContent = error.message || "无法播放，请检查素材与浏览器设置";
+    }
   };
 
   function reset() {
     stop();
     cachedFilm = null;
     activePreset = preset.value;
-    scenes?.forEach(scene => scene.photo?.close());
+    scenes?.forEach(footage.release);
     scenes = reels[preset.value].map(([start, key, title, line, motion, x, transition, length, words]) =>
       ({start, key, title, line, motion, x, y: .5, transition, length, words}));
     index = 0;
@@ -316,13 +370,13 @@
   }
 
   media.replaceChildren(...Object.entries(names).map(([key, name]) => new Option(name, key)));
-  const custom = new Option("自选照片", "custom");
+  const custom = new Option("本地素材", "custom");
   custom.disabled = true;
   media.append(custom);
   media.onchange = () => {
     const shot = scenes[index];
-    shot.photo?.close();
-    Object.assign(shot, {photo: null, key: media.value, x: .5, y: .5});
+    footage.release(shot);
+    Object.assign(shot, {key: media.value, x: media.value === "kitchen" ? .33 : .5, y: .5});
     thumbnails();
     draw(time);
   };
@@ -344,6 +398,47 @@
     draw(time);
   };
   $("#adReplace").onclick = () => $("#adPhoto").click();
+  $("#adVideoBtn").onclick = () => $("#adVideo").click();
+  $("#adVideo").onchange = async event => {
+    const file = event.target.files[0];
+    event.target.value = "";
+    if (!file) return;
+    stop();
+    const shot = scenes[index], id = revision;
+    status.textContent = "正在读取本地视频…";
+    try {
+      const live = await footage.open(file, rate);
+      if (revision !== id || shot !== scenes[index]) { footage.release({live}); return; }
+      cachedFilm = null;
+      footage.release(shot);
+      Object.assign(shot, {live, x: .5, y: .5, motion: "still"});
+      live.video.onseeked = () => {
+        if (!exporting && !player && !play.disabled && shot.live === live) {
+          draw(time);
+          if (shot === scenes[index]) thumbnails();
+        }
+      };
+      thumbnails();
+      seek(shot.start + .55);
+      status.textContent = "";
+    } catch (error) { if (id === revision) status.textContent = error.message; }
+  };
+  inPoint.oninput = () => {
+    const shot = scenes[index];
+    shot.live.offset = Number(inPoint.value);
+    select(index);
+    seek(shot.start);
+  };
+  liveGain.oninput = () => {
+    scenes[index].live.level = Number(liveGain.value);
+    $("#adLiveLevel").textContent = `${liveGain.value}%`;
+  };
+  $("#adShotPlay").onclick = () => {
+    stop();
+    singleEnd = endAt(index);
+    seek(scenes[index].start);
+    play.onclick();
+  };
   $("#adPhoto").onchange = async event => {
     const file = event.target.files[0];
     event.target.value = "";
@@ -360,7 +455,7 @@
         photo = smaller;
       }
       if (id !== revision) { photo.close(); return; }
-      shot.photo?.close();
+      footage.release(shot);
       Object.assign(shot, {photo, x: .5, y: .5});
       thumbnails();
       draw(time);
@@ -377,7 +472,7 @@
   };
   canvas.onpointermove = e => {
     if (!drag || !canvas.hasPointerCapture(e.pointerId)) return;
-    const scene = scenes[index], im = scene.photo || pictures.get(scene.key);
+    const scene = scenes[index], im = visual(scene);
     if (!im) return;
     const scale = Math.max(canvas.clientWidth / im.width, canvas.clientHeight / im.height);
     scene.x = window.YH.utils.clamp(drag.startX - (e.clientX - drag.x) / Math.max(1, im.width * scale - canvas.clientWidth), 0, 1);
@@ -768,7 +863,8 @@
   }
   function filmKey() {
     return JSON.stringify([activePreset, timing.value, $("#adLocation").value, $("#adCredit").value, $("#adVolume").value,
-      $("#adSpeechLevel").value, scenes.map(s => [s.key, s.title, s.line, s.motion, s.x, s.y, s.transition, s.length])]);
+      $("#adSpeechLevel").value, scenes.map(s => [s.key, s.title, s.line, s.motion, s.x, s.y, s.transition, s.length,
+        s.live?.video.src, s.live?.offset, s.live?.level])]);
   }
   function deliver(blob, insert) {
     const name = `${scenes[0].title || "品牌短片"}.mp4`;
@@ -781,10 +877,10 @@
   async function exportFilm(insert) {
     window.YH.founder.recheck();
     if (exporting) return;
-    const missing = scenes.findIndex(s => !s.photo && !pictures.has(s.key));
+    const missing = scenes.findIndex(s => !visual(s));
     if (missing >= 0) {
       seek(scenes[missing].start + .6);
-      status.textContent = `请为第 ${missing + 1} 镜选择照片`;
+      status.textContent = `请为第 ${missing + 1} 镜选择素材`;
       return;
     }
     stop();
@@ -812,10 +908,11 @@
       let size = pcm.byteLength;
       for (let i = 0; i < fps * duration; i++) {
         signal.throwIfAborted();
+        await prepareFrame(i / fps, signal);
         draw(i / fps);
         const frame = await jpeg();
         size += frame.size;
-        if (size > 200 * 1024 * 1024) throw new Error("画面数据超过 200 MB，请选用较小的照片");
+        if (size > 200 * 1024 * 1024) throw new Error("画面数据超过 200 MB，请更换素材后重试");
         parts.push(frame);
         if (i % 6 === 0) status.textContent = `正在生成画面 ${Math.round(i * 100 / (duration * fps))}%`;
       }
@@ -831,7 +928,7 @@
     } finally {
       exporting = null;
       busy(false);
-      draw(time);
+      seek(time);
     }
   }
   $("#adExport").onclick = () => exportFilm(false);
@@ -840,7 +937,13 @@
   $("#adCover").onclick = async () => {
     window.YH.founder.recheck();
     stop();
-    window.YH.subtitles.download(await jpeg(), "何世榴-封面.jpg", "image/jpeg");
+    const id = revision;
+    try {
+      await prepareFrame(time);
+      if (id !== revision) return;
+      draw(time);
+      window.YH.subtitles.download(await jpeg(), "何世榴-封面.jpg", "image/jpeg");
+    } catch (error) { status.textContent = error.message; }
   };
   function newReel() {
     clearVoice.onclick();
@@ -892,13 +995,13 @@
   }
   window.YH.studio = {reset: newReel, applyPromotion, stop};
   reset();
-  Promise.allSettled(Object.keys(names).map(async key => {
+  Promise.allSettled([...Object.keys(names), "seal"].map(async key => {
     const response = await fetch(`/api/studio/image/${key}`);
     if (response.ok) pictures.set(key, await createImageBitmap(await response.blob()));
   })).then(() => {
     for (const option of media.options) option.disabled = !pictures.has(option.value);
     thumbnails();
     draw(time);
-    if (!pictures.size) status.textContent = "请为每个镜头选择一张本地照片";
+    if (!Object.keys(names).some(key => pictures.has(key))) status.textContent = "请为每个镜头选择本地素材";
   });
 })();
