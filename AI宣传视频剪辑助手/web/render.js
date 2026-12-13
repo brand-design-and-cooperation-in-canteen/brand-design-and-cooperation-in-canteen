@@ -33,6 +33,11 @@
 
   if (!els.button) return;
   let revision = 0;
+  document.addEventListener("yh:cutaway-change", () => {
+    revision++;
+    els.result.replaceChildren();
+    els.progressText.textContent = "配画已更改，请重新渲染";
+  });
   document.addEventListener("yh:interview-withdrawn", () => {
     revision++;
     els.result.replaceChildren();
@@ -168,7 +173,7 @@
         throw new Error("环境声进入时间超出成片，请提前到最短版本结束前");
       }
       const byId = new Map(assets.map(asset => [asset.id, asset]));
-      const needed = [...new Set(clips.map(clip => clip.assetId))];
+      const needed = [...new Set(clips.flatMap(clip => clip.cutaway ? [clip.assetId, clip.cutaway.asset] : [clip.assetId]))];
       for (const assetId of needed) {
         const asset = byId.get(assetId);
         if (!asset?.file) throw new Error("素材已失效，请重新导入视频后再渲染");

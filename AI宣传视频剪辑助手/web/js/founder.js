@@ -191,9 +191,10 @@
     read();
   }
   function withdraw() {
+    const words = approval?.text || "";
     approval = null;
     consent.checked = false;
-    window.YH.editor.withdrawInterview();
+    window.YH.editor.withdrawInterview(words);
     refresh();
   }
   function selectInterview(ref) {
@@ -256,7 +257,7 @@
     const script = scriptFor(shots);
     if (quote) {
       script.unquoted = scriptFor(sequence(false));
-      if (selected) script.interview = {...selected, source: source.value.trim()};
+      if (selected) script.interview = {...selected, source: source.value.trim(), store: store.value};
     }
     if (!window.YH.editor.useStory({subject: title, duration: String(total()), platform, ratio, style: "人物故事",
       sellingPoint: "三十平米、三张台，十三年到三家门店", personality: "以真实访谈和厨房动作呈现"}, script)) return;

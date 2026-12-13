@@ -431,6 +431,14 @@ h1 { margin: 7px 0 0; font-family: STKaiti, KaiTi, serif; font-size: clamp(23px,
 #interviewPicks .speech-controls span { flex-basis: 100%; line-height: 1.65; }
 #interviewPicks > div { padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 12px; }
 #interviewPicks span { flex: 1 1 160px; overflow-wrap: anywhere; }
+#programStage #cutawayPreview { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
+#programStage #cutawayPreview[hidden], #cutaways [hidden] { display: none; }
+#cutaways { border-top: 1px solid var(--line); padding: 16px; font-size: 13px; }
+#cutaways :is(input,select) { max-width: 100%; min-width: 0; border: 1px solid var(--line); padding: 8px; font: inherit; }
+#cutawayStart { width: 75px; }
+#cutawayChoices > div { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; border-bottom: 1px solid var(--line); padding: 10px 0; }
+#cutawayChoices span { flex: 1 1 180px; overflow-wrap: anywhere; }
+#cutawayInfo { display: block; margin-block: 12px; color: var(--red-dark); }
 .clip-inspector select { max-width: 110px; font-size: 12px; }
 @media (max-width: 600px) {
   #directorPlan > div { grid-template-columns: 1fr auto; }
