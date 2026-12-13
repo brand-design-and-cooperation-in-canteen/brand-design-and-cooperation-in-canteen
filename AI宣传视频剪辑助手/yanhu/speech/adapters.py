@@ -12,10 +12,15 @@ def is_focusee_engine(executable: str) -> bool:
     return Path(executable).name.lower() == "fs_whisper.exe"
 
 
-def command(executable: str, model: Path, wav: Path, output: Path, threads: int) -> list[str]:
-    return [executable, "-m", str(model), "-l", "zh", "-f", str(wav),
+def command(executable: str, model: Path, wav: Path, output: Path, threads: int,
+            *, use_gpu: bool = False) -> list[str]:
+    args = [executable, "-m", str(model), "-l", "zh", "-f", str(wav),
             "-ojf" if is_focusee_engine(executable) else "-oj", "-of", str(output),
-            "-ml", "48", "-ng", "-t", str(threads)]
+            "-ml", "48"]
+    if not use_gpu:
+        args.append("-ng")
+    args.extend(["-t", str(threads)])
+    return args
 
 
 def load_segments(path: Path, duration: float) -> list[dict]:

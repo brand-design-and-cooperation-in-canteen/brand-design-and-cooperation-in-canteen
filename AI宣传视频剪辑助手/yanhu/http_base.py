@@ -27,30 +27,34 @@ class SafeHandler(BaseHTTPRequestHandler):
         if "--verbose" in sys.argv:
             super().log_message(fmt, *args)
 
-    def security_headers(self) -> None:
-        self.send_header("Cache-Control", "no-store")
+    def security_headers(self, cache_control: str = "no-store") -> None:
+        if cache_control:
+            self.send_header("Cache-Control", cache_control)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Frame-Options", "DENY")
 
-    def _send(self, status: int, body: bytes, content_type: str, extra: dict | None = None) -> None:
+    def _send(self, status: int, body: bytes, content_type: str, extra: dict | None = None,
+              *, cache_control: str = "no-store") -> None:
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
-        self.security_headers()
+        self.security_headers(cache_control)
         for key, value in (extra or {}).items():
             self.send_header(key, value)
         self.end_headers()
         try:
-            self.wfile.write(body)
+            if body:
+                self.wfile.write(body)
         except (BrokenPipeError, ConnectionResetError):
             pass
 
-    def send_file(self, path: Path, content_type: str, extra: dict | None = None) -> None:
+    def send_file(self, path: Path, content_type: str, extra: dict | None = None,
+                  *, cache_control: str = "no-store") -> None:
         self.send_response(200)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(path.stat().st_size))
-        self.security_headers()
+        self.security_headers(cache_control)
         for key, value in (extra or {}).items():
             self.send_header(key, value)
         self.end_headers()
@@ -60,6 +64,22 @@ class SafeHandler(BaseHTTPRequestHandler):
                     self.wfile.write(chunk)
         except (BrokenPipeError, ConnectionResetError):
             pass
+
+    def send_file_cached(self, path: Path, content_type: str, *,
+                         cache_control: str = "public, max-age=60", extra: dict | None = None) -> None:
+        st = path.stat()
+        etag = f'"{st.st_mtime_ns:x}-{st.st_size:x}"'
+        headers = {"ETag": etag, **(extra or {})}
+        inm = (self.headers.get("If-None-Match") or "").strip()
+        if inm == etag or inm == "*":
+            self.send_response(304)
+            self.send_header("Content-Length", "0")
+            self.security_headers(cache_control)
+            for key, value in headers.items():
+                self.send_header(key, value)
+            self.end_headers()
+            return
+        self.send_file(path, content_type, headers, cache_control=cache_control)
 
     def send_json(self, status: int, payload: dict) -> None:
         self._send(status, json_bytes(payload), "application/json; charset=utf-8")
@@ -121,11 +141,12 @@ class SafeHandler(BaseHTTPRequestHandler):
             raise media.MediaError("上传中断，请重新选择素材")
         return written
 
-    def read_json(self) -> dict:
+    def read_json(self, limit: int | None = None) -> dict:
         length = self._content_length()
-        if length > config.MAX_JSON_BYTES:
+        maximum = limit if limit is not None else config.MAX_JSON_BYTES
+        if length > maximum:
             self.close_connection = True
-            raise media.MediaError("JSON 请求体超过 2MB 上限")
+            raise media.MediaError(f"JSON 请求体超过 {self._format_limit(maximum)} 上限")
         raw = self.read_body()
         if not raw:
             return {}

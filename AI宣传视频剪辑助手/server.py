@@ -19,14 +19,20 @@ import time
 import webbrowser
 from http.server import ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import quote, unquote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from yanhu import analyze as analyze_mod  # noqa: E402
-from yanhu import config, llm, media, menu_gen, narration, offline_speech, render, script_gen  # noqa: E402
-from yanhu.http_base import SafeHandler  # noqa: E402
+from yanhu import config, llm, media, menu_gen, narration, offline_speech, render, script_gen, studio_export  # noqa: E402
+from yanhu.http_base import SafeHandler, json_bytes  # noqa: E402
 from yanhu.version import VERSION  # noqa: E402
+
+_STATUS_TTL = 5.0
+_STATUS_LOCK = threading.Lock()
+_STATUS_CACHE: tuple[float, dict] | None = None
+_PRESETS_LOCK = threading.Lock()
+_PRESETS_CACHE: tuple[tuple[int, int] | None, dict] = (None, {"ok": True, "presets": [], "brand": {}, "stores": []})
 
 STUDIO_IMAGES = {
     "seal": "heshiliu-gold-logo.webp",
@@ -48,6 +54,27 @@ class Handler(SafeHandler):
 
     # ---------- 路由 ----------
 
+    def do_HEAD(self) -> None:  # noqa: N802
+        parsed = urlparse(self.path)
+        try:
+            self.require_local_host()
+            if parsed.path == "/api/upload":
+                qs = parse_qs(parsed.query)
+                session = (qs.get("session", [""])[0] or unquote(self.headers.get("X-Session", ""))).strip()
+                content_hash = (qs.get("hash", [""])[0] or self.headers.get("X-Content-Hash", "")).strip()
+                asset_id = render.find_by_hash(session, content_hash) if (session and content_hash) else None
+                if asset_id:
+                    self._send(200, b"", "application/json; charset=utf-8", {"X-Asset-Id": asset_id})
+                else:
+                    self._send(404, b"", "application/json; charset=utf-8")
+                return
+            self._send(404, b"", "application/json; charset=utf-8")
+        except media.MediaError:
+            self._send(400, b"", "application/json; charset=utf-8")
+        except Exception as exc:  # noqa: BLE001
+            print(f"[HEAD {parsed.path}] {type(exc).__name__}: {exc}", flush=True)
+            self._send(500, b"", "application/json; charset=utf-8")
+
     def do_GET(self) -> None:  # noqa: N802
         path = urlparse(self.path).path
         try:
@@ -62,7 +89,7 @@ class Handler(SafeHandler):
                 if image:
                     target = (assets / image).resolve()
                     if target.is_relative_to(assets) and target.is_file():
-                        return self.send_file(target, "image/webp")
+                        return self.send_file_cached(target, "image/webp", cache_control="public, max-age=60")
                 return self.send_error_json(404, "可从本机选择照片替换此镜头")
             if path.startswith("/api/render/"):
                 return self.get_render(path)
@@ -81,12 +108,18 @@ class Handler(SafeHandler):
             self.require_same_origin()
             if path == "/api/studio/film":
                 return self.post_studio_film()
+            if path == "/api/studio/film-mux":
+                return self.post_studio_film_mux()
+            if path == "/api/studio/film-edl":
+                return self.post_studio_film_edl()
             if path == "/api/studio/voice":
                 metrics = {}
                 wav = narration.synthesize(self.read_json(), metrics)
                 return self._send(200, wav, "audio/wav", {"X-Voice-Info": json.dumps(metrics)})
             if path == "/api/studio/voice/cancel":
                 return self.send_json(200, {"cancelled": narration.cancel(self.read_json().get("jobId"))})
+            if path == "/api/studio/voice/unload":
+                return self.send_json(200, {"ok": True, "unloaded": narration.unload()})
             if path == "/api/studio/audition":
                 with tempfile.TemporaryDirectory(prefix="yanhu-voice-") as tmp:
                     source = Path(tmp) / "voice.pcm"
@@ -105,11 +138,7 @@ class Handler(SafeHandler):
                                "-map", "0:a:0?", "-c", "copy", str(target)])
                     return self.send_file(target, mime)
             if path == "/api/offline-transcript":
-                model = self.headers.get("X-Whisper-Model", "Basic")
-                with tempfile.TemporaryDirectory(prefix="yanhu-upload-") as tmp:
-                    source = Path(tmp) / "source"
-                    self.read_body_to(source)
-                    return self.send_json(200, offline_speech.transcribe_file(source, model))
+                return self.post_offline_transcript()
             if path == "/api/analyze":
                 return self.post_analyze()
             if path == "/api/interview":
@@ -122,6 +151,8 @@ class Handler(SafeHandler):
                 return self.post_menu()
             if path == "/api/upload":
                 return self.post_upload()
+            if path == "/api/render/batch":
+                return self.post_render_batch()
             if path == "/api/render":
                 return self.post_render()
             return self.send_error_json(404, "接口不存在")
@@ -138,13 +169,18 @@ class Handler(SafeHandler):
             self.require_same_origin()
         except media.MediaError as exc:
             return self.send_error_json(403, str(exc))
-        self._send(204, b"", "text/plain", {"Allow": "GET, POST, OPTIONS"})
+        self._send(204, b"", "text/plain", {"Allow": "GET, HEAD, POST, OPTIONS"})
 
     # ---------- API ----------
 
     def status_payload(self) -> dict:
+        global _STATUS_CACHE
+        now = time.monotonic()
+        with _STATUS_LOCK:
+            if _STATUS_CACHE is not None and now - _STATUS_CACHE[0] < _STATUS_TTL:
+                return _STATUS_CACHE[1]
         state = config.llm_state()
-        return {
+        payload = {
             "ok": True,
             "aiConfigured": state["configured"],
             "offlineModels": offline_speech.available_models(),
@@ -158,30 +194,65 @@ class Handler(SafeHandler):
             "render": bool(config.FFMPEG),
             "version": VERSION,
         }
+        with _STATUS_LOCK:
+            _STATUS_CACHE = (time.monotonic(), payload)
+        return payload
 
     def post_studio_film(self) -> None:
-        # Fixed 15 s mono PCM followed by 360 browser-rendered JPEG frames.
-        audio_bytes = 15 * 24000 * 2
+        # Tier 1: Stream 15s PCM + 360 JPEG frames straight into ffmpeg pipe:0 with in-flight validation.
+        length = self._content_length()
+        if length <= 0:
+            raise media.MediaError("上传内容为空")
+        if length > config.MAX_UPLOAD_BYTES:
+            self.close_connection = True
+            raise media.MediaError(f"请求体超过 {self._format_limit(config.MAX_UPLOAD_BYTES)} 上限")
         with tempfile.TemporaryDirectory(prefix="yanhu-studio-") as tmp:
-            work = Path(tmp)
-            source = work / "film.bin"
-            self.read_body_to(source)
-            with source.open("rb") as stream:
-                (work / "mix.pcm").write_bytes(stream.read(audio_bytes))
-                if stream.read(3) != b"\xff\xd8\xff":
-                    raise media.MediaError("短片画面不完整，请重新导出")
-            output = work / "film.mp4"
-            media.check_studio_frames(source, audio_bytes)
-            media.run([
-                config.FFMPEG, "-v", "error", "-nostdin", "-xerror", "-f", "mjpeg", "-framerate", "24",
-                "-skip_initial_bytes", str(audio_bytes), "-i", str(source),
-                "-f", "s16le", "-ar", "24000", "-ac", "1", "-i", str(work / "mix.pcm"),
-                "-t", "15", "-c:v", "libx264", "-threads:v", "4", "-preset", "veryfast",
-                "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k",
-                "-movflags", "+faststart", str(output),
-            ])
-            media.check_studio_output(output)
+            output = Path(tmp) / "film.mp4"
+            studio_export.export_mjpeg_stream(self.rfile, length, output)
             return self.send_file(output, "video/mp4")
+
+    def post_studio_film_mux(self) -> None:
+        # Tier 2: WebCodecs Annex-B H.264 + PCM -> zero video re-encode (-c:v copy).
+        length = self._content_length()
+        if length <= 0:
+            raise media.MediaError("上传内容为空")
+        if length > config.MAX_UPLOAD_BYTES:
+            self.close_connection = True
+            raise media.MediaError(f"请求体超过 {self._format_limit(config.MAX_UPLOAD_BYTES)} 上限")
+        try:
+            audio_bytes = int((self.headers.get("X-Audio-Bytes") or str(studio_export.DEFAULT_AUDIO_BYTES)).strip())
+            fps = int((self.headers.get("X-Fps") or str(studio_export.DEFAULT_FPS)).strip())
+        except ValueError as exc:
+            raise media.MediaError("封装请求头参数无效") from exc
+        with tempfile.TemporaryDirectory(prefix="yanhu-mux-") as tmp:
+            output = Path(tmp) / "film.mp4"
+            studio_export.export_mux_stream(self.rfile, length, output, audio_bytes=audio_bytes, fps=fps)
+            return self.send_file(output, "video/mp4")
+
+    def post_studio_film_edl(self) -> None:
+        # Tier 3: Declarative JSON EDL (up to 24MB for PCM + 5 transparent overlay PNGs).
+        payload = self.read_json(limit=24 * 1024 * 1024)
+        assets = (config.ROOT.parent / "public" / "assets-webp").resolve()
+        with tempfile.TemporaryDirectory(prefix="yanhu-edl-") as tmp:
+            output = Path(tmp) / "film.mp4"
+            studio_export.export_edl(payload, output, studio_images=STUDIO_IMAGES, assets_root=assets)
+            return self.send_file(output, "video/mp4")
+
+    def post_offline_transcript(self) -> None:
+        model = self.headers.get("X-Whisper-Model", "Basic")
+        session = unquote(self.headers.get("X-Session", "")).strip()
+        asset = unquote(self.headers.get("X-Asset", "")).strip()
+        length = self._content_length()
+        if session and asset and length == 0:
+            safe_asset = render._safe(asset, 40)
+            target = next((render.session_dir(session) / "media").glob(f"{safe_asset}.*"), None)
+            if target is None or not target.is_file():
+                raise media.MediaError("会话素材不存在，请重新选择视频")
+            return self.send_json(200, offline_speech.transcribe_file(target, model))
+        with tempfile.TemporaryDirectory(prefix="yanhu-upload-") as tmp:
+            source = Path(tmp) / "source"
+            self.read_body_to(source)
+            return self.send_json(200, offline_speech.transcribe_file(source, model))
 
     def post_analyze(self) -> None:
         filename = unquote(self.headers.get("X-Filename", "upload.mp4"))
@@ -221,12 +292,13 @@ class Handler(SafeHandler):
         session = unquote(self.headers.get("X-Session", "")).strip()
         asset = unquote(self.headers.get("X-Asset", "")).strip()
         filename = unquote(self.headers.get("X-Filename", "clip.mp4"))
+        content_hash = (self.headers.get("X-Content-Hash") or "").strip()
         if not session or not asset:
             raise media.MediaError("缺少会话或素材标识")
         length = self._content_length()
         if length > config.MAX_UPLOAD_BYTES:
             self.close_connection = True
-        result = render.save_upload_stream(session, asset, filename, self.rfile, length)
+        result = render.save_upload_stream(session, asset, filename, self.rfile, length, content_hash=content_hash)
         result["ok"] = True
         return self.send_json(200, result)
 
@@ -242,9 +314,18 @@ class Handler(SafeHandler):
         job = render.start(payload)
         return self.send_json(200, {"ok": True, **job})
 
+    def post_render_batch(self) -> None:
+        payload = self.read_json()
+        if not config.FFMPEG:
+            raise media.MediaError("未找到 ffmpeg，无法渲染 MP4")
+        session = str(payload.get("session") or "").strip()
+        jobs_spec = payload.get("jobs") or []
+        jobs = render.start_batch(session, jobs_spec)
+        return self.send_json(200, {"ok": True, "jobs": jobs})
+
     def get_render(self, path: str) -> None:
         parts = [item for item in path.split("/") if item]
-        # /api/render/<id> 或 /api/render/<id>/file
+        # /api/render/<id> 或 /api/render/<id>/file 或 /api/render/<id>/events
         if len(parts) < 3:
             return self.send_error_json(404, "任务不存在")
         job_id = parts[2]
@@ -257,18 +338,60 @@ class Handler(SafeHandler):
             return self.send_file(output, "video/mp4", {
                 "Content-Disposition": f"attachment; filename=\"yanhu-{job_id}.mp4\"; filename*=UTF-8''{encoded}",
             })
+        if len(parts) >= 4 and parts[3] == "events":
+            return self._stream_render_events(job_id)
         job = render.get(job_id)
         if not job:
             return self.send_error_json(404, "任务不存在")
         return self.send_json(200, {"ok": True, **job})
 
+    def _stream_render_events(self, job_id: str) -> None:
+        job, seq = render.wait_job_update(job_id, 0, timeout=0.0)
+        if not job:
+            return self.send_error_json(404, "任务不存在")
+        self.close_connection = True
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Connection", "close")
+        self.send_header("X-Accel-Buffering", "no")
+        self.security_headers("no-cache")
+        self.end_headers()
+        try:
+            self.wfile.write(b"data: " + json_bytes({"ok": True, **job}) + b"\n\n")
+            self.wfile.flush()
+            while job.get("status") in {"queued", "running"}:
+                nxt, new_seq = render.wait_job_update(job_id, seq, timeout=15.0)
+                if not nxt:
+                    break
+                if new_seq != seq:
+                    seq = new_seq
+                    job = nxt
+                    self.wfile.write(b"data: " + json_bytes({"ok": True, **job}) + b"\n\n")
+                else:
+                    self.wfile.write(b": keepalive\n\n")
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+
 
 def presets_payload() -> dict:
+    global _PRESETS_CACHE
     preset_path = config.DATA / "presets.json"
-    if preset_path.exists():
+    try:
+        st = preset_path.stat()
+        key: tuple[int, int] | None = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        key = None
+    with _PRESETS_LOCK:
+        if key is not None and _PRESETS_CACHE[0] == key:
+            return _PRESETS_CACHE[1]
+    if key is not None:
         try:
-            return json.loads(preset_path.read_text(encoding="utf-8"))
-        except json.JSONDecodeError:
+            parsed = json.loads(preset_path.read_text(encoding="utf-8"))
+            with _PRESETS_LOCK:
+                _PRESETS_CACHE = (key, parsed)
+            return parsed
+        except (OSError, json.JSONDecodeError):
             pass
     return {"ok": True, "presets": [], "brand": {}, "stores": []}
 
@@ -325,6 +448,8 @@ def main() -> None:
         target=render.cleanup_loop, args=(cleanup_stop,), daemon=True, name="yanhu-cleanup"
     )
     cleanup_thread.start()
+    if config.FFMPEG:
+        threading.Thread(target=media.nvenc_available, daemon=True, name="yanhu-nvenc-probe").start()
 
     try:
         httpd.serve_forever()

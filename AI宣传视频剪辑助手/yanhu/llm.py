@@ -158,7 +158,8 @@ def transcribe(path, model: str | None = None, timeout: int = 240) -> dict:
         f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="audio.mp3"\r\n'
         "Content-Type: audio/mpeg\r\n\r\n"
     ).encode()
-    body += open(path, "rb").read()
+    with open(path, "rb") as audio_file:
+        body += audio_file.read()
     body += f"\r\n--{boundary}--\r\n".encode()
 
     request = urllib.request.Request(
