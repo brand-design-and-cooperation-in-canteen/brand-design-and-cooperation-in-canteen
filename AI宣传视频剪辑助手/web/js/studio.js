@@ -86,7 +86,7 @@
   }
 
   function overlap(scene) {
-    return !scene || scene.transition === "cut" ? 0 : scene.length / 2;
+    return scene ? footage.handle(scenes[scenes.indexOf(scene) - 1], scene) : 0;
   }
 
   function drawShot(i, t, target) {
@@ -97,7 +97,7 @@
 
   function blend(i, t) {
     const scene = scenes[i];
-    const p = ease(.5 + (t - scene.start) / scene.length);
+    const p = ease(.5 + (t - scene.start) / (2 * overlap(scene)));
     ctx.save();
     if (scene.transition === "dip") {
       drawShot(t < scene.start ? i - 1 : i, t, ctx);
@@ -168,12 +168,23 @@
     transition.value = scene.transition;
     length.disabled = scene.transition === "cut";
     length.value = String(scene.length || .5);
+    const notes = [];
+    for (const j of [i, i + 1]) {
+      const next = scenes[j];
+      if (!next || !j || next.transition === "cut" || next.transition === "dip") continue;
+      const span = 2 * overlap(next);
+      if (span + .0001 < next.length) notes.push(`第 ${j + 1} 镜余量不足，${span ? `衔接缩至 ${span.toFixed(2)} 秒` : "直接切换"}`);
+    }
+    $("#adHandles").hidden = !notes.length;
+    $("#adHandles").textContent = notes.join(" · ");
     media.value = scene.photo || scene.live ? "custom" : scene.key;
     $("#adLive").hidden = !scene.live;
     if (scene.live) {
       const {video, offset, audio, level, name} = scene.live;
       const span = endAt(i) - scene.start;
-      const hold = Math.max(0, span + offset - video.duration);
+      const next = scenes[i + 1];
+      const extension = next?.transition === "dip" ? 0 : overlap(next);
+      const hold = Math.max(0, span + offset + extension - video.duration);
       inPoint.max = Math.max(0, video.duration - .1);
       inPoint.value = offset;
       liveGain.value = level;
@@ -186,7 +197,10 @@
   }
 
   function inFrame(scene, i, t) {
-    return scene.live && t >= scene.start - overlap(scene) && t <= endAt(i) + overlap(scenes[i + 1]);
+    const next = scenes[i + 1];
+    const lead = scene.transition === "dip" ? 0 : overlap(scene);
+    const tail = next?.transition === "dip" ? 0 : overlap(next);
+    return scene.live && t >= scene.start - lead && t < endAt(i) + tail;
   }
 
   async function prepareFrame(t, signal) {
@@ -386,6 +400,7 @@
     scene.transition = transition.value;
     scene.length = Number(length.value);
     length.disabled = scene.transition === "cut";
+    select(index);
     seek(scene.start + .55);
   };
   $("#adSettings").onfocusin = () => { if (!speechJob) stop(); };
