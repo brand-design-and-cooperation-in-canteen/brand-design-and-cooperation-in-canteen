@@ -1,4 +1,4 @@
-import { createInitialSnapshot } from '../data/seedData';
+import { createInitialSnapshot } from '../data/seedData.ts';
 import {
   applyDeltaToIncrementalAnalytics,
   applyStaffDispatchToStore,
@@ -11,12 +11,13 @@ import {
   generateSignageFromSpeech,
   projectCompleteOverviewBundle,
   projectIncrementalAiStockingPlan,
+  projectIncrementalMemberSummary,
   projectIncrementalOrderStatusDistribution,
   restoreDishAvailabilityBatch,
   validateBrandThemeWcag,
-} from './adminLogic';
-import type { IncrementalAnalyticsState } from './adminLogic';
-import { resolveAssetUrl } from './assetUrl';
+} from './adminLogic.ts';
+import type { IncrementalAnalyticsState } from './adminLogic.ts';
+import { resolveAssetUrl } from './assetUrl.ts';
 import type {
   AdminDish,
   AdminOrder,
@@ -28,6 +29,7 @@ import type {
   MemberRecord,
   OrderStatus,
   OverviewPrecomputedBundle,
+  PaginatedMembersResponse,
   PaginatedOrdersResponse,
   RestockOrderRecord,
   SaltPlanId,
@@ -59,7 +61,8 @@ function formatNowStamp(): string {
 
 function hydrateAssetPaths(snap: AdminSnapshot): AdminSnapshot {
   // At the root base ('/') asset URLs are already correct — skip the deep copy
-  if (import.meta.env.BASE_URL === '/') {
+  const baseUrl = (import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? '/';
+  if (baseUrl === '/') {
     return snap;
   }
   return {
@@ -94,7 +97,7 @@ const PERSIST_DEBOUNCE_MS = 250;
 let readyPromise: Promise<AdminSnapshot> | null = null;
 let idbDbPromise: Promise<IDBDatabase | null> | null = null;
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
-let pendingPersistValue: string | null = null;
+let pendingPersistSnapshot: AdminSnapshot | null = null;
 let persistChain: Promise<void> = Promise.resolve();
 let persistEpoch = 0;
 
@@ -183,14 +186,15 @@ async function persistValue(value: string): Promise<void> {
 
 function schedulePersist(committed: AdminSnapshot): void {
   const epoch = persistEpoch;
-  pendingPersistValue = JSON.stringify(committed);
+  pendingPersistSnapshot = committed;
   if (persistTimer) clearTimeout(persistTimer);
   persistTimer = setTimeout(() => {
     persistTimer = null;
     if (epoch !== persistEpoch) return;
-    const value = pendingPersistValue;
-    pendingPersistValue = null;
-    if (value !== null) {
+    const snap = pendingPersistSnapshot;
+    pendingPersistSnapshot = null;
+    if (snap !== null) {
+      const value = JSON.stringify(snap);
       persistChain = persistChain
         .then(async () => {
           if (epoch !== persistEpoch) return;
@@ -279,7 +283,7 @@ export async function resetStaticDemoDb(): Promise<AdminSnapshot> {
     clearTimeout(persistTimer);
     persistTimer = null;
   }
-  pendingPersistValue = null;
+  pendingPersistSnapshot = null;
   await persistChain;
   try {
     window.localStorage.removeItem(STORAGE_KEY);
@@ -332,7 +336,9 @@ export const staticDemoApi = {
       ordersTotalCount: db.orders.length,
       ordersHasMore: db.orders.length > pageLimit,
       ordersNextCursor: db.orders.length > pageLimit ? String(pageLimit) : null,
-      members: db.members,
+      members: [],
+      membersDeferred: true,
+      membersTotalCount: db.members.length,
       signageBoards: db.signageBoards,
       collabTasks: db.collabTasks,
       themeSpec: db.themeSpec,
@@ -355,6 +361,43 @@ export const staticDemoApi = {
     const db = await loadDemoDb();
     const dishes = !storeId || storeId === 'all' ? db.dishes : db.dishes.filter((d) => d.storeId === storeId);
     return { dishes, revision: db.revision };
+  },
+
+  async getMembersPage(params: {
+    storeId?: StoreId | 'all';
+    plan?: 'all' | 'active' | 'none';
+    q?: string;
+    limit?: number;
+    cursor?: string | null;
+  }): Promise<PaginatedMembersResponse> {
+    const db = await loadDemoDb();
+    const query = (params.q ?? '').trim().toLowerCase();
+    const filtered = db.members.filter((m) => {
+      if (params.storeId && params.storeId !== 'all' && m.homeStoreId !== params.storeId) return false;
+      if (params.plan === 'active' && !m.activePlan) return false;
+      if (params.plan === 'none' && m.activePlan) return false;
+      if (query) {
+        return (
+          m.name.toLowerCase().includes(query) ||
+          m.phone.includes(query) ||
+          m.cardNo.toLowerCase().includes(query)
+        );
+      }
+      return true;
+    });
+    const offset = Math.max(0, Number.parseInt(params.cursor ?? '0', 10) || 0);
+    const limit = Math.max(1, Math.min(200, params.limit ?? 50));
+    const items = filtered.slice(offset, offset + limit);
+    const nextOffset = offset + items.length;
+    return {
+      revision: db.revision ?? memRevision,
+      serverNow: new Date().toISOString(),
+      items,
+      totalCount: filtered.length,
+      hasMore: nextOffset < filtered.length,
+      nextCursor: nextOffset < filtered.length ? String(nextOffset) : null,
+      summary: projectIncrementalMemberSummary(ensureDemoAnalytics(db), params.storeId ?? 'all'),
+    };
   },
 
   async getOrdersPage(params: {

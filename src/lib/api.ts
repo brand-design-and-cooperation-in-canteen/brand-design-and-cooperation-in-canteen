@@ -9,6 +9,7 @@ import type {
   MemberRecord,
   OrderStatus,
   OverviewPrecomputedBundle,
+  PaginatedMembersResponse,
   PaginatedOrdersResponse,
   RestockOrderRecord,
   SaltPlanId,
@@ -162,6 +163,28 @@ export const adminApi = {
     const queryString = search.toString();
     return requestJson<PaginatedOrdersResponse>(
       queryString ? `/api/v1/orders?${queryString}` : '/api/v1/orders',
+    );
+  },
+
+  getMembersPage: (params: {
+    storeId?: StoreId | 'all';
+    plan?: 'all' | 'active' | 'none';
+    q?: string;
+    limit?: number;
+    cursor?: string | null;
+  }) => {
+    if (import.meta.env.VITE_STATIC_DEMO === 'true') {
+      return loadStaticDemoApi().then((s) => s.getMembersPage(params));
+    }
+    const search = new URLSearchParams();
+    if (params.storeId !== undefined) search.set('storeId', params.storeId);
+    if (params.plan !== undefined) search.set('plan', params.plan);
+    if (params.q !== undefined) search.set('q', params.q);
+    if (params.limit !== undefined) search.set('limit', String(params.limit));
+    if (params.cursor !== undefined && params.cursor !== null) search.set('cursor', params.cursor);
+    const queryString = search.toString();
+    return requestJson<PaginatedMembersResponse>(
+      queryString ? `/api/v1/members?${queryString}` : '/api/v1/members?limit=50',
     );
   },
 

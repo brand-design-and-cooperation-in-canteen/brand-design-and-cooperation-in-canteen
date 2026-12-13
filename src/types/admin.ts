@@ -575,6 +575,8 @@ export interface ThinAdminBootstrap {
   dishes: AdminDish[];
   dishesDeferred?: boolean;
   members: MemberRecord[];
+  membersDeferred?: boolean;
+  membersTotalCount?: number;
   signageBoards: SignageBoard[];
   collabTasks: CollabTask[];
   restockOrders: RestockOrderRecord[];
@@ -584,6 +586,7 @@ export interface ThinAdminBootstrap {
   ordersTotalCount: number;
   ordersHasMore: boolean;
   ordersNextCursor: string | null;
+  ordersNextKeysetCursor?: string | null;
   precomputedAll: OverviewPrecomputedBundle;
 }
 
@@ -594,6 +597,31 @@ export interface PaginatedOrdersResponse {
   totalCount: number;
   hasMore: boolean;
   nextCursor: string | null;
+  nextKeysetCursor?: string | null;
   distribution: OrderStatusDistribution;
+}
+
+export interface MemberDirectorySummary {
+  totalCount: number;
+  totalBalance: number;
+  totalPrincipal: number;
+  totalBonus: number;
+  totalPoints: number;
+  activePlanCount: number;
+  nonePlanCount: number;
+  highTierCount: number;
+  unusedCouponCount: number;
+  planRatePct: number;
+  highTierPct: number;
+}
+
+export interface PaginatedMembersResponse {
+  revision: number;
+  serverNow: string;
+  items: MemberRecord[];
+  totalCount: number;
+  hasMore: boolean;
+  nextCursor: string | null;
+  summary: MemberDirectorySummary;
 }
 

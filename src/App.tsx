@@ -72,6 +72,7 @@ import type {
   AdminOrder,
   AdminSnapshot,
   BrandThemeSpec,
+  MemberDirectorySummary,
   OrderStatus,
   OverviewPrecomputedBundle,
   RestockOrderRecord,
@@ -275,10 +276,12 @@ function getInitialBootstrapSnapshot(): AdminSnapshot | null {
       const thinBoot = boot as ThinAdminBootstrap;
       initialThinMeta = {
         dishesDeferred: Boolean(thinBoot.dishesDeferred),
+        membersDeferred: Boolean(thinBoot.membersDeferred),
+        membersTotalCount: thinBoot.membersTotalCount ?? thinBoot.members.length,
         precomputedAll: thinBoot.precomputedAll ?? null,
         ordersTotalCount: thinBoot.ordersTotalCount ?? thinBoot.activeOrders.length,
         ordersHasMore: Boolean(thinBoot.ordersHasMore),
-        ordersNextCursor: thinBoot.ordersNextCursor ?? null,
+        ordersNextCursor: thinBoot.ordersNextKeysetCursor ?? thinBoot.ordersNextCursor ?? null,
       };
     } else {
       initialThinMeta = null;
@@ -343,6 +346,8 @@ function playChimeFallback() {
 
 let initialThinMeta: {
   dishesDeferred: boolean;
+  membersDeferred: boolean;
+  membersTotalCount: number;
   precomputedAll: OverviewPrecomputedBundle | null;
   ordersTotalCount: number;
   ordersHasMore: boolean;
@@ -387,6 +392,22 @@ export function App() {
     hasMore: initialThinMeta?.ordersHasMore ?? false,
     nextCursor: initialThinMeta?.ordersNextCursor ?? null,
   }));
+  const [membersPageMeta, setMembersPageMeta] = useState<{
+    totalCount: number;
+    hasMore: boolean;
+    nextCursor: string | null;
+    summary: MemberDirectorySummary | null;
+  }>(() => ({
+    totalCount: initialThinMeta?.membersTotalCount ?? initialBootstrap?.members.length ?? 0,
+    hasMore: Boolean(initialThinMeta?.membersDeferred && (initialThinMeta?.membersTotalCount ?? 0) > 0),
+    nextCursor: null,
+    summary: null,
+  }));
+  const [loadingMoreMembers, setLoadingMoreMembers] = useState(false);
+  const membersFiltersRef = useRef<{ plan: 'all' | 'active' | 'none'; q: string }>({
+    plan: 'all',
+    q: '',
+  });
   const dishesLoadedRef = useRef<boolean>(
     Boolean(initialBootstrap && initialBootstrap.dishes.length > 0 && !initialThinMeta?.dishesDeferred),
   );
@@ -1282,7 +1303,7 @@ export function App() {
     setOrdersPageMeta({
       totalCount: page.totalCount,
       hasMore: page.hasMore,
-      nextCursor: page.nextCursor,
+      nextCursor: page.nextKeysetCursor ?? page.nextCursor,
     });
     setSnapshot((prev) => {
       if (!prev) return prev;
@@ -1308,7 +1329,7 @@ export function App() {
           setOrdersPageMeta({
             totalCount: page.totalCount,
             hasMore: page.hasMore,
-            nextCursor: page.nextCursor,
+            nextCursor: page.nextKeysetCursor ?? page.nextCursor,
           });
           if (page.items.length > 0) {
             setSnapshot((prev) => {
@@ -1323,6 +1344,84 @@ export function App() {
     },
     [storeFilter],
   );
+
+  const handleMembersFiltersChange = useCallback(
+    (filters: { plan: 'all' | 'active' | 'none'; q: string }) => {
+      membersFiltersRef.current = filters;
+      void adminApi
+        .getMembersPage({
+          storeId: storeFilter,
+          plan: filters.plan,
+          q: filters.q,
+          limit: 50,
+        })
+        .then((page) => {
+          setMembersPageMeta({
+            totalCount: page.totalCount,
+            hasMore: page.hasMore,
+            nextCursor: page.nextCursor,
+            summary: page.summary,
+          });
+          setSnapshot((prev) => (prev ? { ...prev, members: page.items } : prev));
+        })
+        .catch(() => {});
+    },
+    [storeFilter],
+  );
+
+  // Keep fleet-wide member summary coherent with live SSE / local member mutations
+  useEffect(() => {
+    if (!snapshot || activeTab !== 'members') return;
+    if (membersPageMeta.summary === null) return;
+    let cancelled = false;
+    void adminApi
+      .getMembersPage({
+        storeId: storeFilter,
+        plan: membersFiltersRef.current.plan,
+        q: membersFiltersRef.current.q,
+        limit: 50,
+      })
+      .then((page) => {
+        if (cancelled) return;
+        setMembersPageMeta({
+          totalCount: page.totalCount,
+          hasMore: page.hasMore,
+          nextCursor: page.nextCursor,
+          summary: page.summary,
+        });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [snapshot?.revision, activeTab, storeFilter]);
+
+  const handleLoadMoreMembers = useCallback(async () => {
+    if (!membersPageMeta.hasMore || !membersPageMeta.nextCursor || loadingMoreMembers) return;
+    setLoadingMoreMembers(true);
+    try {
+      const page = await adminApi.getMembersPage({
+        storeId: storeFilter,
+        plan: membersFiltersRef.current.plan,
+        q: membersFiltersRef.current.q,
+        limit: 50,
+        cursor: membersPageMeta.nextCursor,
+      });
+      setMembersPageMeta({
+        totalCount: page.totalCount,
+        hasMore: page.hasMore,
+        nextCursor: page.nextCursor,
+        summary: page.summary,
+      });
+      setSnapshot((prev) => {
+        if (!prev) return prev;
+        const seen = new Set(prev.members.map((m) => m.id));
+        return { ...prev, members: [...prev.members, ...page.items.filter((m) => !seen.has(m.id))] };
+      });
+    } finally {
+      setLoadingMoreMembers(false);
+    }
+  }, [membersPageMeta.hasMore, membersPageMeta.nextCursor, loadingMoreMembers, storeFilter]);
 
   // O(1) incremental projections powered by IncrementalAnalyticsState & server precomputed bundle
   // Exact-match validation: a bundle is only reused when revision, store filter,
@@ -2408,6 +2507,12 @@ export function App() {
                   <MembersView
                     stores={snapshot.stores}
                     members={snapshot.members}
+                    membersTotalCount={membersPageMeta.totalCount}
+                    membersHasMore={membersPageMeta.hasMore}
+                    loadingMoreMembers={loadingMoreMembers}
+                    precomputedSummary={membersPageMeta.summary}
+                    onLoadMoreMembers={handleLoadMoreMembers}
+                    onFiltersChange={handleMembersFiltersChange}
                     storeFilter={storeFilter}
                     onCreateMember={handleCreateMember}
                     onRecharge={handleRechargeMember}

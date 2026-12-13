@@ -10,7 +10,7 @@ import { promisify } from 'node:util';
 import {
   applyStaffDispatchToStore,
   batchUpdateDishAvailability,
-  batchUrgeCookingOrders,
+  batchUrgeCookingOrdersFromState,
   buildRestockOrderRecord,
   canTransitionOrderStatus,
   DEFAULT_OVERLOAD_THRESHOLD_PCT,
@@ -39,23 +39,30 @@ import {
   getDbEtagState,
   getDbIncrementalState,
   getDbRevision,
+  getMemberById,
+  getMembersTotalCount,
+  getOrderById,
   getOverviewViewEtag,
+  getPaginatedMembersEtag,
   getPaginatedOrdersEtag,
   getReadEndpointEtag,
   getSerializedBootstrapAsync,
   getSerializedOverviewViewAsync,
-  getSerializedPaginatedOrders,
+  getSerializedPaginatedMembersAsync,
+  getSerializedPaginatedOrdersAsync,
   getSerializedReadEndpointAsync,
   getSsrShellHtml,
   getSerializedThinBootstrapAsync,
   getThinBootstrapEtag,
+  memberPhoneExists,
   negotiateAcceptEncoding,
   persistDb,
-  queryPaginatedOrders,
   replaceByIdAt,
   resetDb,
   resetOrderSeqCounter,
   subscribeDbChanges,
+  upsertMemberAtomic,
+  upsertOrdersAtomic,
   type PrecompressedEncoding,
   type ReadEndpointKind,
 } from './src/server/storeDb.ts';
@@ -179,9 +186,9 @@ function nextOrderCode(
     return firstId;
   }
 
-  // O(1) collision-safe allocation without rebuilding a 2,000-entry WeakMap index on every write
+  // O(1) collision-safe allocation against both active cache and SQLite UNIQUE index
   let candidate = allocateNextOrderId(EMPTY_ORDERS, EMPTY_ORDERS);
-  while (knownOrderIds.has(candidate)) {
+  while (knownOrderIds.has(candidate) || getOrderById(candidate) !== null) {
     candidate = allocateNextOrderId(EMPTY_ORDERS, EMPTY_ORDERS);
   }
   knownOrderIds.add(candidate);
@@ -553,23 +560,6 @@ function sendRawFastResponse(
   }
   res.writeHead(200, headers);
   res.end(opts.isHead ? undefined : opts.body);
-}
-
-/**
- * Prepends one new order. History is retained unbounded in SQLite
- * (indexed pagination), so nothing is ever evicted here.
- */
-function prependOrder(
-  orders: readonly AdminOrder[],
-  newOrder: AdminOrder,
-): { orders: AdminOrder[]; evictedOrderIds: string[] } {
-  const len = orders.length;
-  const next = new Array<AdminOrder>(len + 1);
-  next[0] = newOrder;
-  for (let i = 0; i < len; i++) {
-    next[i + 1] = orders[i];
-  }
-  return { orders: next, evictedOrderIds: [] };
 }
 
 // --- Phase 1 Zero-Copy Coalesced SSE Hub Helpers ---
@@ -1844,17 +1834,7 @@ async function startServer() {
     };
     draftOrder.prepMinutes = estimateOrderCriticalPathMinutes(draftOrder, db.dishes);
 
-    const { orders: nextOrders, evictedOrderIds } = prependOrder(db.orders, draftOrder);
-    for (let i = 0; i < evictedOrderIds.length; i++) {
-      knownOrderIds.delete(evictedOrderIds[i]);
-    }
-    persistDb(
-      { ...db, orders: nextOrders },
-      {
-        orderUpsert: draftOrder,
-        ...(evictedOrderIds.length > 0 ? { evictedOrderIds } : {}),
-      },
-    );
+    upsertOrdersAtomic([draftOrder]);
     return { status: 201, payload: { order: draftOrder, totalCents, revision: getDbRevision() } };
   }
 
@@ -1864,11 +1844,10 @@ async function startServer() {
   ): { status: number; payload: unknown } {
     const db = getDb();
     const nextStatus = body.status as OrderStatus;
-    const orderIdx = findByIdIndex(db.orders, orderId);
-    if (orderIdx === -1) {
+    const order = getOrderById(orderId);
+    if (!order) {
       return { status: 404, payload: { error: '订单不存在' } };
     }
-    const order = db.orders[orderIdx];
     if (!canTransitionOrderStatus(order.status, nextStatus)) {
       return {
         status: 400,
@@ -1893,8 +1872,7 @@ async function startServer() {
     } else if (nextStatus === '已完成') {
       updatedOrder.completedAt = stamp;
     }
-    const nextOrders = replaceByIdAt(db.orders, orderIdx, updatedOrder);
-    persistDb({ ...db, orders: nextOrders }, { orderUpsert: updatedOrder });
+    upsertOrdersAtomic([updatedOrder]);
     return { status: 200, payload: { order: updatedOrder, revision: getDbRevision() } };
   }
 
@@ -1912,7 +1890,6 @@ async function startServer() {
     status: number;
     payload: unknown;
   } {
-    const db = getDb();
     const rawScope = typeof body.storeFilter === 'string' ? body.storeFilter : 'all';
     const scope: StoreId | 'all' =
       rawScope === 'all' || VALID_STORES.has(rawScope as StoreId)
@@ -1920,15 +1897,12 @@ async function startServer() {
         : 'all';
 
     const urgedAt = formatNowStamp();
-    const result = batchUrgeCookingOrders(db.orders, scope, urgedAt);
+    const result = batchUrgeCookingOrdersFromState(getDbIncrementalState(), scope, urgedAt);
     if (result.urgedCount === 0) {
       return { status: 400, payload: { error: '当前门店范围暂无烹饪中的订单可催菜' } };
     }
 
-    persistDb(
-      { ...db, orders: result.orders },
-      { ordersUpsert: result.updatedOrders },
-    );
+    upsertOrdersAtomic(result.updatedOrders);
     return {
       status: 200,
       payload: {
@@ -1950,7 +1924,6 @@ async function startServer() {
   // Members (Salt Pass; reads served via native HTTP fast-path)
 
   app.post('/api/v1/members', (req, res) => {
-    const db = getDb();
     const body = req.body ?? {};
     const name = clampText(body.name, 40);
     const phone = clampText(body.phone, 20);
@@ -1967,7 +1940,7 @@ async function startServer() {
       res.status(400).json({ error: '请选择开卡门店' });
       return;
     }
-    if (db.members.some((m) => m.phone === phone)) {
+    if (memberPhoneExists(phone)) {
       res.status(400).json({ error: '该手机号已注册盐引会员' });
       return;
     }
@@ -1982,7 +1955,7 @@ async function startServer() {
       id: nextMonotonicId('mem'),
       name,
       phone,
-      cardNo: `HSL-${String(880700 + db.members.length)}`,
+      cardNo: `HSL-${String(880700 + getMembersTotalCount())}`,
       homeStoreId,
       tastePref: body.tastePref || '盐商鲜麻',
       birthday: typeof body.birthday === 'string' && body.birthday ? body.birthday.slice(0, 16) : '1990-01-01',
@@ -2004,18 +1977,16 @@ async function startServer() {
       ],
       createdAt: formatNowStamp().slice(0, 10),
     };
-    persistDb({ ...db, members: [member, ...db.members] }, { memberUpsert: member });
+    upsertMemberAtomic(member);
     res.status(201).json({ member, revision: getDbRevision() });
   });
 
   app.post('/api/v1/members/:id/recharge', (req, res) => {
-    const db = getDb();
-    const memberIdx = findByIdIndex(db.members, req.params.id);
-    if (memberIdx === -1) {
+    const member = getMemberById(req.params.id);
+    if (!member) {
       res.status(404).json({ error: '会员不存在' });
       return;
     }
-    const member = db.members[memberIdx];
     const principal = Number(req.body?.principal);
     const bonus = Math.max(0, Math.min(100000, Number(req.body?.bonus || 0)));
     if (!Number.isFinite(principal) || principal <= 0 || principal > 200000) {
@@ -2040,24 +2011,16 @@ async function startServer() {
         ...member.logs,
       ].slice(0, MAX_MEMBER_LOGS),
     };
-    persistDb(
-      {
-        ...db,
-        members: replaceByIdAt(db.members, memberIdx, updated),
-      },
-      { memberUpsert: updated },
-    );
+    upsertMemberAtomic(updated);
     res.json({ member: updated, revision: getDbRevision() });
   });
 
   app.post('/api/v1/members/:id/points', (req, res) => {
-    const db = getDb();
-    const memberIdx = findByIdIndex(db.members, req.params.id);
-    if (memberIdx === -1) {
+    const member = getMemberById(req.params.id);
+    if (!member) {
       res.status(404).json({ error: '会员不存在' });
       return;
     }
-    const member = db.members[memberIdx];
     const delta = Math.round(Number(req.body?.delta));
     const reason = clampText(req.body?.reason, 120) || '后台盐晶积分调整';
     if (!Number.isFinite(delta) || delta === 0 || Math.abs(delta) > 500000) {
@@ -2083,24 +2046,16 @@ async function startServer() {
         ...member.logs,
       ].slice(0, MAX_MEMBER_LOGS),
     };
-    persistDb(
-      {
-        ...db,
-        members: replaceByIdAt(db.members, memberIdx, updated),
-      },
-      { memberUpsert: updated },
-    );
+    upsertMemberAtomic(updated);
     res.json({ member: updated, revision: getDbRevision() });
   });
 
   app.post('/api/v1/members/:id/coupons', (req, res) => {
-    const db = getDb();
-    const memberIdx = findByIdIndex(db.members, req.params.id);
-    if (memberIdx === -1) {
+    const member = getMemberById(req.params.id);
+    if (!member) {
       res.status(404).json({ error: '会员不存在' });
       return;
     }
-    const member = db.members[memberIdx];
     const title = clampText(req.body?.title, 60);
     const amount = Math.max(0, Math.min(50000, Number(req.body?.amount || 0)));
     const minSpend = Math.max(0, Math.min(50000, Number(req.body?.minSpend || 0)));
@@ -2138,24 +2093,16 @@ async function startServer() {
         ...member.logs,
       ].slice(0, MAX_MEMBER_LOGS),
     };
-    persistDb(
-      {
-        ...db,
-        members: replaceByIdAt(db.members, memberIdx, updated),
-      },
-      { memberUpsert: updated },
-    );
+    upsertMemberAtomic(updated);
     res.json({ member: updated, revision: getDbRevision() });
   });
 
   app.post('/api/v1/members/:id/plan', (req, res) => {
-    const db = getDb();
-    const memberIdx = findByIdIndex(db.members, req.params.id);
-    if (memberIdx === -1) {
+    const member = getMemberById(req.params.id);
+    if (!member) {
       res.status(404).json({ error: '会员不存在' });
       return;
     }
-    const member = db.members[memberIdx];
     const planId = req.body?.planId as SaltPlanId;
     const planMeta = SALT_PLAN_META[planId];
     if (!planMeta) {
@@ -2182,13 +2129,7 @@ async function startServer() {
         ...member.logs,
       ].slice(0, MAX_MEMBER_LOGS),
     };
-    persistDb(
-      {
-        ...db,
-        members: replaceByIdAt(db.members, memberIdx, updated),
-      },
-      { memberUpsert: updated },
-    );
+    upsertMemberAtomic(updated);
     res.json({ member: updated, revision: getDbRevision() });
   });
 
@@ -2733,7 +2674,8 @@ async function startServer() {
             sendNotModified304(res, pageEtag, 'no-cache', 'Accept-Encoding');
             return true;
           }
-          const cachedPage = getSerializedPaginatedOrders(
+          const enc = negotiateAcceptEncoding(req.headers['accept-encoding']);
+          void getSerializedPaginatedOrdersAsync(
             {
               storeId: ordersParams.get('storeId') ?? undefined,
               status: ordersParams.get('status') ?? undefined,
@@ -2743,15 +2685,79 @@ async function startServer() {
               cursor: ordersParams.get('cursor') ?? undefined,
             },
             normalizedQuery,
-          );
-          sendRawFastResponse(req, res, {
-            contentType: 'application/json; charset=utf-8',
-            body: cachedPage.body,
-            encoding: 'identity',
-            etag: cachedPage.etag,
-            cacheControl: 'no-cache',
-            isHead,
-          });
+            enc,
+          )
+            .then((payload) => {
+              if (res.writableEnded || res.destroyed) return;
+              sendRawFastResponse(req, res, {
+                contentType: 'application/json; charset=utf-8',
+                body: payload.body,
+                encoding: payload.encoding,
+                etag: payload.etag,
+                cacheControl: 'no-cache',
+                vary: 'Accept-Encoding',
+                isHead,
+              });
+            })
+            .catch(() => {
+              if (!res.writableEnded && !res.destroyed) {
+                res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+                res.end('{"error":"订单分页查询失败"}');
+              }
+            });
+          return true;
+        }
+      }
+
+      if (pathname === '/api/v1/members' && qIdx !== -1) {
+        const membersParams = new URLSearchParams(rawUrl.slice(qIdx + 1));
+        const isPaginated = ['limit', 'cursor', 'storeId', 'plan', 'q'].some((key) =>
+          membersParams.has(key),
+        );
+        if (isPaginated) {
+          const rawLimit = membersParams.get('limit');
+          const normalizedQuery = [
+            membersParams.get('storeId') ?? '',
+            membersParams.get('plan') ?? '',
+            membersParams.get('q') ?? '',
+            rawLimit ?? '',
+            membersParams.get('cursor') ?? '',
+          ].join('|');
+          const pageEtag = getPaginatedMembersEtag(normalizedQuery);
+          if (matchesIfNoneMatch(req.headers['if-none-match'], pageEtag)) {
+            sendNotModified304(res, pageEtag, 'no-cache', 'Accept-Encoding');
+            return true;
+          }
+          const enc = negotiateAcceptEncoding(req.headers['accept-encoding']);
+          void getSerializedPaginatedMembersAsync(
+            {
+              storeId: membersParams.get('storeId') ?? undefined,
+              plan: membersParams.get('plan') ?? undefined,
+              q: membersParams.get('q') ?? undefined,
+              limit: rawLimit === null ? undefined : Number(rawLimit),
+              cursor: membersParams.get('cursor') ?? undefined,
+            },
+            normalizedQuery,
+            enc,
+          )
+            .then((payload) => {
+              if (res.writableEnded || res.destroyed) return;
+              sendRawFastResponse(req, res, {
+                contentType: 'application/json; charset=utf-8',
+                body: payload.body,
+                encoding: payload.encoding,
+                etag: payload.etag,
+                cacheControl: 'no-cache',
+                vary: 'Accept-Encoding',
+                isHead,
+              });
+            })
+            .catch(() => {
+              if (!res.writableEnded && !res.destroyed) {
+                res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+                res.end('{"error":"会员分页查询失败"}');
+              }
+            });
           return true;
         }
       }

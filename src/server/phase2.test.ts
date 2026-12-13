@@ -10,22 +10,39 @@ import zlib from 'node:zlib';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createInitialSnapshot } from '../data/seedData.ts';
-import { applySnapshotDeltaPatch, computeOverviewMetrics } from '../lib/adminLogic.ts';
+import {
+  applySnapshotDeltaPatch,
+  computeOrderStatusDistribution,
+  computeOverviewMetrics,
+  projectIncrementalOverviewMetrics,
+} from '../lib/adminLogic.ts';
 import {
   getBootstrapInlineScript,
   getDb,
+  getDbIncrementalState,
+  getMemberById,
+  getMembersTotalCount,
+  getOrderById,
+  getOrdersTotalCount,
   getOverviewTimeBucketMs,
   getSerializedOverviewViewAsync,
+  getSerializedPaginatedOrdersAsync,
   getSerializedReadEndpointAsync,
   persistDb,
+  queryPaginatedMembers,
   queryPaginatedOrders,
   resetStoreRuntimeForTest,
+  rolloverBusinessDay,
+  upsertMemberAtomic,
+  upsertOrdersAtomic,
 } from './storeDb.ts';
 import type {
   AdminOrder,
   AdminSnapshot,
+  MemberRecord,
   OrderStatus,
   OverviewPrecomputedBundle,
+  PaginatedMembersResponse,
   PaginatedOrdersResponse,
   SseSnapshotEvent,
   ThinAdminBootstrap,
@@ -1031,5 +1048,289 @@ describe('Phase 2B — Mixed write+read RSS discipline at 2,000 orders (in-proce
     assert.ok(heapDeltaMB < 20, `Retained heap delta must be < 20 MB over 50 cycles, got ${heapDeltaMB.toFixed(2)} MB`);
     assert.ok(deltaMB < 48, `RSS delta must be < 48 MB over 50 cycles, got ${deltaMB.toFixed(2)} MB`);
     assert.equal(getDb().orders.length, 2000);
+  });
+});
+
+describe('Phase 3 — 100x Scale Parity: Hybrid Search, Keyset, Normalized Members, Checkpoints & StaticDemo Burst', () => {
+  it('matches SQLite LIKE 100% across 1-char, common/rare/zero 2-char CJK, 3+ char, and ID prefix + keyset & br compression', async () => {
+    const dataDir = registerTempDir(fs.mkdtempSync(path.join(os.tmpdir(), 'hsl-phase3-search-')));
+    await resetStoreRuntimeForTest({ dataDir, flushFirst: false });
+
+    const fixtureOrders = buildOrders2000((orders) => {
+      orders[12].guestName = '稀有鹅肝老饕';
+      orders[42].guestName = '宾客1999';
+      orders[77].items[0].name = '绝密菜品XYZ';
+      orders[120].items[0].name = '冷吃牛肉丝';
+      orders[121].items[0].name = '仔姜鲜椒牛肉';
+      orders[500].guestName = '鹅城贵宾';
+    });
+    const seed = { ...createInitialSnapshot(), orders: fixtureOrders, revision: 10 };
+    persistDb(seed, { fullReset: true });
+
+    const rawDb = new DatabaseSync(path.join(dataDir, 'heshiliu.db'));
+    try {
+      const queries = [
+        '牛',        // 1-char common
+        '鹅',        // 1-char rare
+        '牛肉',      // 2-char common CJK
+        '鹅肝',      // 2-char rare CJK
+        '龙虾',      // 2-char zero-match CJK
+        '宾客1999',  // 3+ char FTS5 trigram
+        '绝密菜品',  // 3+ char CJK FTS5 trigram
+        'HSL-261210-499', // Order ID prefix B-tree
+      ];
+      const likeStmt = rawDb.prepare(
+        "SELECT id FROM orders WHERE search_text LIKE ? ESCAPE '\\' ORDER BY seq DESC LIMIT 30",
+      );
+      for (const q of queries) {
+        const expectedIds = (likeStmt.all(`%${q.toLowerCase()}%`) as Array<{ id: string }>).map((r) => r.id);
+        const actual = queryPaginatedOrders({ q, limit: 30 });
+        assert.deepEqual(
+          actual.items.map((o) => o.id),
+          expectedIds,
+          `Hybrid search mismatch vs LIKE for q="${q}"`,
+        );
+      }
+
+      // Keyset cursor walk must be strictly disjoint and identical to offset walk
+      const p1 = queryPaginatedOrders({ limit: 30 });
+      assert.ok(p1.nextKeysetCursor?.startsWith('seq:'), 'page 1 must expose nextKeysetCursor');
+      const p2Keyset = queryPaginatedOrders({ limit: 30, cursor: p1.nextKeysetCursor! });
+      const p2Offset = queryPaginatedOrders({ limit: 30, cursor: '30' });
+      assert.deepEqual(
+        p2Keyset.items.map((o) => o.id),
+        p2Offset.items.map((o) => o.id),
+        'Keyset page 2 must match offset page 2 identically',
+      );
+      assert.ok(p2Keyset.nextCursor?.startsWith('seq:'), 'keyset request keeps keyset cursor format');
+
+      // Paginated orders async Brotli compression (>= 80% wire reduction)
+      const serId = await getSerializedPaginatedOrdersAsync({ limit: 30 }, '||||30|', 'identity');
+      const serBr = await getSerializedPaginatedOrdersAsync({ limit: 30 }, '||||30|', 'br');
+      assert.equal(serBr.encoding, 'br');
+      assert.ok(
+        serBr.body.byteLength < serId.body.byteLength * 0.2,
+        `Paginated orders br should cut >=80% bytes (${serId.body.byteLength} -> ${serBr.body.byteLength})`,
+      );
+    } finally {
+      rawDb.close();
+      await resetStoreRuntimeForTest({ flushFirst: false });
+    }
+  });
+
+  it('preserves exact integer-cent checkpoint parity across bounded restart, historical refund/cancel, and atomic day rollover', async () => {
+    const dataDir = registerTempDir(fs.mkdtempSync(path.join(os.tmpdir(), 'hsl-phase3-checkpoint-')));
+    await resetStoreRuntimeForTest({ dataDir, flushFirst: false });
+
+    const base = createInitialSnapshot();
+    const orders2200 = buildOrders2000();
+    // Push above FULL_MEMORY_ORDERS_THRESHOLD (2050) to exercise bounded working-set mode
+    for (let k = 0; k < 200; k++) {
+      orders2200.push({
+        ...orders2200[50 + (k % 10)],
+        id: `HSL-261210-HIST-${String(k).padStart(4, '0')}`,
+        status: '已完成',
+      });
+    }
+    persistDb({ ...base, orders: orders2200, revision: 50 }, { fullReset: true });
+
+    // Cold restart into bounded working-set mode (ordersTotalCount=2200 > 2050)
+    await resetStoreRuntimeForTest({ dataDir, flushFirst: false });
+    const loaded = getDb();
+    assert.equal(getOrdersTotalCount(), 2200);
+    assert.ok(loaded.orders.length <= 250, `Bounded working set must stay <= 250 orders, got ${loaded.orders.length}`);
+
+    // Mutate a historical order NOT in the 200-order RAM working set (refund -> 已取消)
+    const deepHistoricalId = 'HSL-261210-HIST-0150';
+    assert.ok(!loaded.orders.some((o) => o.id === deepHistoricalId), 'target order should be outside RAM window');
+    const fetched = getOrderById(deepHistoricalId);
+    assert.ok(fetched, 'getOrderById must find historical order via SQLite');
+    const refunded: AdminOrder = { ...fetched!, status: '已取消' };
+    upsertOrdersAtomic([refunded]);
+
+    const metricsBeforeRestart = projectIncrementalOverviewMetrics(getDbIncrementalState(), 'all');
+
+    // Restart again and compare checkpoint-hydrated metrics against fresh full SQLite recomputation
+    await resetStoreRuntimeForTest({ dataDir, flushFirst: false });
+    const metricsAfterRestart = projectIncrementalOverviewMetrics(getDbIncrementalState(), 'all');
+    assert.deepEqual(metricsAfterRestart, metricsBeforeRestart, 'Checkpoint metrics must survive restart with 0 drift');
+
+    const rawDb = new DatabaseSync(path.join(dataDir, 'heshiliu.db'));
+    try {
+      const allOrders = (rawDb.prepare('SELECT payload FROM orders ORDER BY seq DESC').all() as Array<{ payload: string }>)
+        .map((r) => JSON.parse(r.payload) as AdminOrder);
+      const allMembers = (rawDb.prepare('SELECT payload FROM members ORDER BY seq DESC').all() as Array<{ payload: string }>)
+        .map((r) => JSON.parse(r.payload) as MemberRecord);
+      const expected = computeOverviewMetrics(getDb().dishes, allOrders, allMembers, 'all');
+      assert.equal(metricsAfterRestart.totalRevenue, expected.totalRevenue, 'Revenue cents must match full scan');
+      assert.equal(metricsAfterRestart.validOrderCount, expected.validOrderCount);
+      assert.equal(metricsAfterRestart.pendingKitchenCount, expected.pendingKitchenCount);
+      const expectedDist = computeOrderStatusDistribution(allOrders, 'all');
+      assert.equal(expectedDist.totalCount, 2200);
+    } finally {
+      rawDb.close();
+    }
+
+    // Atomic day rollover: archives terminal orders, retains active kitchen orders, survives restart
+    const rollover = rolloverBusinessDay('2026-12-14');
+    assert.equal(rollover.activeRetainedCount, 10, '10 active kitchen orders must carry over');
+    assert.equal(rollover.archivedCount, 2190, '2190 terminal orders must archive to yesterdayOrders');
+    const metricsAfterRollover = projectIncrementalOverviewMetrics(getDbIncrementalState(), 'all');
+
+    await resetStoreRuntimeForTest({ dataDir, flushFirst: false });
+    assert.equal(getOrdersTotalCount(), 10);
+    assert.equal(getDb().yesterdayOrders?.length, 2190);
+    assert.deepEqual(
+      projectIncrementalOverviewMetrics(getDbIncrementalState(), 'all'),
+      metricsAfterRollover,
+      'Post-rollover checkpoint must match across restart',
+    );
+    await resetStoreRuntimeForTest({ flushFirst: false });
+  });
+
+  it('auto-migrates legacy collections(members) blob -> normalized members table & serves deferred/paginated br API', async () => {
+    const { tmpDir, tmpDist } = makeTmpServerEnv();
+    const seed = createInitialSnapshot();
+    const baseM = seed.members[0];
+    const extraMembers: MemberRecord[] = Array.from({ length: 65 }, (_, i) => ({
+      ...baseM,
+      id: `mem-mig-${String(i + 1).padStart(3, '0')}`,
+      name: i === 5 ? '张无忌VIP' : `盐商客${i + 1}`,
+      phone: `139${String(10000000 + i).slice(-8)}`,
+      cardNo: `HSL-M-${1000 + i}`,
+      homeStoreId: seed.stores[i % seed.stores.length].id,
+      activePlan: i % 2 === 0 ? baseM.activePlan : null,
+      balance: 300 + i * 10,
+      principalBalance: 250 + i * 10,
+      bonusBalance: 50,
+      points: 500 + i,
+    }));
+
+    // Create a legacy SQLite DB that stores members ONLY in collections(name='members')
+    const dataDir = path.join(tmpDir, '.data');
+    fs.mkdirSync(dataDir, { recursive: true });
+    const legacyDb = new DatabaseSync(path.join(dataDir, 'heshiliu.db'));
+    legacyDb.exec(`
+      CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE collections (name TEXT PRIMARY KEY, payload TEXT NOT NULL);
+      CREATE TABLE orders (seq INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, store_id TEXT, status TEXT, dining_type TEXT, payload TEXT NOT NULL, search_text TEXT NOT NULL);
+    `);
+    const insC = legacyDb.prepare('INSERT INTO collections(name, payload) VALUES (?, ?)');
+    insC.run('stores', JSON.stringify(seed.stores));
+    insC.run('dishes', JSON.stringify(seed.dishes));
+    insC.run('members', JSON.stringify(extraMembers));
+    insC.run('signageBoards', JSON.stringify(seed.signageBoards));
+    insC.run('collabTasks', JSON.stringify(seed.collabTasks));
+    insC.run('themeSpec', JSON.stringify(seed.themeSpec));
+    insC.run('staffDispatches', '[]');
+    insC.run('restockOrders', '[]');
+    insC.run('yesterdayOrders', JSON.stringify(seed.yesterdayOrders ?? []));
+    const insM = legacyDb.prepare('INSERT INTO meta(key, value) VALUES (?, ?)');
+    insM.run('initialized', '1');
+    insM.run('revision', '20');
+    insM.run('serverNow', '2026-12-13T04:00:00.000Z');
+    insM.run('orderSeqMax', '0');
+    legacyDb.close();
+
+    let srv: Awaited<ReturnType<typeof startIsolatedServer>> | null = null;
+    try {
+      srv = await startIsolatedServer(tmpDir, { HSL_DIST_DIR: tmpDist });
+
+      // Thin bootstrap defers members and keeps HTML small
+      const thinRes = await httpRequest(srv.port, '/api/v1/bootstrap?mode=thin');
+      const thin = JSON.parse(thinRes.body.toString('utf-8')) as ThinAdminBootstrap;
+      assert.equal(thin.membersDeferred, true);
+      assert.deepEqual(thin.members, []);
+      assert.equal(thin.membersTotalCount, 65);
+      assert.equal(thin.precomputedAll.overviewMetrics.memberCount, 65);
+
+      // Paginated members API with br compression + ETag 304 + summary parity
+      const page1Res = await httpRequest(srv.port, '/api/v1/members?limit=20', {
+        headers: { 'Accept-Encoding': 'br' },
+      });
+      assert.equal(page1Res.statusCode, 200);
+      assert.equal(page1Res.headers['content-encoding'], 'br');
+      const page1 = JSON.parse(zlib.brotliDecompressSync(page1Res.body).toString('utf-8')) as PaginatedMembersResponse;
+      assert.equal(page1.items.length, 20);
+      assert.equal(page1.totalCount, 65);
+      assert.equal(page1.hasMore, true);
+      assert.ok(page1.nextCursor?.startsWith('seq:'));
+      assert.equal(page1.summary.totalCount, 65);
+      assert.equal(page1.summary.activePlanCount, extraMembers.filter((m) => m.activePlan).length);
+
+      const page304 = await httpRequest(srv.port, '/api/v1/members?limit=20', {
+        headers: { 'If-None-Match': String(page1Res.headers.etag || '') },
+      });
+      assert.equal(page304.statusCode, 304);
+
+      // Search & plan filter
+      const searchRes = await httpRequest(srv.port, `/api/v1/members?q=${encodeURIComponent('张无忌')}&limit=20`);
+      const searchPage = JSON.parse(searchRes.body.toString('utf-8')) as PaginatedMembersResponse;
+      assert.equal(searchPage.items.length, 1);
+      assert.equal(searchPage.items[0].id, 'mem-mig-006');
+
+      // Row-level mutation updates summary & persists cleanly
+      const ptsRes = await httpRequest(srv.port, '/api/v1/members/mem-mig-006/points', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ delta: 200, reason: 'Phase3校验' }),
+      });
+      assert.equal(ptsRes.statusCode, 200);
+
+      // Verify legacy collections('members') blob was cleaned up & normalized table populated
+      const checkDb = new DatabaseSync(path.join(dataDir, 'heshiliu.db'));
+      try {
+        const legacyBlob = checkDb.prepare("SELECT 1 FROM collections WHERE name = 'members'").get();
+        assert.equal(legacyBlob, undefined, 'Legacy members blob must be removed after migration');
+        const normCount = Number((checkDb.prepare('SELECT COUNT(*) AS c FROM members').get() as { c: number }).c);
+        assert.equal(normCount, 65);
+      } finally {
+        checkDb.close();
+      }
+    } finally {
+      if (srv) await srv.stop();
+    }
+  });
+
+  it('defers staticDemoApi JSON.stringify to the debounce timer (1x stringify per 10-mutation burst)', async () => {
+    // Provide minimal localStorage stub in Node test environment
+    const origWindow = (globalThis as Record<string, unknown>).window;
+    const storageMap = new Map<string, string>();
+    (globalThis as Record<string, unknown>).window = {
+      localStorage: {
+        getItem: (k: string) => storageMap.get(k) ?? null,
+        setItem: (k: string, v: string) => { storageMap.set(k, v); },
+        removeItem: (k: string) => { storageMap.delete(k); },
+      },
+    };
+    const origStringify = JSON.stringify;
+    let stringifyCalls = 0;
+    try {
+      const demoMod = await import('../lib/staticDemoApi.ts');
+      await demoMod.resetStaticDemoDb();
+      // Wait for initial seed persist to flush before counting burst mutations
+      await new Promise((r) => setTimeout(r, 320));
+      const snap = await demoMod.staticDemoApi.bootstrap();
+      const targetMemberId = snap.members[0].id;
+
+      JSON.stringify = ((...args: Parameters<typeof JSON.stringify>) => {
+        stringifyCalls += 1;
+        return origStringify(...args);
+      }) as typeof JSON.stringify;
+
+      for (let i = 0; i < 10; i++) {
+        await demoMod.staticDemoApi.adjustMemberPoints(targetMemberId, 10, `burst-${i}`);
+      }
+      assert.equal(stringifyCalls, 0, 'JSON.stringify must NOT run synchronously during burst before debounce fires');
+      await new Promise((r) => setTimeout(r, 350));
+      assert.equal(stringifyCalls, 1, `10-mutation burst must call JSON.stringify exactly once, got ${stringifyCalls}`);
+    } finally {
+      JSON.stringify = origStringify;
+      if (origWindow === undefined) {
+        delete (globalThis as Record<string, unknown>).window;
+      } else {
+        (globalThis as Record<string, unknown>).window = origWindow;
+      }
+    }
   });
 });

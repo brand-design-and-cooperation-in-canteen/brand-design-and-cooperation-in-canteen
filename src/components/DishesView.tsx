@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { CATEGORY_LABELS } from '../lib/adminLogic';
 import { resolveAssetUrl } from '../lib/assetUrl';
+import { useVirtualList } from '../hooks/useVirtualList';
 import type {
   AdminDish,
   AdminOrder,
@@ -208,11 +209,6 @@ export const DishesView: React.FC<DishesViewProps> = React.memo(({
   const [batchError, setBatchError] = useState('');
   const [confirmSoldOutAll, setConfirmSoldOutAll] = useState(false);
   const [undoStates, setUndoStates] = useState<{ id: string; available: boolean }[] | null>(null);
-  const [visibleLimit, setVisibleLimit] = useState(16);
-
-  useEffect(() => {
-    setVisibleLimit(16);
-  }, [storeFilter, categoryFilter, stockFilter, deferredQuery]);
 
   useEffect(() => {
     const onEsc = () => {
@@ -270,6 +266,22 @@ export const DishesView: React.FC<DishesViewProps> = React.memo(({
 
   const selectedDish =
     filteredDishes.find((d) => d.id === selectedDishId) ?? filteredDishes[0] ?? null;
+
+  const {
+    containerRef: dishesScrollRef,
+    range: dishesVirtualRange,
+    onScroll: handleDishesScroll,
+  } = useVirtualList({
+    itemCount: filteredDishes.length,
+    estimateSize: 108,
+    overscan: 4,
+    bypassThreshold: 24,
+  });
+
+  const visibleDishes = useMemo(
+    () => filteredDishes.slice(dishesVirtualRange.startIndex, dishesVirtualRange.endIndex),
+    [filteredDishes, dishesVirtualRange.startIndex, dishesVirtualRange.endIndex],
+  );
 
   const checkedSet = useMemo(() => new Set(checkedIds), [checkedIds]);
   const visibleIds = useMemo(() => filteredDishes.map((d) => d.id), [filteredDishes]);
@@ -598,7 +610,11 @@ export const DishesView: React.FC<DishesViewProps> = React.memo(({
             </div>
           </aside>
 
-          <div className="flex-1 min-w-0 overflow-y-auto p-3.5 md:p-4">
+          <div
+            ref={dishesScrollRef}
+            onScroll={handleDishesScroll}
+            className="flex-1 min-w-0 overflow-y-auto p-3.5 md:p-4"
+          >
             <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 mb-3 border-b border-xuan-border">
               <div className="flex items-center gap-3">
                 <label className="inline-flex items-center gap-1.5 text-xs font-serif-sc font-semibold text-ink-soft cursor-pointer select-none">
@@ -761,7 +777,11 @@ export const DishesView: React.FC<DishesViewProps> = React.memo(({
                   </defs>
                 </svg>
 
-                {filteredDishes.slice(0, visibleLimit).map((dish, idx) => {
+                {dishesVirtualRange.isVirtualized && dishesVirtualRange.paddingTop > 0 && (
+                  <div aria-hidden="true" style={{ height: dishesVirtualRange.paddingTop }} />
+                )}
+                {visibleDishes.map((dish, localIdx) => {
+                  const idx = dishesVirtualRange.startIndex + localIdx;
                   const isSelected = selectedDish?.id === dish.id;
                   const isChecked = checkedSet.has(dish.id);
                   const trend = salesTrends[dish.id] ?? {
@@ -923,14 +943,8 @@ export const DishesView: React.FC<DishesViewProps> = React.memo(({
                     </div>
                   );
                 })}
-                {filteredDishes.length > visibleLimit && (
-                  <button
-                    type="button"
-                    onClick={() => setVisibleLimit((n) => n + 20)}
-                    className="w-full py-2.5 text-xs font-serif-sc font-bold text-ink-variant hover:text-ink bg-xuan-paper border border-xuan-hairline rounded-[10px] transition-colors"
-                  >
-                    加载更多菜品（剩余 {filteredDishes.length - visibleLimit} 道）
-                  </button>
+                {dishesVirtualRange.isVirtualized && dishesVirtualRange.paddingBottom > 0 && (
+                  <div aria-hidden="true" style={{ height: dishesVirtualRange.paddingBottom }} />
                 )}
               </div>
             )}

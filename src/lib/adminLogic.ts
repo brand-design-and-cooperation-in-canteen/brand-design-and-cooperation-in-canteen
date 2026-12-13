@@ -17,6 +17,7 @@ import type {
   ForecastUncertaintyLevel,
   HourlyEfficiencyBucket,
   LongCycleBaselineMode,
+  MemberDirectorySummary,
   MemberRecord,
   OrderItem,
   OrderStatus,
@@ -833,6 +834,47 @@ export function batchUrgeCookingOrders(
 
   return {
     orders: updatedOrders.length > 0 ? nextOrders : orders,
+    updatedOrders,
+    urgedCount: updatedOrders.length,
+    urgedStoreCount: urgedStores.size,
+    totalUrgedDishes,
+    urgedAt,
+  };
+}
+
+/**
+ * O(activeCooking) batch-urge using IncrementalAnalyticsState.activeCookingById
+ * instead of scanning and copying all N historical orders.
+ */
+export function batchUrgeCookingOrdersFromState(
+  state: IncrementalAnalyticsState,
+  storeFilter: StoreId | 'all' = 'all',
+  urgedAt = '2026-12-08 19:00',
+): Omit<BatchUrgeOrdersResult, 'orders'> {
+  const updatedOrders: AdminOrder[] = [];
+  const urgedStores = new Set<StoreId>();
+  let totalUrgedDishes = 0;
+
+  for (const order of state.activeCookingById.values()) {
+    if (order.status !== '炒制中') continue;
+    if (storeFilter !== 'all' && order.storeId !== storeFilter) continue;
+
+    let dishQty = 0;
+    for (let i = 0; i < order.items.length; i++) {
+      const q = order.items[i].qty;
+      dishQty += q > 1 ? q : 1;
+    }
+    totalUrgedDishes += dishQty;
+    urgedStores.add(order.storeId);
+
+    updatedOrders.push({
+      ...order,
+      urgeCount: (order.urgeCount ?? 0) + 1,
+      lastUrgedAt: urgedAt,
+    });
+  }
+
+  return {
     updatedOrders,
     urgedCount: updatedOrders.length,
     urgedStoreCount: urgedStores.size,
@@ -2274,6 +2316,10 @@ export interface StoreOrderRollup {
   waitPickupCount: number; // 待取餐
   finishedCount: number; // 已完成
   cancelledCount: number; // 已取消
+  dineInCount: number; // all statuses with diningType === '堂食'
+  pickupCount: number; // all statuses with diningType === '自提'
+  dineInByStatus: Record<OrderStatus, number>;
+  pickupByStatus: Record<OrderStatus, number>;
   activeCount: number; // 待接单 + 炒制中
   completedCount: number; // 待取餐 + 已完成
   portionCount: number;
@@ -2302,7 +2348,12 @@ export interface StoreOrderRollup {
 export interface MemberCatalogSummary {
   count: number;
   totalBalanceCents: number;
+  totalPrincipalCents: number;
+  totalBonusCents: number;
+  totalPoints: number;
   activeSaltPassCount: number;
+  highTierCount: number;
+  unusedCouponCount: number;
 }
 
 interface ProjectionCacheEntry {
@@ -2371,6 +2422,10 @@ function createEmptyStoreOrderRollup(): StoreOrderRollup {
     waitPickupCount: 0,
     finishedCount: 0,
     cancelledCount: 0,
+    dineInCount: 0,
+    pickupCount: 0,
+    dineInByStatus: { 待接单: 0, 炒制中: 0, 待取餐: 0, 已完成: 0, 已取消: 0 },
+    pickupByStatus: { 待接单: 0, 炒制中: 0, 待取餐: 0, 已完成: 0, 已取消: 0 },
     activeCount: 0,
     completedCount: 0,
     portionCount: 0,
@@ -2403,6 +2458,21 @@ function adjustMapCounter(map: Map<string, number>, key: string, delta: number):
     map.delete(key);
   } else {
     map.set(key, next);
+  }
+}
+
+function adjustDiningTypeCounters(
+  rollup: StoreOrderRollup,
+  o: AdminOrder,
+  sign: 1 | -1,
+): void {
+  const st = o.status;
+  if (o.diningType === '自提') {
+    rollup.pickupCount += sign;
+    rollup.pickupByStatus[st] = (rollup.pickupByStatus[st] ?? 0) + sign;
+  } else {
+    rollup.dineInCount += sign;
+    rollup.dineInByStatus[st] = (rollup.dineInByStatus[st] ?? 0) + sign;
   }
 }
 
@@ -2588,8 +2658,15 @@ function clearOrderActiveIndices(state: IncrementalAnalyticsState, order: AdminO
   }
 }
 
-function addOrderToIncrementalState(state: IncrementalAnalyticsState, o: AdminOrder): void {
-  state.todayOrdersById.set(o.id, o);
+function addOrderToIncrementalState(
+  state: IncrementalAnalyticsState,
+  o: AdminOrder,
+  keepTerminalInMap = true,
+): void {
+  const isActive = o.status === '待接单' || o.status === '炒制中' || o.status === '待取餐';
+  if (keepTerminalInMap || isActive) {
+    state.todayOrdersById.set(o.id, o);
+  }
   setOrderActiveIndices(state, o);
 
   let rollup = state.todayRollupByStore.get(o.storeId);
@@ -2597,6 +2674,8 @@ function addOrderToIncrementalState(state: IncrementalAnalyticsState, o: AdminOr
     rollup = createEmptyStoreOrderRollup();
     state.todayRollupByStore.set(o.storeId, rollup);
   }
+
+  adjustDiningTypeCounters(rollup, o, 1);
 
   const meta = getParsedOrderMeta(o);
   if (meta.isCancelled) {
@@ -2610,7 +2689,9 @@ function addOrderToIncrementalState(state: IncrementalAnalyticsState, o: AdminOr
     state.dishById,
     state.dishByStoreAndName,
   );
-  state.orderBasePrepMinutesById.set(o.id, basePrepMinutes);
+  if (keepTerminalInMap || isActive) {
+    state.orderBasePrepMinutesById.set(o.id, basePrepMinutes);
+  }
   accumulateNonCancelledOrderIntoRollup(rollup, o, meta, basePrepMinutes, 1);
   applyOrderDishSalesContribution(state, o, meta, 1);
 }
@@ -2618,8 +2699,9 @@ function addOrderToIncrementalState(state: IncrementalAnalyticsState, o: AdminOr
 function removeOrderFromIncrementalState(
   state: IncrementalAnalyticsState,
   orderId: string,
+  prevOrderHint?: AdminOrder,
 ): boolean {
-  const prevOrder = state.todayOrdersById.get(orderId);
+  const prevOrder = state.todayOrdersById.get(orderId) ?? prevOrderHint;
   if (!prevOrder) return false;
 
   state.todayOrdersById.delete(orderId);
@@ -2637,6 +2719,7 @@ function removeOrderFromIncrementalState(
   state.orderBasePrepMinutesById.delete(orderId);
 
   if (prevRollup) {
+    adjustDiningTypeCounters(prevRollup, prevOrder, -1);
     if (prevMeta.isCancelled) {
       prevRollup.cancelledCount = Math.max(0, prevRollup.cancelledCount - 1);
     } else {
@@ -2645,6 +2728,74 @@ function removeOrderFromIncrementalState(
     }
   }
   return true;
+}
+
+function countUnusedCoupons(member: MemberRecord): number {
+  let count = 0;
+  const coupons = member.coupons;
+  for (let i = 0; i < coupons.length; i++) {
+    if (!coupons[i].used) count += 1;
+  }
+  return count;
+}
+
+function createEmptyMemberCatalogSummary(): MemberCatalogSummary {
+  return {
+    count: 0,
+    totalBalanceCents: 0,
+    totalPrincipalCents: 0,
+    totalBonusCents: 0,
+    totalPoints: 0,
+    activeSaltPassCount: 0,
+    highTierCount: 0,
+    unusedCouponCount: 0,
+  };
+}
+
+function adjustMemberSummaryBucket(
+  bucket: MemberCatalogSummary,
+  m: MemberRecord,
+  sign: 1 | -1,
+): void {
+  bucket.count = Math.max(0, bucket.count + sign);
+  bucket.totalBalanceCents += sign * toCents(m.balance);
+  bucket.totalPrincipalCents += sign * toCents(m.principalBalance);
+  bucket.totalBonusCents += sign * toCents(m.bonusBalance);
+  bucket.totalPoints += sign * (Number.isFinite(m.points) ? m.points : 0);
+  if (m.activePlan !== null) {
+    bucket.activeSaltPassCount = Math.max(0, bucket.activeSaltPassCount + sign);
+  }
+  if (computeMemberTier(m.growth).level >= 3) {
+    bucket.highTierCount = Math.max(0, bucket.highTierCount + sign);
+  }
+  const unused = countUnusedCoupons(m);
+  if (unused > 0) {
+    bucket.unusedCouponCount = Math.max(0, bucket.unusedCouponCount + sign * unused);
+  }
+}
+
+export function accumulateOrderIntoIncrementalState(
+  state: IncrementalAnalyticsState,
+  o: AdminOrder,
+  keepTerminalInMap = false,
+): void {
+  addOrderToIncrementalState(state, o, keepTerminalInMap);
+}
+
+export function accumulateMemberIntoIncrementalState(
+  state: IncrementalAnalyticsState,
+  m: MemberRecord,
+  keepInMap = false,
+): void {
+  if (keepInMap) {
+    state.memberById.set(m.id, m);
+  }
+  let bucket = state.memberSummaryByStore.get(m.homeStoreId);
+  if (!bucket) {
+    bucket = createEmptyMemberCatalogSummary();
+    state.memberSummaryByStore.set(m.homeStoreId, bucket);
+  }
+  adjustMemberSummaryBucket(bucket, m, 1);
 }
 
 export function createIncrementalAnalyticsState(
@@ -2704,16 +2855,7 @@ export function createIncrementalAnalyticsState(
 
   const members = snapshot.members ?? [];
   for (let i = 0; i < members.length; i++) {
-    const m = members[i];
-    state.memberById.set(m.id, m);
-    let bucket = state.memberSummaryByStore.get(m.homeStoreId);
-    if (!bucket) {
-      bucket = { count: 0, totalBalanceCents: 0, activeSaltPassCount: 0 };
-      state.memberSummaryByStore.set(m.homeStoreId, bucket);
-    }
-    bucket.count += 1;
-    bucket.totalBalanceCents += toCents(m.balance);
-    if (m.activePlan !== null) bucket.activeSaltPassCount += 1;
+    accumulateMemberIntoIncrementalState(state, members[i], true);
   }
 
   return state;
@@ -2785,10 +2927,20 @@ function upsertDishInIncrementalState(
  * - Short-circuits analyticsEpoch & trafficEpoch for non-analytical mutations (urgeCount, note).
  * - Preserves trafficEpoch across pure non-cancelled WIP status transitions.
  */
+export interface IncrementalDeltaHints {
+  prevOrderById?: Map<string, AdminOrder>;
+  prevMember?: MemberRecord | null;
+  keepTerminalOrdersInMap?: boolean;
+  keepMembersInMap?: boolean;
+}
+
 export function applyDeltaToIncrementalAnalytics(
   state: IncrementalAnalyticsState,
   patch: SnapshotDeltaPatch,
+  hints?: IncrementalDeltaHints,
 ): void {
+  const keepTerminalInMap = hints?.keepTerminalOrdersInMap ?? true;
+  const keepMembersInMap = hints?.keepMembersInMap ?? true;
   let analyticsChanged = false;
   let trafficChanged = false;
 
@@ -2849,10 +3001,18 @@ export function applyDeltaToIncrementalAnalytics(
   }
 
   const upsertOrderInIncrementalState = (nextOrder: AdminOrder) => {
-    const prevOrder = state.todayOrdersById.get(nextOrder.id);
+    const prevOrder =
+      state.todayOrdersById.get(nextOrder.id) ?? hints?.prevOrderById?.get(nextOrder.id);
+    const isNextActive =
+      nextOrder.status === '待接单' || nextOrder.status === '炒制中' || nextOrder.status === '待取餐';
     if (prevOrder && hasSameOrderWipSignature(prevOrder, nextOrder)) {
       // Non-analytical metadata change (urgeCount, lastUrgedAt, note, acceptedAtIso)
-      state.todayOrdersById.set(nextOrder.id, nextOrder);
+      if (keepTerminalInMap || isNextActive) {
+        state.todayOrdersById.set(nextOrder.id, nextOrder);
+      } else {
+        state.todayOrdersById.delete(nextOrder.id);
+        state.orderBasePrepMinutesById.delete(nextOrder.id);
+      }
       setOrderActiveIndices(state, nextOrder);
       return;
     }
@@ -2862,18 +3022,25 @@ export function applyDeltaToIncrementalAnalytics(
       if (rollup) {
         const prevMeta = getParsedOrderMeta(prevOrder);
         const nextMeta = getParsedOrderMeta(nextOrder);
+        adjustDiningTypeCounters(rollup, prevOrder, -1);
+        adjustDiningTypeCounters(rollup, nextOrder, 1);
         accumulateOrderWipOnlyIntoRollup(rollup, prevOrder, prevMeta, -1);
         accumulateOrderWipOnlyIntoRollup(rollup, nextOrder, nextMeta, 1);
       }
-      state.todayOrdersById.set(nextOrder.id, nextOrder);
+      if (keepTerminalInMap || isNextActive) {
+        state.todayOrdersById.set(nextOrder.id, nextOrder);
+      } else {
+        state.todayOrdersById.delete(nextOrder.id);
+        state.orderBasePrepMinutesById.delete(nextOrder.id);
+      }
       setOrderActiveIndices(state, nextOrder);
       analyticsChanged = true;
       return;
     }
     if (prevOrder) {
-      removeOrderFromIncrementalState(state, prevOrder.id);
+      removeOrderFromIncrementalState(state, prevOrder.id, prevOrder);
     }
-    addOrderToIncrementalState(state, nextOrder);
+    addOrderToIncrementalState(state, nextOrder, keepTerminalInMap);
     analyticsChanged = true;
     trafficChanged = true;
   };
@@ -2888,7 +3055,8 @@ export function applyDeltaToIncrementalAnalytics(
   }
   if (patch.evictedOrderIds && patch.evictedOrderIds.length > 0) {
     for (let i = 0; i < patch.evictedOrderIds.length; i++) {
-      if (removeOrderFromIncrementalState(state, patch.evictedOrderIds[i])) {
+      const evId = patch.evictedOrderIds[i];
+      if (removeOrderFromIncrementalState(state, evId, hints?.prevOrderById?.get(evId))) {
         analyticsChanged = true;
         trafficChanged = true;
       }
@@ -2897,38 +3065,49 @@ export function applyDeltaToIncrementalAnalytics(
 
   if (patch.memberUpsert) {
     const nextMember = patch.memberUpsert;
-    const prevMember = state.memberById.get(nextMember.id);
+    const prevMember =
+      state.memberById.get(nextMember.id) ??
+      (hints?.prevMember?.id === nextMember.id ? hints.prevMember : undefined);
     const nextCents = toCents(nextMember.balance);
     const prevCents = prevMember ? toCents(prevMember.balance) : 0;
+    const nextPrincipalCents = toCents(nextMember.principalBalance);
+    const prevPrincipalCents = prevMember ? toCents(prevMember.principalBalance) : 0;
+    const nextBonusCents = toCents(nextMember.bonusBalance);
+    const prevBonusCents = prevMember ? toCents(prevMember.bonusBalance) : 0;
+    const nextUnused = countUnusedCoupons(nextMember);
+    const prevUnused = prevMember ? countUnusedCoupons(prevMember) : 0;
+    const nextHighTier = computeMemberTier(nextMember.growth).level >= 3;
+    const prevHighTier = prevMember ? computeMemberTier(prevMember.growth).level >= 3 : false;
     if (
       prevMember &&
       prevMember.homeStoreId === nextMember.homeStoreId &&
       prevCents === nextCents &&
-      (prevMember.activePlan !== null) === (nextMember.activePlan !== null)
+      prevPrincipalCents === nextPrincipalCents &&
+      prevBonusCents === nextBonusCents &&
+      prevMember.points === nextMember.points &&
+      (prevMember.activePlan !== null) === (nextMember.activePlan !== null) &&
+      prevHighTier === nextHighTier &&
+      prevUnused === nextUnused
     ) {
-      state.memberById.set(nextMember.id, nextMember);
+      if (keepMembersInMap) {
+        state.memberById.set(nextMember.id, nextMember);
+      }
     } else {
       if (prevMember) {
         const prevBucket = state.memberSummaryByStore.get(prevMember.homeStoreId);
         if (prevBucket) {
-          prevBucket.count = Math.max(0, prevBucket.count - 1);
-          prevBucket.totalBalanceCents -= prevCents;
-          if (prevMember.activePlan !== null) {
-            prevBucket.activeSaltPassCount = Math.max(0, prevBucket.activeSaltPassCount - 1);
-          }
+          adjustMemberSummaryBucket(prevBucket, prevMember, -1);
         }
       }
-      state.memberById.set(nextMember.id, nextMember);
+      if (keepMembersInMap) {
+        state.memberById.set(nextMember.id, nextMember);
+      }
       let nextBucket = state.memberSummaryByStore.get(nextMember.homeStoreId);
       if (!nextBucket) {
-        nextBucket = { count: 0, totalBalanceCents: 0, activeSaltPassCount: 0 };
+        nextBucket = createEmptyMemberCatalogSummary();
         state.memberSummaryByStore.set(nextMember.homeStoreId, nextBucket);
       }
-      nextBucket.count += 1;
-      nextBucket.totalBalanceCents += nextCents;
-      if (nextMember.activePlan !== null) {
-        nextBucket.activeSaltPassCount += 1;
-      }
+      adjustMemberSummaryBucket(nextBucket, nextMember, 1);
       analyticsChanged = true;
     }
   }
@@ -3205,6 +3384,368 @@ export function projectIncrementalOrderStatusDistribution(
       };
     },
   );
+}
+
+/**
+ * O(1) exact order count for any combination of (storeFilter, statusParam, diningType)
+ * without running a SQLite SELECT COUNT(*) table/index scan.
+ */
+export function projectIncrementalOrdersCount(
+  state: IncrementalAnalyticsState,
+  storeFilter: StoreId | 'all' = 'all',
+  statusParam?: string,
+  diningType?: '堂食' | '自提',
+): number {
+  let total = 0;
+  const countFromRollup = (r: StoreOrderRollup): number => {
+    if (diningType === '堂食' || diningType === '自提') {
+      const byStatus = diningType === '自提' ? r.pickupByStatus : r.dineInByStatus;
+      if (!statusParam || statusParam === 'all') {
+        return diningType === '自提' ? r.pickupCount : r.dineInCount;
+      }
+      if (statusParam === 'active') {
+        return (byStatus['待接单'] ?? 0) + (byStatus['炒制中'] ?? 0) + (byStatus['待取餐'] ?? 0);
+      }
+      return byStatus[statusParam as OrderStatus] ?? 0;
+    }
+    if (!statusParam || statusParam === 'all') {
+      return r.pendingAcceptCount + r.cookingCount + r.waitPickupCount + r.finishedCount + r.cancelledCount;
+    }
+    if (statusParam === 'active') {
+      return r.pendingAcceptCount + r.cookingCount + r.waitPickupCount;
+    }
+    switch (statusParam) {
+      case '待接单': return r.pendingAcceptCount;
+      case '炒制中': return r.cookingCount;
+      case '待取餐': return r.waitPickupCount;
+      case '已完成': return r.finishedCount;
+      case '已取消': return r.cancelledCount;
+      default: return r.pendingAcceptCount + r.cookingCount + r.waitPickupCount + r.finishedCount + r.cancelledCount;
+    }
+  };
+
+  if (storeFilter === 'all') {
+    for (const rollup of state.todayRollupByStore.values()) {
+      total += countFromRollup(rollup);
+    }
+  } else {
+    const rollup = state.todayRollupByStore.get(storeFilter);
+    if (rollup) total = countFromRollup(rollup);
+  }
+  return total;
+}
+
+/**
+ * O(1) fleet-wide or store-scoped member directory KPI summary for MembersView.
+ */
+export function projectIncrementalMemberSummary(
+  state: IncrementalAnalyticsState,
+  storeFilter: StoreId | 'all' = 'all',
+): MemberDirectorySummary {
+  return getOrComputeStateProjection(
+    state,
+    `memberSummary:${storeFilter}`,
+    state.analyticsEpoch,
+    undefined,
+    undefined,
+    () => {
+      let totalCount = 0;
+      let totalBalanceCents = 0;
+      let totalPrincipalCents = 0;
+      let totalBonusCents = 0;
+      let totalPoints = 0;
+      let activePlanCount = 0;
+      let highTierCount = 0;
+      let unusedCouponCount = 0;
+
+      const add = (b: MemberCatalogSummary) => {
+        totalCount += b.count;
+        totalBalanceCents += b.totalBalanceCents;
+        totalPrincipalCents += b.totalPrincipalCents;
+        totalBonusCents += b.totalBonusCents;
+        totalPoints += b.totalPoints;
+        activePlanCount += b.activeSaltPassCount;
+        highTierCount += b.highTierCount;
+        unusedCouponCount += b.unusedCouponCount;
+      };
+
+      if (storeFilter === 'all') {
+        for (const b of state.memberSummaryByStore.values()) add(b);
+      } else {
+        const b = state.memberSummaryByStore.get(storeFilter);
+        if (b) add(b);
+      }
+
+      const planRatePct = totalCount > 0 ? Math.round((activePlanCount / totalCount) * 100) : 0;
+      const highTierPct = totalCount > 0 ? Math.round((highTierCount / totalCount) * 100) : 0;
+
+      return {
+        totalCount,
+        totalBalance: fromCents(totalBalanceCents),
+        totalPrincipal: fromCents(totalPrincipalCents),
+        totalBonus: fromCents(totalBonusCents),
+        totalPoints,
+        activePlanCount,
+        nonePlanCount: Math.max(0, totalCount - activePlanCount),
+        highTierCount,
+        unusedCouponCount,
+        planRatePct,
+        highTierPct,
+      };
+    },
+  );
+}
+
+// ============================================================================
+// Atomic SQLite Checkpoint Serialization / Hydration for O(1) Cold Boot
+// ============================================================================
+
+export const ANALYTICS_CHECKPOINT_VERSION = 1;
+
+interface SerializedStoreOrderRollup {
+  orderCount: number;
+  pendingAcceptCount: number;
+  cookingCount: number;
+  waitPickupCount: number;
+  finishedCount: number;
+  cancelledCount: number;
+  dineInCount: number;
+  pickupCount: number;
+  dineInByStatus: Record<OrderStatus, number>;
+  pickupByStatus: Record<OrderStatus, number>;
+  activeCount: number;
+  completedCount: number;
+  portionCount: number;
+  activePortionCount: number;
+  pendingDishQty: number;
+  cookingDishQty: number;
+  readyDishQty: number;
+  wipUnitsX100: number;
+  revenueCents: number;
+  hasObservedHour: boolean;
+  maxObservedHour: number;
+  buckets8Portions: number[];
+  buckets8Orders: number[];
+  buckets8RevenueCents: number[];
+  hours12Portions: number[];
+  hours12Orders: number[];
+  hours24OrderCount: number[];
+  hours24ActiveCount: number[];
+  hours24RawPortions: number[];
+  hours24BasePrepMins: number[];
+  dishQtyByKey: Array<[string, number]>;
+  dishQtyByName: Array<[string, number]>;
+  dishQtyByHourAndName: Array<[number, Array<[string, number]>]>;
+}
+
+export interface SerializedOrdersAnalyticsCheckpoint {
+  v: number;
+  revision: number;
+  ordersCount: number;
+  businessDay: string;
+  todayRollupByStore: Array<[StoreId, SerializedStoreOrderRollup]>;
+  dishSalesById: Array<[string, number[]]>;
+  dishCrossStoreTotalByName: Array<[string, number]>;
+}
+
+export interface SerializedMembersAnalyticsCheckpoint {
+  v: number;
+  revision: number;
+  membersCount: number;
+  memberSummaryByStore: Array<[StoreId, MemberCatalogSummary]>;
+}
+
+function serializeStoreOrderRollup(r: StoreOrderRollup): SerializedStoreOrderRollup {
+  const byHour: Array<[number, Array<[string, number]>]> = [];
+  for (const [h, m] of r.dishQtyByHourAndName.entries()) {
+    byHour.push([h, Array.from(m.entries())]);
+  }
+  return {
+    orderCount: r.orderCount,
+    pendingAcceptCount: r.pendingAcceptCount,
+    cookingCount: r.cookingCount,
+    waitPickupCount: r.waitPickupCount,
+    finishedCount: r.finishedCount,
+    cancelledCount: r.cancelledCount,
+    dineInCount: r.dineInCount,
+    pickupCount: r.pickupCount,
+    dineInByStatus: { ...r.dineInByStatus },
+    pickupByStatus: { ...r.pickupByStatus },
+    activeCount: r.activeCount,
+    completedCount: r.completedCount,
+    portionCount: r.portionCount,
+    activePortionCount: r.activePortionCount,
+    pendingDishQty: r.pendingDishQty,
+    cookingDishQty: r.cookingDishQty,
+    readyDishQty: r.readyDishQty,
+    wipUnitsX100: r.wipUnitsX100,
+    revenueCents: r.revenueCents,
+    hasObservedHour: r.hasObservedHour,
+    maxObservedHour: r.maxObservedHour,
+    buckets8Portions: r.buckets8Portions.slice(),
+    buckets8Orders: r.buckets8Orders.slice(),
+    buckets8RevenueCents: r.buckets8RevenueCents.slice(),
+    hours12Portions: r.hours12Portions.slice(),
+    hours12Orders: r.hours12Orders.slice(),
+    hours24OrderCount: r.hours24OrderCount.slice(),
+    hours24ActiveCount: r.hours24ActiveCount.slice(),
+    hours24RawPortions: r.hours24RawPortions.slice(),
+    hours24BasePrepMins: r.hours24BasePrepMins.slice(),
+    dishQtyByKey: Array.from(r.dishQtyByKey.entries()),
+    dishQtyByName: Array.from(r.dishQtyByName.entries()),
+    dishQtyByHourAndName: byHour,
+  };
+}
+
+function deserializeStoreOrderRollup(s: SerializedStoreOrderRollup): StoreOrderRollup {
+  const byHour = new Map<number, Map<string, number>>();
+  for (let i = 0; i < s.dishQtyByHourAndName.length; i++) {
+    const [h, entries] = s.dishQtyByHourAndName[i];
+    byHour.set(h, new Map(entries));
+  }
+  return {
+    orderCount: s.orderCount,
+    pendingAcceptCount: s.pendingAcceptCount,
+    cookingCount: s.cookingCount,
+    waitPickupCount: s.waitPickupCount,
+    finishedCount: s.finishedCount,
+    cancelledCount: s.cancelledCount,
+    dineInCount: s.dineInCount,
+    pickupCount: s.pickupCount,
+    dineInByStatus: {
+      待接单: s.dineInByStatus?.待接单 ?? 0,
+      炒制中: s.dineInByStatus?.炒制中 ?? 0,
+      待取餐: s.dineInByStatus?.待取餐 ?? 0,
+      已完成: s.dineInByStatus?.已完成 ?? 0,
+      已取消: s.dineInByStatus?.已取消 ?? 0,
+    },
+    pickupByStatus: {
+      待接单: s.pickupByStatus?.待接单 ?? 0,
+      炒制中: s.pickupByStatus?.炒制中 ?? 0,
+      待取餐: s.pickupByStatus?.待取餐 ?? 0,
+      已完成: s.pickupByStatus?.已完成 ?? 0,
+      已取消: s.pickupByStatus?.已取消 ?? 0,
+    },
+    activeCount: s.activeCount,
+    completedCount: s.completedCount,
+    portionCount: s.portionCount,
+    activePortionCount: s.activePortionCount,
+    pendingDishQty: s.pendingDishQty,
+    cookingDishQty: s.cookingDishQty,
+    readyDishQty: s.readyDishQty,
+    wipUnitsX100: s.wipUnitsX100,
+    revenueCents: s.revenueCents,
+    hasObservedHour: s.hasObservedHour,
+    maxObservedHour: s.maxObservedHour,
+    buckets8Portions: s.buckets8Portions.slice(),
+    buckets8Orders: s.buckets8Orders.slice(),
+    buckets8RevenueCents: s.buckets8RevenueCents.slice(),
+    hours12Portions: s.hours12Portions.slice(),
+    hours12Orders: s.hours12Orders.slice(),
+    hours24OrderCount: s.hours24OrderCount.slice(),
+    hours24ActiveCount: s.hours24ActiveCount.slice(),
+    hours24RawPortions: s.hours24RawPortions.slice(),
+    hours24BasePrepMins: s.hours24BasePrepMins.slice(),
+    dishQtyByKey: new Map(s.dishQtyByKey),
+    dishQtyByName: new Map(s.dishQtyByName),
+    dishQtyByHourAndName: byHour,
+  };
+}
+
+export function serializeOrdersAnalyticsCheckpoint(
+  state: IncrementalAnalyticsState,
+  revision: number,
+  ordersCount: number,
+  businessDay: string,
+): SerializedOrdersAnalyticsCheckpoint {
+  const todayRollupByStore: Array<[StoreId, SerializedStoreOrderRollup]> = [];
+  for (const [sid, rollup] of state.todayRollupByStore.entries()) {
+    todayRollupByStore.push([sid, serializeStoreOrderRollup(rollup)]);
+  }
+  return {
+    v: ANALYTICS_CHECKPOINT_VERSION,
+    revision,
+    ordersCount,
+    businessDay,
+    todayRollupByStore,
+    dishSalesById: Array.from(state.dishSalesById.entries()).map(([k, v]) => [k, v.slice()]),
+    dishCrossStoreTotalByName: Array.from(state.dishCrossStoreTotalByName.entries()),
+  };
+}
+
+export function serializeMembersAnalyticsCheckpoint(
+  state: IncrementalAnalyticsState,
+  revision: number,
+  membersCount: number,
+): SerializedMembersAnalyticsCheckpoint {
+  return {
+    v: ANALYTICS_CHECKPOINT_VERSION,
+    revision,
+    membersCount,
+    memberSummaryByStore: Array.from(state.memberSummaryByStore.entries()).map(([k, v]) => [
+      k,
+      { ...v },
+    ]),
+  };
+}
+
+export function hydrateIncrementalAnalyticsFromCheckpoints(params: {
+  dishes: AdminDish[];
+  yesterdayOrders: AdminOrder[];
+  loadedOrders: AdminOrder[];
+  loadedMembers: MemberRecord[];
+  ordersCheckpoint: SerializedOrdersAnalyticsCheckpoint;
+  membersCheckpoint: SerializedMembersAnalyticsCheckpoint;
+  keepTerminalOrdersInMap: boolean;
+  keepMembersInMap: boolean;
+}): IncrementalAnalyticsState {
+  const state = createIncrementalAnalyticsState({
+    dishes: params.dishes,
+    orders: [],
+    yesterdayOrders: params.yesterdayOrders,
+    members: [],
+  });
+
+  for (let i = 0; i < params.ordersCheckpoint.todayRollupByStore.length; i++) {
+    const [sid, ser] = params.ordersCheckpoint.todayRollupByStore[i];
+    state.todayRollupByStore.set(sid, deserializeStoreOrderRollup(ser));
+  }
+  for (let i = 0; i < params.ordersCheckpoint.dishSalesById.length; i++) {
+    const [did, series] = params.ordersCheckpoint.dishSalesById[i];
+    state.dishSalesById.set(did, series.slice());
+  }
+  for (let i = 0; i < params.ordersCheckpoint.dishCrossStoreTotalByName.length; i++) {
+    const [dname, qty] = params.ordersCheckpoint.dishCrossStoreTotalByName[i];
+    state.dishCrossStoreTotalByName.set(dname, qty);
+  }
+
+  for (let i = 0; i < params.loadedOrders.length; i++) {
+    const o = params.loadedOrders[i];
+    const isActive = o.status === '待接单' || o.status === '炒制中' || o.status === '待取餐';
+    if (params.keepTerminalOrdersInMap || isActive) {
+      state.todayOrdersById.set(o.id, o);
+      if (o.status !== '已取消') {
+        state.orderBasePrepMinutesById.set(
+          o.id,
+          estimateOrderCriticalPathMinutesFromMaps(o, state.dishById, state.dishByStoreAndName),
+        );
+      }
+    }
+    setOrderActiveIndices(state, o);
+  }
+
+  for (let i = 0; i < params.membersCheckpoint.memberSummaryByStore.length; i++) {
+    const [sid, summary] = params.membersCheckpoint.memberSummaryByStore[i];
+    state.memberSummaryByStore.set(sid, { ...summary });
+  }
+  if (params.keepMembersInMap) {
+    for (let i = 0; i < params.loadedMembers.length; i++) {
+      const m = params.loadedMembers[i];
+      state.memberById.set(m.id, m);
+    }
+  }
+
+  return state;
 }
 
 export function projectIncrementalThroughputTrend(

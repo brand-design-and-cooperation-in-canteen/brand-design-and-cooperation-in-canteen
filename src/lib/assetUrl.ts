@@ -1,4 +1,6 @@
-export const IS_STATIC_DEMO = import.meta.env.VITE_STATIC_DEMO === 'true';
+const metaEnv = (import.meta as { env?: Record<string, string | undefined> }).env;
+
+export const IS_STATIC_DEMO = metaEnv?.VITE_STATIC_DEMO === 'true';
 
 /**
  * Resolves root-relative `/assets/...` URLs against Vite's `BASE_URL`
@@ -12,13 +14,13 @@ export function resolveAssetUrl(url: string): string {
   }
   // Pages pipeline: VITE_ASSET_BASE pins assets to the shared
   // `${BASE_PREFIX}/assets/` origin instead of the per-app subpath.
-  const assetBaseEnv = import.meta.env.VITE_ASSET_BASE as string | undefined;
+  const assetBaseEnv = metaEnv?.VITE_ASSET_BASE;
   if (assetBaseEnv) {
     const normalizedAssetBase = assetBaseEnv.endsWith('/') ? assetBaseEnv : `${assetBaseEnv}/`;
     if (url.startsWith(normalizedAssetBase)) return url;
     return `${normalizedAssetBase}${url.slice('/assets/'.length)}`;
   }
-  const base = import.meta.env.BASE_URL || '/';
+  const base = metaEnv?.BASE_URL || '/';
   if (base === '/') {
     return url;
   }
