@@ -17,7 +17,7 @@ window.YH.liveShots = (() => {
   }
 
   function release(shot) {
-    shot.fit = shot.box = shot.track = shot.undoFocus = null;
+    shot.fit = shot.box = shot.track = shot.undoFocus = shot.grade = null;
     shot.photo?.close();
     shot.photo = null;
     const video = shot.live?.video;

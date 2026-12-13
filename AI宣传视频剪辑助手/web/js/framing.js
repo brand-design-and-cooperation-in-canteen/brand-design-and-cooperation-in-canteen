@@ -82,5 +82,45 @@ window.YH.framing = (() => {
       return {...point, x: (prev.x + 2 * point.x + next.x) / 4, y: (prev.y + 2 * point.y + next.y) / 4};
     });
   }
-  return {crop, retention, position, track};
+  function sample(image) {
+    const surface = document.createElement("canvas");
+    surface.width = 96;
+    surface.height = 54;
+    const ctx = surface.getContext("2d");
+    ctx.drawImage(image, 0, 0, 96, 54);
+    const data = ctx.getImageData(0, 0, 96, 54).data;
+    const levels = [], tones = [];
+    for (let i = 0; i < data.length; i += 4) {
+      const r = data[i], g = data[i + 1], b = data[i + 2];
+      const luma = .2126 * r + .7152 * g + .0722 * b;
+      if (luma < 14 || luma > 241) continue;
+      levels.push(luma);
+      if (luma > 65 && Math.max(r,g,b) - Math.min(r,g,b) < 42) tones.push((r - b) / luma);
+    }
+    const median = values => values.sort((a,b) => a - b)[Math.floor(values.length / 2)];
+    if (levels.length < 100) throw new Error("当前帧明暗极端，请换帧取样");
+    return {luma: median(levels), cast: tones.length > 80 ? median(tones) : null};
+  }
+
+  function balance(image, reference) {
+    const {luma, cast} = sample(image);
+    const ev = clamp(1.3 * Math.log2((reference?.luma ?? 112) / luma), -.55, .55);
+    const warm = cast === null ? 0 : clamp(Math.round(((reference?.cast ?? 0) - cast) * 40), -12, 12);
+    return {ev: Number(ev.toFixed(2)), warm};
+  }
+
+  // Correct the picture layer before compositing titles and transitions.
+  function grade(ctx, settings) {
+    const frame = ctx.getImageData(0, 0, ctx.canvas.width, ctx.canvas.height);
+    const data = frame.data;
+    const gain = 2 ** (settings.ev / 2.2);
+    const red = gain * (1 + settings.warm / 100), blue = gain * (1 - settings.warm / 100);
+    for (let i = 0; i < data.length; i += 4) {
+      data[i] *= red;
+      data[i+1] *= gain;
+      data[i+2] *= blue;
+    }
+    ctx.putImageData(frame, 0, 0);
+  }
+  return {crop, retention, position, track, sample, balance, grade};
 })();

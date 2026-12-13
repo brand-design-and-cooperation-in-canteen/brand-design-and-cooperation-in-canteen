@@ -68,6 +68,11 @@
               <label>接入当前镜头<select id="adTransition"><option value="dissolve">柔和叠化</option><option value="wipe">柔边擦入</option><option value="dip">淡入暗场</option><option value="cut">直接切换</option></select></label>
               <label>衔接时长<select id="adLength"><option value="0.25">0.25 秒</option><option value="0.5">0.5 秒</option><option value="0.75">0.75 秒</option></select></label>
               <output id="adHandles" class="ad-tools" hidden></output>
+              <details id="adGrade"><summary>镜头调色</summary>
+                <div class="ad-tools"><button class="button ghost" id="adReference">设为参考帧</button><button class="button dark" id="adBalance">自动校正</button><button class="button ghost" id="adOriginal">还原本镜</button><output id="adGradeInfo"></output></div>
+                <label>曝光 <output id="adEVLabel"></output><input id="adEV" type="range" min="-1" max="1" step="0.01" value="0"></label>
+                <label>冷暖 <output id="adWarmLabel"></output><input id="adWarm" type="range" min="-30" max="30" step="1" value="0"></label>
+              </details>
               <details id="adFraming"><summary>主体与取景</summary>
                 <div class="ad-tools"><select id="adFit" aria-label="画面取景"><option value="manual">手动铺满</option><option value="contain">保留全图</option><option value="follow">锁定主体</option></select>
                 <select id="adRatioCheck" aria-label="构图检查比例"><option value="0.5625">9:16 竖屏</option><option value="0.8">4:5 构图检查</option><option value="1">1:1 构图检查</option><option value="1.77777778">16:9 构图检查</option></select>

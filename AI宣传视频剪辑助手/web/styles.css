@@ -509,6 +509,10 @@ h1 { margin: 7px 0 0; font-family: STKaiti, KaiTi, serif; font-size: clamp(23px,
 #adLive input { display: block; width: 100%; accent-color: var(--red); }
 #adLive output { font-variant-numeric: tabular-nums; }
 @media (max-width: 600px) { #adLive { grid-template-columns: minmax(0,1fr) auto; } #adLive label:first-of-type { grid-column: 1/-1; } }
+#adGrade { grid-column: 1/-1; min-width: 0; font-size: 13px; color: var(--ink-soft); }
+#adGrade summary { color: var(--red-dark); font-weight: 600; cursor: pointer; margin-bottom: 10px; }
+#adGrade label { display: grid; grid-template-columns: 38px 70px 1fr; align-items: center; gap: 8px; margin-top: 12px; font-variant-numeric: tabular-nums; }
+#adGrade input { min-width: 0; accent-color: var(--red); }
 #adFraming { grid-column: 1/-1; min-width: 0; font-size: 13px; color: var(--ink-soft); }
 #adFraming summary { color: var(--red-dark); font-weight: 600; cursor: pointer; margin-bottom: 10px; }
 #adFocusMap { display: block; width: min(100%,480px); margin: 10px auto; touch-action: none; cursor: crosshair; background: #172524; }
