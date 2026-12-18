@@ -563,3 +563,14 @@ h1 { margin: 7px 0 0; font-family: STKaiti, KaiTi, serif; font-size: clamp(23px,
   #promo, #brief, #render, #promo :is(input, textarea, select, button) { scroll-margin-top: 78px; }
 }
 @media (max-width: 550px) { .promo-edit { grid-template-columns: minmax(0, 1fr); } }
+/* 镜头内标注 */
+#adAnnot { grid-column: 1/-1; min-width: 0; font-size: 13px; color: var(--ink-soft); }
+#adAnnot summary { color: var(--red-dark); font-weight: 600; cursor: pointer; margin-bottom: 10px; }
+.annot-list { display: grid; gap: 6px; margin-top: 10px; }
+.annot-row { display: grid; grid-template-columns: 62px minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.annot-kind { font-size: 12px; color: var(--ink); }
+.annot-row :is(input, select) { width: 100%; }
+.annot-remove { padding: 6px 10px; }
+.annot-switch { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
+#adAnnot .annot-switch input { width: auto; min-width: 0; padding: 0; border: 0; background: transparent; accent-color: var(--red); }
+.annot-info { display: block; margin-top: 8px; font-size: 12px; color: var(--ink-soft); }

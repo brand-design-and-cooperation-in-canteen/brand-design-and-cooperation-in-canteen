@@ -262,6 +262,7 @@
     const enter = ease((t - scene.start - overlap(scene) * .45) / .34);
     const exit = scenes[i + 1] ? ease((endAt(i) - t - overlap(scenes[i+1]) * .55) / .22) : 1;
     lettering(scene, enter * exit, closing, target);
+    window.YH.annotations.draw(target, scene);
     if (!skipFocus && !exporting && !tracking && framingDetails.open) drawFocus(scene, t);
     return i;
   }
@@ -310,6 +311,7 @@
       $("#adLiveLevel").textContent = audio ? `${level}%` : video.duration > 180 ? "超过 3 分钟，仅画面" : "无可用音轨";
     }
     [...strip.children].forEach((btn, j) => btn.setAttribute("aria-pressed", String(j === index)));
+    window.YH.annotations.sync(scene);
   }
 
   // The scrubber includes 15.00, but frame 359 is the last exported picture.
@@ -525,7 +527,7 @@
     }
   };
 
-  function reset() {
+  function reset(restore) {
     stop();
     reference = null;
     $("#adGradeInfo").textContent = "";
@@ -535,6 +537,7 @@
     scenes?.forEach(footage.release);
     scenes = reels[preset.value].map(([start, key, title, line, motion, x, transition, length, words]) =>
       ({start, key, title, line, motion, x, y: .5, transition, length, words}));
+    window.YH.annotations.reset(scenes, activePreset, restore);
     index = 0;
     status.textContent = "";
     thumbnails();
@@ -683,7 +686,7 @@
   }
   function rememberFocus(scene) {
     const {fit, box, track, x, y} = scene;
-    scene.undoFocus = {fit, box, track, x, y};
+    scene.undoFocus = {fit, box, track, x, y, annot: window.YH.annotations.snapshot(scene)};
     cachedFilm = null;
   }
   function updateFocus() { select(index); draw(time); }
@@ -694,6 +697,7 @@
     const scene = scenes[index];
     Object.assign(scene, scene.undoFocus, {undoFocus: null});
     cachedFilm = null;
+    window.YH.annotations.persist();
     updateFocus();
   };
   function cursor(e) {
@@ -1148,6 +1152,7 @@
     const octx = ov.getContext("2d");
     drawStaticOverlay(octx, closing);
     lettering(scene, 1, closing, octx);
+    window.YH.annotations.draw(octx, scene);
     const blob = await new Promise((resolve, reject) => ov.toBlob(b => b ? resolve(b) : reject(new Error("标题层生成失败")), "image/png"));
     return bytesToBase64(new Uint8Array(await blob.arrayBuffer()));
   }
@@ -1300,7 +1305,7 @@
     const key = JSON.stringify([activePreset, timing.value, activeTake?.greetingAt, locationInput.value,
       creditInput.value, volumeInput.value, speechLevelInput.value,
       scenes.map(s => [s.start, s.key, s.title, s.line, s.motion, s.x, s.y, s.transition, s.length,
-        s.fit, s.box, s.track, s.grade, s.live?.offset, s.live?.level])]);
+        s.fit, s.box, s.track, s.grade, s.live?.offset, s.live?.level, s.annot])]);
     const sources = [voice, activeTake?.greeting, pictures.get("seal"), ...scenes.map(visual)];
     return {key, sources};
   }
@@ -1459,8 +1464,28 @@
   for (const video of [$("#previewVideo"), $("#programVideo")]) {
     video.addEventListener("play", stop);
   }
+  // 标注模块的宿主接口：只读访问镜头与当前状态，标注变化时让导出缓存失效。
+  function rememberAnnot(scene, annot) {
+    rememberFocus(scene);
+    scene.undoFocus.annot = annot;
+  }
+  window.YH.annotations.attach({
+    scenes: () => scenes,
+    current: () => index,
+    theme: () => activePreset,
+    busy: () => play.disabled,
+    halt: stop,
+    redraw: () => draw(time),
+    invalidate: () => { cachedFilm = null; },
+    abortExport: () => exporting?.abort(),
+    remember: rememberAnnot,
+    syncUndo: () => { $("#adUndoFocus").disabled = !scenes[index].undoFocus; },
+    // 回归核对出口：按同一参数重绘浏览器导出档与 EDL 叠加层，供逐像素比对。
+    exportFrame: at => { const surface = getExportSurface(); draw(at, surface.ctx, true); return surface.canvas; },
+    overlayPng: (i, closing) => renderOverlayPngBase64(scenes[i], closing ?? i === scenes.length - 1)
+  });
   window.YH.studio = {reset: newReel, applyPromotion, stop};
-  reset();
+  reset(true);
   let presetLoadPromise = null;
   function ensurePresetImages() {
     if (presetLoadPromise) return presetLoadPromise;

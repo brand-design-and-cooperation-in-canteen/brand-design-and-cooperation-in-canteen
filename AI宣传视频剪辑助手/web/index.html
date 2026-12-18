@@ -73,6 +73,11 @@
                 <label>曝光 <output id="adEVLabel"></output><input id="adEV" type="range" min="-1" max="1" step="0.01" value="0"></label>
                 <label>冷暖 <output id="adWarmLabel"></output><input id="adWarm" type="range" min="-30" max="30" step="1" value="0"></label>
               </details>
+              <details id="adAnnot"><summary>镜头内标注</summary>
+                <div class="ad-tools"><button class="button ghost" id="adAnnotDish">＋ 菜品名</button><button class="button ghost" id="adAnnotPrice">＋ 价格</button><button class="button ghost" id="adAnnotArrow">＋ 箭头</button><button class="button ghost" id="adAnnotClear">清空本镜</button><label class="annot-switch"><input type="checkbox" id="adAnnotOn" checked> 显示标注</label></div>
+                <div id="adAnnotList" class="annot-list"></div>
+                <small id="adAnnotInfo" class="annot-info"></small>
+              </details>
               <details id="adFraming"><summary>主体与取景</summary>
                 <div class="ad-tools"><select id="adFit" aria-label="画面取景"><option value="manual">手动铺满</option><option value="contain">保留全图</option><option value="follow">锁定主体</option></select>
                 <select id="adRatioCheck" aria-label="构图检查比例"><option value="0.5625">9:16 竖屏</option><option value="0.8">4:5 构图检查</option><option value="1">1:1 构图检查</option><option value="1.77777778">16:9 构图检查</option></select>
@@ -632,6 +637,7 @@
     <script src="./js/audition.js"></script>
     <script src="./js/live-shots.js"></script>
     <script src="./js/framing.js"></script>
+    <script src="./js/annotations.js"></script>
     <script src="./js/studio.js"></script>
     <script src="./js/vision-analysis.js"></script>
     <script src="./brand.js"></script>
