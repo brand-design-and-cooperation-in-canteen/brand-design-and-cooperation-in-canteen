@@ -8,6 +8,8 @@
 
 架构说明见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)，安全边界见 [docs/SECURITY.md](docs/SECURITY.md)，版本变化见 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
 
+按当前代码整理的功能清单、模块地图、导出链路与能力边界见 [docs/功能说明.md](docs/功能说明.md)；后续优化路线与实现参考模板见 [docs/优化方案-FocuSee对标.md](docs/优化方案-FocuSee对标.md)。
+
 ## 一、主要功能
 
 ### 1. 策划与剧本
@@ -252,7 +254,9 @@ YANHU_MODEL_DIR=D:\path\to\SubtitleModel
 - 单个上传视频最大 200MB。
 - 单条成片最长 180 秒；编辑操作也会限制过多的时间线片段。
 - 刷新页面后，浏览器不能恢复已导入视频文件，需重新选择素材。
-- 当前没有完整的音乐节拍分析、独立音频轨、波形图、转场库和自动主体跟踪裁切。
+- 当前没有完整的音乐节拍分析、独立音频轨、关键帧运镜编辑、字幕样式模板、标注与画面包装；运动模糊与 GIF 导出也尚未提供。
+- 品牌短片三档导出固定为 1080×1920 / 24fps / 15 秒，没有独立字幕轨与自定义水印控件。
+- 主体追踪与自动取景只在受控素材上验证过，真实厨房蒸汽与多人遮挡场景仍需实测。
 - 自然语言剪辑只支持有限意图，未识别的指令会转换为人工建议，不会任意修改时间线。
 - 自动分析结果可能出错，涉及人物授权、菜品信息、价格、广告法和品牌事实时必须人工复核。
 - 本项目是单机演示和比赛原型，不是带账号、权限、审计和任务队列的多用户生产系统。
@@ -312,33 +316,49 @@ python server.py --host 你的局域网地址 --port 4173 --allow-network
 │  ├─ version.py             后端统一版本号
 │  ├─ llm.py                 兼容模型接口的最小客户端
 │  ├─ analyze.py             视频抽帧、多模态理解和语音转写
-│  ├─ media.py               FFmpeg/ffprobe 媒体处理
+│  ├─ media.py               FFmpeg/ffprobe 媒体处理、NVENC 选择与 MJPEG 校验
 │  ├─ offline_speech.py      离线字幕兼容入口
 │  ├─ speech/
 │  │  ├─ service.py          模型发现与字幕推理服务
 │  │  └─ adapters.py         whisper-cli/Fs_whisper 差异适配
 │  ├─ script_gen.py          剧本、分镜和合规检查
 │  ├─ menu_gen.py            菜单文案与结构诊断
-│  └─ render.py              时间线到 MP4 的后台渲染
+│  ├─ narration.py           配音、降噪与复听
+│  ├─ qwen_voice.py          Qwen3-TTS 常驻进程
+│  ├─ render.py              时间线到 MP4 的后台渲染
+│  └─ studio_export.py       15 秒短片三档直出（MJPEG / WebCodecs / EDL）
 ├─ web/
 │  ├─ index.html             工作台页面
 │  ├─ app.js                 素材分析、自动粗剪和剪辑器
 │  ├─ js/
 │  │  ├─ utils.js            前端通用工具
-│  │  └─ vision-analysis.js  浏览器本地视觉分析
+│  │  ├─ vision-analysis.js  浏览器本地视觉分析
+│  │  ├─ studio.js           品牌短片工作台与三档导出
+│  │  ├─ framing.js          裁切、主体追踪、取景检查与 WebGL2 调色
+│  │  ├─ promo.js            五渠道宣传方案与封面
+│  │  ├─ founder.js          主理人成长片与采访授权
+│  │  ├─ audition.js         人声波形与循环复听
+│  │  ├─ director.js         导演重排、采访亮点与配乐
+│  │  ├─ cutaways.js         采访配画登记与撤回
+│  │  ├─ live-shots.js       实拍镜头缓存与预览混音
+│  │  └─ subtitles.js        SRT 解析与字幕时间投影
 │  ├─ brand.js               品牌及多门店资产
 │  ├─ menu.js                菜单模块
 │  ├─ render.js              MP4 渲染交互
 │  ├─ capture.js             屏幕录制
 │  └─ styles.css             页面样式
 ├─ scripts/
-│  └─ smoke_test.py          后端接口冒烟测试
+│  └─ smoke_test.py          后端接口冒烟测试（需先启动服务）
 ├─ tests/
-│  └─ test_structure.py      模块结构与兼容性测试
+│  ├─ test_structure.py      模块结构与兼容性测试
+│  ├─ test_render_plan.py    渲染任务计划测试
+│  └─ test_perf_backend.py   导出链路与性能回归测试
 ├─ docs/
 │  ├─ ARCHITECTURE.md        分层和模块职责
 │  ├─ SECURITY.md            安全边界
-│  └─ CHANGELOG.md           版本变化
+│  ├─ CHANGELOG.md           版本变化
+│  ├─ 功能说明.md            按代码事实整理的功能与能力边界
+│  └─ 优化方案-FocuSee对标.md 对标分析、路线图与实现参考模板
 ├─ LICENSE.md                项目自身使用许可
 ├─ THIRD_PARTY_NOTICES.md    外部程序、模型和字体说明
 └─ FIXES-2026-12-06.md       安全与交付修订记录
