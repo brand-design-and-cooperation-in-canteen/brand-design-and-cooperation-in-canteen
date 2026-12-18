@@ -242,14 +242,15 @@ class Handler(SafeHandler):
 
     def post_studio_gif(self) -> None:
         # 15 秒短片 MP4 -> GIF：调色板量化，体积超过 10 MB 时自动降档。
-        try:
-            fps = float((self.headers.get("X-Gif-Fps") or str(studio_export.GIF_DEFAULT_FPS)).strip())
-            width = int((self.headers.get("X-Gif-Width") or str(studio_export.GIF_DEFAULT_WIDTH)).strip())
-        except ValueError as exc:
-            raise media.MediaError("GIF 参数无效，请重新选择帧率与尺寸") from exc
+        # 先读完请求体再校验参数：否则非法参数的 400 响应会被客户端仍在上传的字节打断
         with tempfile.TemporaryDirectory(prefix="yanhu-gif-") as tmp:
             source = Path(tmp) / "film.mp4"
             self.read_body_to(source)
+            try:
+                fps = float((self.headers.get("X-Gif-Fps") or str(studio_export.GIF_DEFAULT_FPS)).strip())
+                width = int((self.headers.get("X-Gif-Width") or str(studio_export.GIF_DEFAULT_WIDTH)).strip())
+            except ValueError as exc:
+                raise media.MediaError("GIF 参数无效，请重新选择帧率与尺寸") from exc
             output = Path(tmp) / "film.gif"
             info = studio_export.export_gif(source, output, fps=fps, width=width)
             return self.send_file(output, "image/gif", {"X-Gif-Info": json.dumps(info)})
