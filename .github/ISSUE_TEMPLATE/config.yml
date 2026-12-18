@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 仓库版本隔离与协作规范
+    url: https://github.com/brand-design-and-cooperation-in-canteen/brand-design-and-cooperation-in-canteen/blob/main/docs/VERSION_ISOLATION_PLAN.md
+    about: 提 PR 前先看分支命名、单模块隔离与禁止提交压缩包等硬性规则
