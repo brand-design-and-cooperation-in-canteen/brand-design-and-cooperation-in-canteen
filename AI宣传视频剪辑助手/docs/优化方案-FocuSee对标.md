@@ -44,7 +44,8 @@ FocuSee 公开能力（来源见文末）：
 - 现状证据：`web/js/studio.js:142-150` 只有固定上下渐变遮罩，无局部高亮。
 - 目标：每个镜头可开启聚光灯，指定区域保持原亮度，其余压暗并羽化；可跟随主体框。
 - 验收：预览、浏览器 MJPEG、WebCodecs、服务端 EDL 三条导出链路画面一致；关闭时与现有输出逐像素一致。
-- 参考：FocuSee 聚光灯；`web/js/studio.js:draw:253` 与 `renderOverlayPngBase64:1144` 双出口。
+- 参考：FocuSee 聚光灯；`web/js/studio.js:draw` 与 `renderOverlayPngBase64` 双出口。
+- 实现 PR：[#87](https://github.com/brand-design-and-cooperation-in-canteen/brand-design-and-cooperation-in-canteen/pull/87)（待评审合入）。
 
 #### P0-2 字幕样式模板与逐词高亮
 
