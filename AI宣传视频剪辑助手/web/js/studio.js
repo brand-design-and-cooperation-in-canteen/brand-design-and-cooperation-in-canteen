@@ -807,7 +807,9 @@
       // 促销镜头的标注带的是 promoQuote 归属戳（annotations.js:300），而 promoQuote 必然是原话的子串；
       // 撤回原话那一次清洗按「标注 ⊇ 原话」匹配不到，这里按 promoQuote 本身再洗一次，
       // 否则打在促销镜头上的标注会把原话子串留在画面、导出帧与本地保存里。
-      window.YH.annotations.purge(words);
+      // 第二个参数限定只按绑定字段判定：promoQuote 是原话子串，若连自由文本一起洗，
+      // 其它镜头上文字含该子串、与采访无关的标注也会被静默删掉。
+      window.YH.annotations.purge(words, true);
     }
   });
   for (const field of [$("#filmConsent"), $("#filmSource"), $("#filmInterview")]) {

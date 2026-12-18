@@ -373,22 +373,26 @@
 
   // 采访授权撤回：文字等于被撤回原话或经 stripQuote 判定命中、或绑定该原话的标注一并清除，且不再写入本地保存。
   // stripQuote 对单字与纯标点原话不做替换，绑定字段必须再走一次精确与子串匹配。
-  function linked(item, words) {
+  // quoteOnly：只按绑定字段判定、不碰自由文本。促销镜头的二次清洗用它——promoQuote 是原话子串，
+  // 按自由文本再洗一遍会把其它镜头上文字含该子串、但与采访无关的标注一并删掉。
+  function linked(item, words, quoteOnly) {
     if (!words || !item || typeof item !== "object") return false;
-    const text = typeof item.text === "string" ? item.text : "";
-    if (text && (text === words || stripQuote(text, words) !== text)) return true;
+    if (!quoteOnly) {
+      const text = typeof item.text === "string" ? item.text : "";
+      if (text && (text === words || stripQuote(text, words) !== text)) return true;
+    }
     const quote = typeof item.quote === "string" ? item.quote : "";
     return !!quote && (quote === words || quote.includes(words) || stripQuote(quote, words) !== quote);
   }
   // 返回清洗后的新数组；没有命中时返回 null，调用方据此判断是否需要改写。
-  function scrubList(items, words) {
+  function scrubList(items, words, quoteOnly) {
     if (!Array.isArray(items) || !items.length) return null;
-    const kept = items.filter(item => !linked(item, words));
+    const kept = items.filter(item => !linked(item, words, quoteOnly));
     return kept.length === items.length ? null : kept;
   }
   // 其它主题的本地保存同样要清，否则切回该主题时被撤回原话会重新出现。
   // 单键损坏或写入失败只跳过这一条，不能让后面的主题键漏洗。
-  function scrubStore(words) {
+  function scrubStore(words, quoteOnly) {
     let count;
     try { count = localStorage.length; } catch { return; }
     for (let i = count - 1; i >= 0; i--) {
@@ -399,7 +403,7 @@
         if (!saved || saved.v !== 1 || !Array.isArray(saved.shots)) continue;
         let changed = false;
         const shots = saved.shots.map(items => {
-          const kept = scrubList(items, words);
+          const kept = scrubList(items, words, quoteOnly);
           if (!kept) return items;
           changed = true;
           return kept;
@@ -408,13 +412,13 @@
       } catch { /* 这一条读不出或写不进：继续清洗其余主题键 */ }
     }
   }
-  function purge(words) {
+  function purge(words, quoteOnly) {
     if (!host) return;
     const scenes = host.scenes() || [];
     const text = typeof words === "string" ? words.trim() : "";
     let removed = 0;
     for (const scene of scenes) {
-      const kept = scrubList(scene.annot, text);
+      const kept = scrubList(scene.annot, text, quoteOnly);
       if (kept) {
         removed += scene.annot.length - kept.length;
         if (kept.length) scene.annot = kept; else delete scene.annot;
@@ -422,11 +426,11 @@
       // 撤销快照一并清洗：否则「↶ 撤销」会把已撤回原话写回画面、导出帧与本地保存。
       const undo = scene.undoFocus;
       if (undo && Array.isArray(undo.annot)) {
-        const left = scrubList(undo.annot, text);
+        const left = scrubList(undo.annot, text, quoteOnly);
         if (left) { if (left.length) undo.annot = left; else delete undo.annot; }
       }
     }
-    scrubStore(text);
+    scrubStore(text, quoteOnly);
     if (text) round++;
     host.syncUndo();
     if (!removed) return;
