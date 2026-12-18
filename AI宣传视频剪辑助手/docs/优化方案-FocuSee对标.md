@@ -141,22 +141,24 @@ scene.spot = Object.assign({}, DEFAULT_SPOT, scene.spot || {});
 | [Recordly](https://github.com/webadderallorg/Recordly) | 自动缩放建议、圆角阴影画框、MP4/GIF | **AGPL-3.0** | **只参考产品思路，不复制代码** |
 | [Cap](https://github.com/CapSoftware/Cap) | 录制 + 自动缩放 + 字幕 | **AGPL-3.0** | 同上 |
 
-## 六、待建 Issue 清单
+## 六、已建 Issue 清单
 
-按本方案逐条建 issue，编号在创建后回填：
+按本方案逐条建 issue，编号已回填：
 
-| 编号 | 标题 | 优先级 | 关联 |
+| 编号 | Issue | 优先级 | 对应条目 |
 | --- | --- | --- | --- |
-| P0-2 | 短片字幕样式模板与逐词高亮 | P0 | 第五节 P0-2 |
-| P0-3 | 镜头内标注与价格标签 | P0 | 第五节 P0-3 |
-| P0-4 | 企业实拍素材验收清单 | P0 | 第五节 P0-4 |
-| P1-1 | 竖屏成片画面包装（背景 / 圆角 / 阴影） | P1 | 第五节 P1-1 |
-| P1-2 | 短片多比例一次导出 | P1 | 第五节 P1-2 |
-| P1-3 | GIF 导出 | P1 | 第五节 P1-3 |
-| P1-4 | 摄像头采集与采访提词器 | P1 | 第五节 P1-4 |
-| P1-5 | 工程模板保存与套用 | P1 | 第五节 P1-5 |
-| P1-6 | 撤销重做 | P1 | 第五节 P1-6 |
-| P1-7 | 工程 JSON 导入 | P1 | 第五节 P1-7 |
+| [#75](https://github.com/brand-design-and-cooperation-in-canteen/brand-design-and-cooperation-in-canteen/issues/75) | 短片字幕样式模板与逐词高亮 | P0 | P0-2 |
+| [#76](https://github.com/brand-design-and-cooperation-in-canteen/brand-design-and-cooperation-in-canteen/issues/76) | 镜头内标注与价格标签 | P0 | P0-3 |
+| [#77](https://github.com/brand-design-and-cooperation-in-canteen/brand-design-and-cooperation-in-canteen/issues/77) | 企业实拍素材验收清单与实测记录 | P0 | P0-4 |
+| [#78](https://github.com/brand-design-and-cooperation-in-canteen/brand-design-and-cooperation-in-canteen/issues/78) | 竖屏成片画面包装（背景 / 圆角 / 阴影） | P1 | P1-1 |
+| [#79](https://github.com/brand-design-and-cooperation-in-canteen/brand-design-and-cooperation-in-canteen/issues/79) | 短片多比例一次导出 | P1 | P1-2 |
+| [#80](https://github.com/brand-design-and-cooperation-in-canteen/brand-design-and-cooperation-in-canteen/issues/80) | GIF 导出 | P1 | P1-3 |
+| [#81](https://github.com/brand-design-and-cooperation-in-canteen/brand-design-and-cooperation-in-canteen/issues/81) | 摄像头采集与采访提词器 | P1 | P1-4 |
+| [#82](https://github.com/brand-design-and-cooperation-in-canteen/brand-design-and-cooperation-in-canteen/issues/82) | 工程模板保存与套用 | P1 | P1-5 |
+| [#83](https://github.com/brand-design-and-cooperation-in-canteen/brand-design-and-cooperation-in-canteen/issues/83) | 撤销与重做 | P1 | P1-6 |
+| [#84](https://github.com/brand-design-and-cooperation-in-canteen/brand-design-and-cooperation-in-canteen/issues/84) | 工程 JSON 导入 | P1 | P1-7 |
+
+聚光灯（P0-1）本轮已实现，随功能 PR 一并提交，不单独建 issue。
 
 ## 七、资料来源
 
