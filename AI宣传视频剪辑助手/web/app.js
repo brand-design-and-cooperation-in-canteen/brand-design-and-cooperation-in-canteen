@@ -126,13 +126,20 @@
     };
   }
 
+  function showEmptyScript() {
+    els.scriptEmpty.classList.remove("hidden");
+    els.scriptOutput.classList.add("hidden");
+    els.scriptMeta.textContent = "等待生成";
+    els.previewCaption.textContent = "";
+  }
+
   function renderScript() {
     if (!state.script) return;
     els.scriptEmpty.classList.add("hidden");
     els.scriptOutput.classList.remove("hidden");
     const engineLabel = state.script.engine ? ` · ${state.script.engine}` : "";
     els.scriptMeta.textContent = `${state.brief.platform} · ${state.brief.duration} 秒 · ${state.brief.style}${engineLabel}`;
-    els.previewCaption.textContent = state.script.hook;
+    els.previewCaption.textContent = state.script.hook || "";
     const compliance = state.script.compliance;
     els.scriptOutput.innerHTML = `
       <div class="script-lead"><small>前三秒钩子 / HOOK</small><q>${esc(state.script.hook)}</q></div>
@@ -242,7 +249,7 @@
       probe.preload = "metadata"; probe.muted = true; probe.src = asset.url;
       probe.onloadedmetadata = () => {
         asset.duration = Number.isFinite(probe.duration) && probe.duration > 0 ? probe.duration : recordedDuration;
-        const card = els.assetGrid.querySelector(`.asset-card[data-id="${asset.id}"] .asset-duration`);
+        const card = els.assetGrid.querySelector(`.asset-card[data-id="${CSS.escape(asset.id)}"] .asset-duration`);
         if (card) {
           card.textContent = formatTime(asset.duration);
           if (selectedSpeechAsset() === asset) showSpeechLines();
@@ -273,7 +280,7 @@
     els.assetNotice.textContent = missing ? `已导入工程：${missing} 个素材需要重新选择本地文件（浏览器不允许 JSON 携带视频）。时间线、字幕和建议已还原，点击对应卡片补回文件后即可预览、分析和导出。` : "";
     els.dropZone.classList.toggle("hidden", state.assets.length > 0);
     els.assetGrid.innerHTML = state.assets.map(asset => `
-      <article class="asset-card ${asset.status === "analyzing" ? "is-analyzing" : asset.status === "ready" ? "is-analyzed" : ""}" data-id="${asset.id}" tabindex="0">
+      <article class="asset-card ${asset.status === "analyzing" ? "is-analyzing" : asset.status === "ready" ? "is-analyzed" : ""}" data-id="${esc(asset.id)}" tabindex="0">
         <div class="asset-thumb">${asset.file ? (asset.thumbnail ? `<img src="${asset.thumbnail}" alt="素材代表帧" />` : `<video src="${asset.url}" muted preload="metadata"></video>`) : ""}<span class="asset-duration">${asset.file ? formatTime(asset.duration) : "文件未选择"}</span></div>
         <div class="asset-info"><b title="${esc(asset.name)}">${esc(asset.name)}</b><small>${!asset.file ? "点击卡片重新选择本地文件" : asset.status === "analyzing" ? '<span class="analysis-spinner">正在抽帧分析…</span>' : `${(asset.size / 1024 / 1024).toFixed(1)} MB · ${asset.status === "ready" ? `质量 ${asset.analysis.score} 分` : "待分析"}`}</small>
         ${asset.analysis ? `<div class="asset-quality"><span>推荐度</span><div class="quality-bar"><i style="width:${asset.analysis.score}%"></i></div></div><div class="asset-tags">${asset.analysis.tags.map(tag => `<span>${esc(tag)}</span>`).join("")}${(asset.semantic?.tags || []).slice(0,4).map(tag => `<span class="semantic">${esc(tag)}</span>`).join("")}</div>` : ""}
@@ -750,7 +757,8 @@
   function totalDuration() { return state.timeline.reduce((sum, clip) => sum + clipDuration(clip), 0); }
 
   function updateCoverage() {
-    const shots = state.script?.shots || [];
+    // 剧本可能来自导入文件或本地存档：分镜不是数组时不能让它打断启动流程。
+    const shots = Array.isArray(state.script?.shots) ? state.script.shots : [];
     const matched = new Set(state.timeline.map(c => c.storyMatch?.name).filter(Boolean));
     const count = shots.filter(shot => matched.has(shot.name)).length;
     els.coverageScore.textContent = shots.length ? `${Math.round(100 * count / shots.length)}%` : "0%";
@@ -820,7 +828,7 @@
     els.videoTrack.innerHTML = state.timeline.map((clip, idx) => {
       const asset = assetsById.get(clip.assetId);
       const width = Math.max(54, clipDuration(clip) * state.timelineZoom);
-      return `<div class="timeline-clip ${clip.locked ? "is-locked" : ""} ${state.selectedClipId === clip.id ? "is-selected" : ""} ${state.program.clipIndex === idx && state.program.playing ? "is-playing" : ""}" style="width:${width}px" draggable="true" data-id="${clip.id}">
+      return `<div class="timeline-clip ${clip.locked ? "is-locked" : ""} ${state.selectedClipId === clip.id ? "is-selected" : ""} ${state.program.clipIndex === idx && state.program.playing ? "is-playing" : ""}" style="width:${width}px" draggable="true" data-id="${esc(clip.id)}">
         ${asset?.thumbnail ? `<img src="${asset.thumbnail}" alt="" />` : ""}<div><b>${esc(clip.name)}</b><small>${clip.start.toFixed(1)}s – ${clip.end.toFixed(1)}s · ${esc(clip.reason || "人工片段")}</small></div></div>`;
     }).join("");
     $$(".timeline-clip", els.videoTrack).forEach(node => {
@@ -1045,7 +1053,7 @@
       els.suggestionList.innerHTML = '<div class="assistant-intro"><b>我会在这里解释每次建议。</b><p>先导入素材并生成粗剪，我会根据剧本和时间线给出可执行的修改建议。</p></div>';
       return;
     }
-    els.suggestionList.innerHTML = state.suggestions.map(s => `<article class="suggestion-card ${s.status !== "open" ? "is-resolved" : ""}" data-id="${s.id}">
+    els.suggestionList.innerHTML = state.suggestions.map(s => `<article class="suggestion-card ${s.status !== "open" ? "is-resolved" : ""}" data-id="${esc(s.id)}">
       <span class="tag">${esc(s.type)}建议${s.status === "accepted" ? " · 已采纳" : s.status === "rejected" ? " · 已忽略" : ""}</span><h4>${esc(s.title)}</h4><p>${esc(s.text)}</p>
       <div class="suggestion-actions"><button class="reject">忽略</button><button class="accept">采纳建议</button></div></article>`).join("");
     $$(".suggestion-card", els.suggestionList).forEach(card => {
@@ -1093,6 +1101,11 @@
   const isObject = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
   const isText = value => typeof value === "string";
   const isTime = value => Number.isFinite(value);
+  // id 会写进 data-id 属性和 CSS 选择器：只放行 uid() 生成的字符集，导入文件里的引号与尖括号一律拒绝。
+  const ID_PATTERN = /^[A-Za-z0-9_.-]{1,64}$/;
+  function checkId(value, label) {
+    if (!isText(value) || !ID_PATTERN.test(value)) throw new Error(`${label}的 id 缺失或含非法字符`);
+  }
 
   // 转写会被字幕、说话人识别和采访推荐直接消费，字段缺失会在渲染时抛错。
   function checkTranscript(source, label) {
@@ -1112,6 +1125,10 @@
         if (shot[key] !== undefined && !isTime(shot[key])) throw new Error(`${label}第 ${index + 1} 个分镜的 ${key} 应为数字`);
       }
     });
+    // 这些字段会直接进字幕与导出：类型错了要到成片渲染才抛错，导入阶段就要拦下。
+    for (const key of ["hook", "voiceover", "music", "engine"]) {
+      if (script[key] !== undefined && !isText(script[key])) throw new Error(`${label}.${key} 应为字符串`);
+    }
     for (const key of ["tags", "captions", "storyCues", "checklist"]) {
       if (script[key] !== undefined && !Array.isArray(script[key])) throw new Error(`${label}.${key} 字段应为数组`);
     }
@@ -1130,14 +1147,16 @@
     }
   }
 
-  function checkScript(script, label) {
+  // unquoted 会在撤回授权后整体替换 script：它必须和顶层一样完整校验，且不能再带 unquoted 或采访引用，
+  // 否则撤回后落盘与恢复的仍是未校验、未授权的那一份。
+  function checkScript(script, label, nested = false) {
     checkScriptShape(script, label);
     if (script.unquoted !== undefined) {
-      checkScriptShape(script.unquoted, `${label}.unquoted`);
-      // 撤回授权后会整体换成未引用版本，它不能再带采访引用，否则重新粗剪会把原话带回时间线。
-      if (script.unquoted.interview !== undefined) throw new Error(`${label}.unquoted 不应包含采访引用`);
+      if (nested) throw new Error(`${label}不应再嵌套未引用版本（unquoted）`);
+      checkScript(script.unquoted, `${label}.unquoted`, true);
     }
     if (script.interview !== undefined) {
+      if (nested) throw new Error(`${label}不应包含采访引用`);
       const ref = script.interview;
       if (!isObject(ref)) throw new Error(`${label}.interview 应为对象`);
       if (ref.text !== undefined && !isText(ref.text)) throw new Error(`${label}.interview.text 应为字符串`);
@@ -1175,7 +1194,10 @@
     for (const [key, value] of Object.entries(data.brief)) {
       if (value !== null && !isText(value)) throw new Error(`brief.${key} 字段应为字符串`);
     }
-    if (data.brief.duration && !/^\d+(\.\d+)?$/.test(data.brief.duration)) throw new Error("brief.duration 应为数字（秒）");
+    // 目标时长会被字幕按比例换算：0、空串或 null 会让换算除零，字幕静默清空。
+    const duration = data.brief.duration;
+    if (duration !== undefined && (!isText(duration) || !/^\d+(\.\d+)?$/.test(duration) || Number(duration) <= 0))
+      throw new Error("brief.duration 应为大于 0 的数字（秒）");
     // 平台决定包装面板的渠道：表单里没有的值会让渠道查找失败并中断导入。
     const platform = els.briefForm.elements.platform;
     if (data.brief.platform && platform && ![...platform.options].some(option => option.value === data.brief.platform))
@@ -1187,7 +1209,8 @@
     const assetIds = new Set();
     assets.forEach((asset, index) => {
       const at = `第 ${index + 1} 个素材`;
-      if (!isObject(asset) || !isText(asset.id) || !asset.id) throw new Error(`${at}缺少 id`);
+      if (!isObject(asset)) throw new Error(`${at}不是对象`);
+      checkId(asset.id, at);
       if (asset.type !== undefined && !isText(asset.type)) throw new Error(`${at}的 type 字段应为字符串`);
       if (asset.analysis !== undefined && asset.analysis !== null) {
         const analysis = asset.analysis;
@@ -1218,7 +1241,7 @@
     const clips = data.editDecisionList.map((clip, index) => {
       const at = `时间线第 ${index + 1} 段`;
       if (!isObject(clip)) throw new Error(`${at}不是对象`);
-      if (!isText(clip.id) || !clip.id) throw new Error(`${at}缺少 id`);
+      checkId(clip.id, at);
       if (!isText(clip.assetId) || !assetIds.has(clip.assetId)) throw new Error(`${at}引用了不存在的素材`);
       if (!isTime(clip.start) || !isTime(clip.end) || clip.end <= clip.start) throw new Error(`${at}的入点或出点无效`);
       if (clip.role !== undefined && !isText(clip.role)) throw new Error(`${at}的镜头用途应为字符串`);
@@ -1245,7 +1268,8 @@
       return restored;
     });
     suggestions.forEach((item, index) => {
-      if (!isObject(item) || !isText(item.id)) throw new Error(`第 ${index + 1} 条建议缺少 id`);
+      if (!isObject(item)) throw new Error(`第 ${index + 1} 条建议不是对象`);
+      checkId(item.id, `第 ${index + 1} 条建议`);
     });
     const script = data.script ?? null;
     if (script !== null) checkScript(script, "script");
@@ -1258,7 +1282,7 @@
 
   function renderProject(reload = false) {
     if (state.script) renderScript();
-    else { els.scriptEmpty.classList.remove("hidden"); els.scriptOutput.classList.add("hidden"); els.scriptMeta.textContent = "等待生成"; }
+    else showEmptyScript();
     updatePreviewRatio();
     els.captionTrack.replaceChildren();
     renderAssets(); renderTimeline(); renderSuggestions(); updateAnalysisBoard(); resetProgram(reload);
@@ -1295,15 +1319,24 @@
     } catch (error) {
       Object.assign(state, previous);
       syncBriefForm();
-      try { renderProject(state.timeline.length > 0); } catch {}
-      const failure = new Error(`导入失败，当前项目未改动：${error.message}`);
+      let rerender = null;
+      try { renderProject(state.timeline.length > 0); } catch (failure) { rerender = failure; }
+      const failure = new Error(`导入失败，当前项目未改动：${error.message}${rerender ? `（恢复旧工程时出错：${rerender.message}）` : ""}`);
       failure.rolledBack = true;
       throw failure;
     }
     previous.assets.forEach(asset => { if (asset.url) URL.revokeObjectURL(asset.url); });
+    // 预览区仍指向已回收的旧素材：清掉画面，避免把上一工程的镜头当成新工程。
+    auditionEnd = null;
+    els.previewVideo.pause();
+    els.previewVideo.removeAttribute("src");
+    els.previewVideo.load();
+    els.previewPlaceholder.classList.remove("hidden");
     // 采访原话与配画必须丢弃：即使模块重置出错，也不能让未授权原话留在工程里。
     const tainted = project.clips.some(clip => clip.interview) || Boolean(project.script?.interview || project.script?.unquoted);
-    const words = project.script?.interview?.text || "";
+    // 撤回时要按原话删掉卖点里的引用：script.interview 缺 text 时退回时间线采访句，避免原话留在策划里。
+    const words = project.script?.interview?.text
+      || project.clips.flatMap(clip => clip.interview?.parts?.map(part => part.text) || []).join("");
     let failure = null;
     const attempt = run => { try { run(); } catch (error) { failure = failure || error; } };
     attempt(() => window.YH.founder.reset());
@@ -1496,13 +1529,43 @@
     totalDuration
   };
 
+  // 本地存档可能来自旧版本或被手工改过：先校验再装入，坏存档丢弃并自愈，不能让它打断整页启动。
   function restore() {
-    try {
-      const saved = JSON.parse(localStorage.getItem("yanhu-project"));
-      if (saved?.brief) { state.brief = saved.brief; Object.entries(saved.brief).forEach(([key, value]) => { if (els.briefForm.elements[key]) els.briefForm.elements[key].value = value; }); }
-      if (saved?.script) { state.script = saved.script; renderScript(); }
-    } catch {}
-    updatePreviewRatio(); renderAssets(); renderTimeline(); renderSuggestions(); updateAnalysisBoard(); resetProgram(false); checkAiStatus();
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem("yanhu-project")); }
+    catch { saved = null; }
+    if (isObject(saved?.brief)) {
+      const brief = { ...initialBrief, ...saved.brief };
+      const seconds = Number(brief.duration);
+      if (!Number.isFinite(seconds) || seconds <= 0) brief.duration = initialBrief.duration;
+      state.brief = brief;
+      Object.entries(brief).forEach(([key, value]) => { if (els.briefForm.elements[key]) els.briefForm.elements[key].value = value ?? ""; });
+    }
+    if (saved?.script) {
+      let problem = null;
+      try { checkScript(saved.script, "本地保存的剧本"); }
+      catch (error) { problem = error; }
+      // 存档里若还留着未引用版本，一律按未引用版本恢复：未授权原话不能回到剧本面板。
+      if (!problem) {
+        try { state.script = saved.script.unquoted || saved.script; renderScript(); }
+        catch (error) { problem = error; }
+      }
+      if (problem) {
+        state.script = null;
+        showEmptyScript();
+        try { localStorage.setItem("yanhu-project", JSON.stringify({ brief: state.brief, script: null })); } catch {}
+        console.warn(`[盐火] 已丢弃无法校验的本地剧本：${problem.message}`);
+        toast("本地保存的剧本已损坏，已丢弃，请重新生成剧本");
+      }
+    }
+    const step = (label, run) => { try { run(); } catch (error) { console.warn(`[盐火] 启动步骤「${label}」失败：${error.message}`); } };
+    step("预览画幅", updatePreviewRatio);
+    step("素材库", renderAssets);
+    step("时间线", renderTimeline);
+    step("建议", renderSuggestions);
+    step("分析面板", updateAnalysisBoard);
+    step("成片预览", () => resetProgram(false));
+    step("AI 状态", checkAiStatus);
   }
   restore();
   notifyTimeline();
