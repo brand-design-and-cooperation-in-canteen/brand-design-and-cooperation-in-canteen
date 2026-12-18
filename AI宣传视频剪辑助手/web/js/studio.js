@@ -7,6 +7,7 @@
   const creditInput = $("#adCredit"), locationInput = $("#adLocation");
   const framingDetails = $("#adFraming"), volumeInput = $("#adVolume"), speechLevelInput = $("#adSpeechLevel");
   const evLabel = $("#adEVLabel"), warmLabel = $("#adWarmLabel");
+  const gifFps = $("#adGifFps"), gifWidth = $("#adGifWidth");
   const rate = 24000, duration = 15, fps = 24;
   const pictures = new Map();
   const footage = window.YH.liveShots;
@@ -1291,7 +1292,7 @@
       }
     }
     for (const control of [preset, play, timeline, $("#adSettings"), $("#adExport"), $("#adInsert"),
-      $("#adCover"), $("#newProjectBtn"), $("#promoAd"), ...strip.children]) control.disabled = value;
+      $("#adCover"), $("#newProjectBtn"), $("#promoAd"), $("#adGif"), gifFps, gifWidth, ...strip.children]) control.disabled = value;
     if (!value && scenes) select(index);
     $("#adCancel").hidden = !value;
     $("#adCancel").textContent = "取消";
@@ -1315,6 +1316,54 @@
     } else window.YH.subtitles.download(blob, name, "video/mp4");
     status.textContent = insert ? "短片已加入素材库" : "已导出竖屏 MP4 · 1080 × 1920";
   }
+  // 15 秒 MP4 直出：优先 EDL，其次 WebCodecs 封装，最后 MJPEG 流式合成；warn=false 时跳过音频告警（GIF 无声）
+  async function produceFilm(signal, warn = true) {
+    const audio = await mix();
+    if (warn) {
+      const {last, gapStart, gap} = audition.activity(audio);
+      const warnings = [];
+      if (!last) warnings.push("全片静音");
+      if (gap > 2) warnings.push(`从 ${gapStart.toFixed(1)} 秒起连续 ${gap.toFixed(1)} 秒低电平`);
+      if (last && timing.value !== "keep" && duration - last > 2) {
+        warnings.push(`片尾约 ${(duration - last).toFixed(1)} 秒低电平`);
+      }
+      if (!(activeTake && timing.value === "mute") && warnings.length &&
+          !confirm(warnings.join("，") + "。仍要导出吗？")) {
+        status.textContent = "已暂停导出，请复听混音或补入现场招呼";
+        return null;
+      }
+    }
+    const pcm = audioToPcmInt16(audio);
+    let blob = await tryExportEdl(pcm, signal).catch(err => {
+      if (signal.aborted) throw err;
+      return null;
+    });
+    if (!blob) {
+      signal.throwIfAborted();
+      blob = await tryExportWebCodecs(pcm, signal);
+    }
+    if (!blob) {
+      const surface = getExportSurface();
+      const parts = [pcm];
+      let size = pcm.byteLength;
+      for (let i = 0; i < fps * duration; i++) {
+        signal.throwIfAborted();
+        await prepareFrame(i / fps, signal);
+        draw(i / fps, surface.ctx, true);
+        const frame = await jpeg(surface.canvas);
+        size += frame.size;
+        if (size > 200 * 1024 * 1024) throw new Error("画面数据超过 200 MB，请更换素材后重试");
+        parts.push(frame);
+        if (i % 6 === 0) status.textContent = `正在生成画面 ${Math.round(i * 100 / (duration * fps))}%`;
+      }
+      status.textContent = "正在合成声音与画面…";
+      const response = await fetch("/api/studio/film", {method: "POST", signal, body: new Blob(parts)});
+      if (!response.ok) throw new Error((await response.json()).error || "短片合成失败");
+      blob = await response.blob();
+    }
+    return blob;
+  }
+
   async function exportFilm(insert) {
     await ensurePresetImages();
     window.YH.founder.recheck();
@@ -1336,47 +1385,8 @@
     const {signal} = exporting;
     busy(true);
     try {
-      const audio = await mix();
-      const {last, gapStart, gap} = audition.activity(audio);
-      const warnings = [];
-      if (!last) warnings.push("全片静音");
-      if (gap > 2) warnings.push(`从 ${gapStart.toFixed(1)} 秒起连续 ${gap.toFixed(1)} 秒低电平`);
-      if (last && timing.value !== "keep" && duration - last > 2) {
-        warnings.push(`片尾约 ${(duration - last).toFixed(1)} 秒低电平`);
-      }
-      if (!(activeTake && timing.value === "mute") && warnings.length &&
-          !confirm(warnings.join("，") + "。仍要导出吗？")) {
-        status.textContent = "已暂停导出，请复听混音或补入现场招呼";
-        return;
-      }
-      const pcm = audioToPcmInt16(audio);
-      let blob = await tryExportEdl(pcm, signal).catch(err => {
-        if (signal.aborted) throw err;
-        return null;
-      });
-      if (!blob) {
-        signal.throwIfAborted();
-        blob = await tryExportWebCodecs(pcm, signal);
-      }
-      if (!blob) {
-        const surface = getExportSurface();
-        const parts = [pcm];
-        let size = pcm.byteLength;
-        for (let i = 0; i < fps * duration; i++) {
-          signal.throwIfAborted();
-          await prepareFrame(i / fps, signal);
-          draw(i / fps, surface.ctx, true);
-          const frame = await jpeg(surface.canvas);
-          size += frame.size;
-          if (size > 200 * 1024 * 1024) throw new Error("画面数据超过 200 MB，请更换素材后重试");
-          parts.push(frame);
-          if (i % 6 === 0) status.textContent = `正在生成画面 ${Math.round(i * 100 / (duration * fps))}%`;
-        }
-        status.textContent = "正在合成声音与画面…";
-        const response = await fetch("/api/studio/film", {method: "POST", signal, body: new Blob(parts)});
-        if (!response.ok) throw new Error((await response.json()).error || "短片合成失败");
-        blob = await response.blob();
-      }
+      const blob = await produceFilm(signal);
+      if (!blob) return;
       signal.throwIfAborted();
       window.YH.founder.recheck();
       signal.throwIfAborted();
@@ -1393,6 +1403,62 @@
   }
   $("#adExport").onclick = () => exportFilm(false);
   $("#adInsert").onclick = () => exportFilm(true);
+  // GIF 导出：复用已直出的 15 秒 MP4（缓存命中则不再重渲染），交由服务端调色板量化并控制体积
+  async function exportGif() {
+    await ensurePresetImages();
+    window.YH.founder.recheck();
+    if (exporting) return;
+    const missing = scenes.findIndex(s => !visual(s));
+    if (missing >= 0) {
+      seek(scenes[missing].start + .6);
+      status.textContent = `请为第 ${missing + 1} 镜选择素材`;
+      return;
+    }
+    stop();
+    const initial = filmState();
+    exporting = new AbortController();
+    const {signal} = exporting;
+    busy(true);
+    try {
+      const reuse = matchesFilm(cachedFilm, initial);
+      const blob = reuse ? cachedFilm.blob : await produceFilm(signal, false);
+      if (!blob) return;
+      signal.throwIfAborted();
+      window.YH.founder.recheck();
+      signal.throwIfAborted();
+      if (!matchesFilm(initial, filmState())) throw new Error("导出期间素材或参数已变化，请重新导出");
+      if (!reuse) cachedFilm = {...initial, blob};
+      status.textContent = "正在生成 GIF…";
+      let response;
+      try {
+        response = await fetch("/api/studio/gif", {
+          method: "POST",
+          signal,
+          headers: {"Content-Type": "video/mp4", "X-Gif-Fps": gifFps.value, "X-Gif-Width": gifWidth.value},
+          body: blob
+        });
+      } catch (error) {
+        if (signal.aborted) throw error;
+        throw new Error("无法连接本地服务，请确认工作台仍在运行后重试");
+      }
+      if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || "GIF 生成失败，请重试");
+      const gif = await response.blob();
+      let info = null;
+      try { info = JSON.parse(response.headers.get("X-Gif-Info") || "null"); } catch { info = null; }
+      window.YH.subtitles.download(gif, `${scenes[0].title || "品牌短片"}.gif`, "image/gif");
+      const applied = info ? `${info.width} × ${info.height} · ${info.fps} 帧/秒 · ${(info.bytes / 1000000).toFixed(1)} MB` : "";
+      status.textContent = !info ? "已导出 GIF"
+        : info.downgraded ? `已导出 GIF（体积超限，已自动降档为 ${applied}）`
+        : `已导出 GIF · ${applied}`;
+    } catch (error) {
+      status.textContent = signal.aborted ? "已取消导出" : (error.message || "GIF 导出失败，请重试");
+    } finally {
+      exporting = null;
+      busy(false);
+      seek(time);
+    }
+  }
+  $("#adGif").onclick = () => exportGif();
   $("#adCancel").onclick = () => speechJob ? cancelSpeech() : (tracking || exporting)?.abort();
   $("#adCover").onclick = async () => {
     await ensurePresetImages();
