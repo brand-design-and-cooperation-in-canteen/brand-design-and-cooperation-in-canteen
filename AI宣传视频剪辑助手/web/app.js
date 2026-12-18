@@ -747,7 +747,8 @@
     toast(matched.length ? `已匹配 ${matched.length} 个镜头，待补 ${missing.length} 场` : `已按内容质量生成 ${state.timeline.length} 个片段`);
   }
 
-  $("#autoCutBtn").addEventListener("click", autoCut);
+  // 粗剪中途抛错时给出可读提示：直接绑定 async 函数会把异常吞成未处理的 Promise rejection。
+  $("#autoCutBtn").addEventListener("click", () => autoCut().catch(error => toast(`智能成片失败：${error.message}`)));
   $("#clearTimelineBtn").addEventListener("click", () => {
     if (!state.timeline.length) return;
     remember(); stopProgram(); state.timeline = []; state.suggestions = []; state.selectedClipId = null; renderTimeline(); renderSuggestions(); resetProgram(false); toast("时间线已清空，可撤销恢复");
@@ -1124,6 +1125,8 @@
       for (const key of ["start", "duration"]) {
         if (shot[key] !== undefined && !isTime(shot[key])) throw new Error(`${label}第 ${index + 1} 个分镜的 ${key} 应为数字`);
       }
+      // name 会进 director.matchStory 的角色表查表：数组或对象会在粗剪时抛错，导入阶段就拦下。
+      if (shot.name !== undefined && !isText(shot.name)) throw new Error(`${label}第 ${index + 1} 个分镜的 name 应为字符串`);
     });
     // 这些字段会直接进字幕与导出：类型错了要到成片渲染才抛错，导入阶段就要拦下。
     for (const key of ["hook", "voiceover", "music", "engine"]) {
