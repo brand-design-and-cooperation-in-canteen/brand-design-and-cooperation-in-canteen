@@ -589,14 +589,15 @@ h1 { margin: 7px 0 0; font-family: STKaiti, KaiTi, serif; font-size: clamp(23px,
 .track-label small, .timeline-clip small, .clip-inspector > span, .analysis-title small,
 .analysis-badge, .analysis-explainer span, .metric-grid small, .analysis-log, .api-note span,
 .copilot-title small, .suggestion-card .tag, .command-hints, .menu-card dt, .menu-tags span,
-.warn-chip, .price-band, .shot-tech span, .shot-prompt small { font-size: 10px; }
+.warn-chip, .price-band, .shot-tech span, .shot-prompt small, .paper-title em { font-size: 10px; }
+.analysis-log div { font-size: 10px; }
 
 /* 1) 次要文字对比度 */
 .panel-toolbar small, .timeline-head small, .ruler, .caption-track > span,
 .clip-inspector > span, .timeline-hint, .analysis-title small, .metric-grid small,
 .api-note span, .copilot-title small, .command-hints, .menu-card dt, .shot-tech span,
 .shot-prompt small, .asset-info small, .drop-zone small, .render-fields label,
-#renderProgressText { color: var(--ink-muted); }
+#renderProgressText, .paper-title em { color: var(--ink-muted); }
 /* 中价带徽章原本 4.25:1，未达 AA；本次顺手加深（其余两档实测已达标） */
 .price-band.band-mid { color: #6f5015; }
 /* 复验时发现的三处既有低对比度，一并补齐 */
@@ -604,6 +605,13 @@ h1 { margin: 7px 0 0; font-family: STKaiti, KaiTi, serif; font-size: clamp(23px,
 .track-label small, .analysis-badge { color: var(--ink-soft); }
 /* 侧栏是深底，方向相反：把说明文字提亮到约 6.2:1 */
 .engine-note small { color: #a99f96; }
+.step small { color: #968c82; }
+/* 复核指出 `.topbar .eyebrow`（0,2,0）在 ≤470px 会压过上面的 `.eyebrow`（0,1,0），补一条同特异性规则 */
+.topbar .eyebrow { font-size: 11px; }
+/* 侧栏内容在矮视口（如 1440×700）会溢出底边，改为可纵向滚动 */
+.sidebar { overflow-y: auto; scrollbar-width: thin; }
+/* 素材卡的「添加到时间线」按钮原先只有 :hover 显现，键盘聚焦时不可见 */
+.asset-card:focus-within .asset-add { opacity: 1; }
 
 /* 2) 键盘焦点可见 */
 :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
@@ -614,14 +622,10 @@ h1 { margin: 7px 0 0; font-family: STKaiti, KaiTi, serif; font-size: clamp(23px,
 .sidebar :focus-visible, .program-monitor :focus-visible, .preview-panel :focus-visible,
 .studio-screen :focus-visible, .film-take :focus-visible { outline-color: #f2c65d; }
 
-/* 3) 尊重系统「减少动态效果」 */
+/* 3) 尊重系统「减少动态效果」（本文件当前没有 @keyframes / animation 声明，故只处理过渡与平滑滚动） */
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
-  *, *::before, *::after {
-    animation-duration: .01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: .01ms !important;
-  }
+  *, *::before, *::after { transition-duration: .01ms !important; }
   .button:hover { transform: none; }
 }
 
@@ -630,6 +634,8 @@ h1 { margin: 7px 0 0; font-family: STKaiti, KaiTi, serif; font-size: clamp(23px,
   .steps {
     scrollbar-width: none;
     scroll-snap-type: x proximity;
+    /* padding-block 给焦点描边留出空间：.steps 是 overflow-x:auto 的滚动容器，会连带裁掉上下边 */
+    padding-block: 5px;
     -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 30px), transparent);
     mask-image: linear-gradient(90deg, #000 calc(100% - 30px), transparent);
   }
