@@ -1087,7 +1087,65 @@
   });
 
   // 导出与导入共用同一份格式标识；tests/test_structure.py 会校验 version 与 yanhu.version.VERSION 一致。
+  // 导入只比对主.次版本（0.4.x 互通）；升到 0.5 后会拒绝 0.4 导出的文件，需要重新导出。
   const PROJECT_FORMAT = { version: "0.4.1", engine: "yanhu-editor" };
+
+  const isObject = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+  const isText = value => typeof value === "string";
+  const isTime = value => Number.isFinite(value);
+
+  // 转写会被字幕、说话人识别和采访推荐直接消费，字段缺失会在渲染时抛错。
+  function checkTranscript(source, label) {
+    if (!isObject(source) || !Array.isArray(source.segments)) throw new Error(`${label}缺少 segments 数组`);
+    source.segments.forEach((cue, index) => {
+      if (!isObject(cue) || !isText(cue.text) || !isTime(cue.start) || !isTime(cue.end))
+        throw new Error(`${label}第 ${index + 1} 段缺少文本或时间`);
+      if (cue.speakerRole !== undefined && !isText(cue.speakerRole)) throw new Error(`${label}第 ${index + 1} 段的说话人无效`);
+    });
+  }
+
+  function checkScriptShape(script, label) {
+    if (!isObject(script)) throw new Error(`${label}应为对象`);
+    if (!Array.isArray(script.shots) || script.shots.some(shot => !isObject(shot))) throw new Error(`${label}.shots 字段缺失或含无效分镜`);
+    script.shots.forEach((shot, index) => {
+      for (const key of ["start", "duration"]) {
+        if (shot[key] !== undefined && !isTime(shot[key])) throw new Error(`${label}第 ${index + 1} 个分镜的 ${key} 应为数字`);
+      }
+    });
+    for (const key of ["tags", "captions", "storyCues", "checklist"]) {
+      if (script[key] !== undefined && !Array.isArray(script[key])) throw new Error(`${label}.${key} 字段应为数组`);
+    }
+    if (script.captions?.some(text => !isText(text))) throw new Error(`${label}.captions 应为字符串数组`);
+    if (script.checklist?.some(item => !isObject(item))) throw new Error(`${label}.checklist 应为对象数组`);
+    script.storyCues?.forEach((cue, index) => {
+      if (!isObject(cue) || !isText(cue.text) || !isTime(cue.start) || !isTime(cue.end))
+        throw new Error(`${label}第 ${index + 1} 条字幕缺少文本或时间`);
+    });
+    if (script.compliance !== undefined && (!isObject(script.compliance) || !Array.isArray(script.compliance.hits)))
+      throw new Error(`${label}.compliance.hits 字段应为数组`);
+    if (script.publishing !== undefined) {
+      if (!isObject(script.publishing) || !Array.isArray(script.publishing.titles)) throw new Error(`${label}.publishing.titles 字段应为数组`);
+      if (script.publishing.hashtags !== undefined && !Array.isArray(script.publishing.hashtags))
+        throw new Error(`${label}.publishing.hashtags 字段应为数组`);
+    }
+  }
+
+  function checkScript(script, label) {
+    checkScriptShape(script, label);
+    if (script.unquoted !== undefined) {
+      checkScriptShape(script.unquoted, `${label}.unquoted`);
+      // 撤回授权后会整体换成未引用版本，它不能再带采访引用，否则重新粗剪会把原话带回时间线。
+      if (script.unquoted.interview !== undefined) throw new Error(`${label}.unquoted 不应包含采访引用`);
+    }
+    if (script.interview !== undefined) {
+      const ref = script.interview;
+      if (!isObject(ref)) throw new Error(`${label}.interview 应为对象`);
+      if (ref.text !== undefined && !isText(ref.text)) throw new Error(`${label}.interview.text 应为字符串`);
+      if (!isText(ref.assetId) || !isTime(ref.start) || !isTime(ref.end)) throw new Error(`${label}.interview 缺少素材或时间范围`);
+      // 导入文件不带采访授权：必须能切到未引用版本，否则原话会留在分镜和字幕里。
+      if (script.unquoted === undefined) throw new Error(`${label}含采访原话但缺少未引用版本（unquoted），无法在未授权状态下导入`);
+    }
+  }
 
   $("#exportBtn").addEventListener("click", () => {
     window.YH.founder.recheck();
@@ -1108,89 +1166,154 @@
     let data;
     try { data = JSON.parse(text); }
     catch { throw new Error("文件不是有效的 JSON，请选择盐火导出的项目文件"); }
-    if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("文件内容不是项目对象");
+    if (!isObject(data)) throw new Error("文件内容不是项目对象");
     if (data.engine !== PROJECT_FORMAT.engine) throw new Error("不是盐火导出的项目文件（engine 字段不符）");
-    if (typeof data.version !== "string") throw new Error("缺少 version 字段，无法确认文件版本");
+    if (!isText(data.version)) throw new Error("缺少 version 字段，无法确认文件版本");
     if (data.version.split(".").slice(0, 2).join(".") !== PROJECT_FORMAT.version.split(".").slice(0, 2).join("."))
       throw new Error(`项目版本 ${data.version} 与当前版本 ${PROJECT_FORMAT.version} 不匹配`);
-    if (!data.brief || typeof data.brief !== "object" || Array.isArray(data.brief)) throw new Error("缺少 brief 字段（策划信息）");
+    if (!isObject(data.brief)) throw new Error("缺少 brief 字段（策划信息）");
     for (const [key, value] of Object.entries(data.brief)) {
-      if (value !== null && typeof value !== "string") throw new Error(`brief.${key} 字段应为字符串`);
+      if (value !== null && !isText(value)) throw new Error(`brief.${key} 字段应为字符串`);
     }
+    if (data.brief.duration && !/^\d+(\.\d+)?$/.test(data.brief.duration)) throw new Error("brief.duration 应为数字（秒）");
+    // 平台决定包装面板的渠道：表单里没有的值会让渠道查找失败并中断导入。
+    const platform = els.briefForm.elements.platform;
+    if (data.brief.platform && platform && ![...platform.options].some(option => option.value === data.brief.platform))
+      throw new Error(`brief.platform「${data.brief.platform}」不在可选平台列表中`);
     if (!Array.isArray(data.editDecisionList)) throw new Error("缺少 editDecisionList 字段（时间线）");
     const assets = data.assets ?? [], suggestions = data.suggestions ?? [];
     if (!Array.isArray(assets)) throw new Error("assets 字段应为数组");
     if (!Array.isArray(suggestions)) throw new Error("suggestions 字段应为数组");
     const assetIds = new Set();
     assets.forEach((asset, index) => {
-      if (!asset || typeof asset !== "object" || typeof asset.id !== "string" || !asset.id) throw new Error(`第 ${index + 1} 个素材缺少 id`);
-      if (asset.analysis && (typeof asset.analysis.score !== "number" || !Array.isArray(asset.analysis.tags) || !Array.isArray(asset.analysis.segments)))
-        throw new Error(`第 ${index + 1} 个素材的 analysis 字段不完整`);
+      const at = `第 ${index + 1} 个素材`;
+      if (!isObject(asset) || !isText(asset.id) || !asset.id) throw new Error(`${at}缺少 id`);
+      if (asset.type !== undefined && !isText(asset.type)) throw new Error(`${at}的 type 字段应为字符串`);
+      if (asset.analysis !== undefined && asset.analysis !== null) {
+        const analysis = asset.analysis;
+        if (!isObject(analysis) || !isTime(analysis.score) || !Array.isArray(analysis.tags) || !Array.isArray(analysis.segments))
+          throw new Error(`${at}的 analysis 字段不完整`);
+        analysis.segments.forEach((segment, order) => {
+          if (!isObject(segment) || !isTime(segment.start) || !isTime(segment.end))
+            throw new Error(`${at}第 ${order + 1} 个推荐片段缺少时间范围`);
+          for (const key of ["score", "motion"]) {
+            if (segment[key] !== undefined && !isTime(segment[key])) throw new Error(`${at}第 ${order + 1} 个推荐片段的 ${key} 应为数字`);
+          }
+        });
+      }
+      if (asset.semantic !== undefined && asset.semantic !== null) {
+        const semantic = asset.semantic;
+        if (!isObject(semantic)) throw new Error(`${at}的 semantic 字段应为对象`);
+        for (const key of ["tags", "moments", "story_roles"]) {
+          if (semantic[key] !== undefined && !Array.isArray(semantic[key])) throw new Error(`${at}的 semantic.${key} 应为数组`);
+        }
+        semantic.moments?.forEach((moment, order) => {
+          if (!isObject(moment) || !isTime(moment.time)) throw new Error(`${at}第 ${order + 1} 个精彩时刻缺少时间`);
+        });
+        if (semantic.transcript !== undefined && semantic.transcript !== null) checkTranscript(semantic.transcript, `${at}的 semantic.transcript`);
+      }
+      if (asset.offlineTranscript !== undefined && asset.offlineTranscript !== null) checkTranscript(asset.offlineTranscript, `${at}的 offlineTranscript`);
       assetIds.add(asset.id);
     });
     const clips = data.editDecisionList.map((clip, index) => {
       const at = `时间线第 ${index + 1} 段`;
-      if (!clip || typeof clip !== "object") throw new Error(`${at}不是对象`);
-      if (typeof clip.id !== "string" || !clip.id) throw new Error(`${at}缺少 id`);
-      if (typeof clip.assetId !== "string" || !assetIds.has(clip.assetId)) throw new Error(`${at}引用了不存在的素材`);
-      if (!Number.isFinite(clip.start) || !Number.isFinite(clip.end) || clip.end <= clip.start) throw new Error(`${at}的入点或出点无效`);
-      if (clip.interview && !Array.isArray(clip.interview.parts)) throw new Error(`${at}的采访信息缺少 parts`);
-      if (clip.cutaway && (typeof clip.cutaway.asset !== "string" || !Number.isFinite(clip.cutaway.start) || !Number.isFinite(clip.cutaway.duration) || !Number.isFinite(clip.cutaway.at)))
-        throw new Error(`${at}的配画信息不完整`);
-      if (clip.storyMatch && (!Number.isFinite(clip.storyMatch.start) || !Number.isFinite(clip.storyMatch.end))) throw new Error(`${at}的分镜匹配信息不完整`);
+      if (!isObject(clip)) throw new Error(`${at}不是对象`);
+      if (!isText(clip.id) || !clip.id) throw new Error(`${at}缺少 id`);
+      if (!isText(clip.assetId) || !assetIds.has(clip.assetId)) throw new Error(`${at}引用了不存在的素材`);
+      if (!isTime(clip.start) || !isTime(clip.end) || clip.end <= clip.start) throw new Error(`${at}的入点或出点无效`);
+      if (clip.role !== undefined && !isText(clip.role)) throw new Error(`${at}的镜头用途应为字符串`);
+      if (clip.interview !== undefined && clip.interview !== null) {
+        if (!isObject(clip.interview) || !Array.isArray(clip.interview.parts)) throw new Error(`${at}的采访信息缺少 parts`);
+        clip.interview.parts.forEach((part, order) => {
+          if (!isObject(part) || !isText(part.text) || !isTime(part.start) || !isTime(part.end))
+            throw new Error(`${at}的采访第 ${order + 1} 句缺少文本或时间`);
+        });
+      }
+      if (clip.cutaway !== undefined && clip.cutaway !== null) {
+        const cutaway = clip.cutaway;
+        if (!isObject(cutaway) || !isText(cutaway.asset) || !isTime(cutaway.start) || !isTime(cutaway.duration) || !isTime(cutaway.at))
+          throw new Error(`${at}的配画信息不完整`);
+      }
+      if (clip.storyMatch !== undefined && clip.storyMatch !== null
+        && (!isObject(clip.storyMatch) || !isTime(clip.storyMatch.start) || !isTime(clip.storyMatch.end)))
+        throw new Error(`${at}的分镜匹配信息不完整`);
       const restored = { ...clip };
       delete restored.order;
       delete restored.duration;
+      // 配画登记不在导出范围：导入后登记表是空的，面板里没有撤回入口，直接丢弃。
+      delete restored.cutaway;
       return restored;
     });
     suggestions.forEach((item, index) => {
-      if (!item || typeof item !== "object" || typeof item.id !== "string") throw new Error(`第 ${index + 1} 条建议缺少 id`);
+      if (!isObject(item) || !isText(item.id)) throw new Error(`第 ${index + 1} 条建议缺少 id`);
     });
     const script = data.script ?? null;
-    if (script !== null) {
-      if (typeof script !== "object" || Array.isArray(script)) throw new Error("script 字段应为对象");
-      if (!Array.isArray(script.shots) || script.shots.some(shot => !shot || typeof shot !== "object")) throw new Error("script.shots 字段缺失或含无效分镜");
-      for (const key of ["tags", "captions", "storyCues", "checklist"]) {
-        if (script[key] !== undefined && !Array.isArray(script[key])) throw new Error(`script.${key} 字段应为数组`);
-      }
-      if (script.compliance && !Array.isArray(script.compliance.hits)) throw new Error("script.compliance.hits 字段应为数组");
-      if (script.publishing && !Array.isArray(script.publishing.titles)) throw new Error("script.publishing.titles 字段应为数组");
-    }
+    if (script !== null) checkScript(script, "script");
     return { brief: data.brief, script, assets, clips, suggestions };
   }
 
-  function applyProject(project) {
-    scriptRevision++;
-    window.YH.founder.reset();
-    resetCutaways();
-    window.YH.studio.reset();
-    stopProgram();
-    state.assets.forEach(asset => { if (asset.url) URL.revokeObjectURL(asset.url); });
-    state.assets = project.assets.map(asset => ({
-      id: asset.id, name: String(asset.name ?? "未命名素材"), size: Number(asset.size) || 0,
-      duration: Number(asset.duration) || 0, type: asset.type || "video",
-      status: asset.status === "ready" && asset.analysis ? "ready" : "pending",
-      analysis: asset.analysis || null,
-      semanticStatus: asset.semanticStatus === "ready" && asset.semantic ? "ready" : "pending",
-      semantic: asset.semantic || null, offlineTranscript: asset.offlineTranscript || null,
-      file: null, url: "", thumbnail: ""
-    }));
-    state.brief = { ...initialBrief, ...project.brief };
-    state.script = project.script;
-    state.timeline = project.clips;
-    state.suggestions = project.suggestions;
-    state.selectedClipId = null;
-    state.history = [];
-    state.future = [];
-    state.captionsEnabled = true;
+  function syncBriefForm() {
     Object.entries(state.brief).forEach(([key, value]) => { if (els.briefForm.elements[key]) els.briefForm.elements[key].value = value ?? ""; });
+  }
+
+  function renderProject(reload = false) {
     if (state.script) renderScript();
     else { els.scriptEmpty.classList.remove("hidden"); els.scriptOutput.classList.add("hidden"); els.scriptMeta.textContent = "等待生成"; }
-    window.YH.promo.reset();
     updatePreviewRatio();
     els.captionTrack.replaceChildren();
-    renderAssets(); renderTimeline(); renderSuggestions(); updateAnalysisBoard(); resetProgram(false);
-    saveLocal();
+    renderAssets(); renderTimeline(); renderSuggestions(); updateAnalysisBoard(); resetProgram(reload);
+  }
+
+  // 先整体装入并渲染，成功后才清空旧模块状态；渲染中途失败则整体回滚，避免半个工程覆盖当前项目。
+  function applyProject(project) {
+    scriptRevision++;
+    const previous = { brief: state.brief, script: state.script, assets: state.assets, timeline: state.timeline,
+      suggestions: state.suggestions, selectedClipId: state.selectedClipId, history: state.history, future: state.future,
+      captionsEnabled: state.captionsEnabled, draggedClipId: state.draggedClipId };
+    try {
+      stopProgram();
+      state.assets = project.assets.map(asset => ({
+        id: asset.id, name: String(asset.name ?? "未命名素材"), size: Number(asset.size) || 0,
+        duration: Number(asset.duration) || 0, type: asset.type || "video",
+        status: asset.status === "ready" && asset.analysis ? "ready" : "pending",
+        analysis: asset.analysis || null,
+        semanticStatus: asset.semanticStatus === "ready" && asset.semantic ? "ready" : "pending",
+        semantic: asset.semantic || null, offlineTranscript: asset.offlineTranscript || null,
+        file: null, url: "", thumbnail: ""
+      }));
+      state.brief = { ...initialBrief, ...project.brief };
+      state.script = project.script;
+      state.timeline = project.clips;
+      state.suggestions = project.suggestions;
+      state.selectedClipId = null;
+      state.history = [];
+      state.future = [];
+      state.captionsEnabled = true;
+      state.draggedClipId = null;
+      syncBriefForm();
+      renderProject();
+    } catch (error) {
+      Object.assign(state, previous);
+      syncBriefForm();
+      try { renderProject(state.timeline.length > 0); } catch {}
+      const failure = new Error(`导入失败，当前项目未改动：${error.message}`);
+      failure.rolledBack = true;
+      throw failure;
+    }
+    previous.assets.forEach(asset => { if (asset.url) URL.revokeObjectURL(asset.url); });
+    // 采访原话与配画必须丢弃：即使模块重置出错，也不能让未授权原话留在工程里。
+    const tainted = project.clips.some(clip => clip.interview) || Boolean(project.script?.interview || project.script?.unquoted);
+    const words = project.script?.interview?.text || "";
+    let failure = null;
+    const attempt = run => { try { run(); } catch (error) { failure = failure || error; } };
+    attempt(() => window.YH.founder.reset());
+    attempt(() => resetCutaways());
+    attempt(() => window.YH.studio.reset());
+    attempt(() => window.YH.promo.reset());
+    if (tainted) attempt(() => { window.YH.editor.withdrawInterview(words); syncBriefForm(); });
+    attempt(() => saveLocal());
+    if (failure) throw failure;
+    return tainted;
   }
 
   function needsFile(assetId) {
@@ -1218,7 +1341,11 @@
       const drift = Math.abs(duration - asset.duration) > .5;
       Object.assign(asset, {file, url, size: file.size, type: file.type || asset.type, duration});
       renderAssets(); renderTimeline(); resetProgram(false);
-      toast(drift ? `已补回 ${asset.name}，时长与原素材不一致，请检查时间线片段范围` : `已补回 ${asset.name}`);
+      const notes = [`已补回 ${asset.name}`];
+      if (drift) notes.push("时长与原素材不一致");
+      const beyond = state.timeline.filter(clip => clip.assetId === asset.id && clip.end > duration + .05).length;
+      if (beyond) notes.push(`${beyond} 个片段的出点超出新时长，请检查片段范围`);
+      toast(notes.join("，"));
     };
     probe.onerror = () => { URL.revokeObjectURL(url); toast("无法读取这个视频文件，请更换文件"); };
   });
@@ -1228,13 +1355,19 @@
     const file = event.target.files[0];
     event.target.value = "";
     if (!file) return;
+    if (state.analysisRunning || state.semanticRunning) return toast("正在分析素材，请等待分析结束后再导入");
     let project;
     try { project = readProject(await file.text()); }
     catch (error) { return toast(error.message); }
-    if (!confirm("导入会替换当前项目的素材、时间线、剧本和建议，并重置采访授权、配画登记、包装与品牌短片，确定继续吗？")) return;
-    applyProject(project);
+    if (!confirm("导入会替换当前项目的素材、时间线、剧本和建议，并重置采访授权、配画登记、包装与品牌短片；文件里的采访片段与配画会被丢弃，需重新授权；配乐与精剪设置沿用当前值。确定继续吗？")) return;
+    let tainted = false;
+    try { tainted = applyProject(project); }
+    catch (error) { return toast(error.rolledBack ? error.message : `工程已导入，但收尾步骤出错：${error.message}`); }
+    const notes = [];
     const missing = state.assets.filter(asset => !asset.file).length;
-    toast(missing ? `已导入工程，${missing} 个素材需重新选择文件` : "已导入工程");
+    if (missing) notes.push(`${missing} 个素材需重新选择文件`);
+    if (tainted) notes.push("采访片段与配画已丢弃，需重新授权");
+    toast(notes.length ? `已导入工程，${notes.join("；")}` : "已导入工程");
   });
 
   $("#newProjectBtn").addEventListener("click", () => {
