@@ -19,7 +19,7 @@ FocuSee 公开能力（来源见文末）：
 | FocuSee 能力 | 盐火现状 | 判定 | 搬入建议 |
 | --- | --- | --- | --- |
 | 自动缩放 / 平滑推拉 | 短片工作台有 in/out/pan/still + 余弦缓动、主体框跟随 | 部分 | 已有基础，缺**关键帧编辑**；优先做"跟随主体"而非完整关键帧 |
-| 聚光灯（局部高亮） | 无 | **缺失** | **本轮已实现**（见第五节 P0-1） |
+| 聚光灯（局部高亮） | 无 | **缺失** | **已实现，随 PR #87 合入**（见第五节 P0-1） |
 | 标注 / 箭头 / 高亮 / 马赛克 | 无 | **缺失** | P0-3：先做菜品名 + 价格标签 + 箭头三种 |
 | 背景 / 边距 / 圆角 / 阴影 / 设备边框 | 仅 `contain` 纯色底、宣传叠加模糊背景 | 部分 | P1-1：竖屏成片包装（圆角 + 阴影 + 品牌底色） |
 | 自动字幕 + 字幕样式模板 | 有 SRT、字幕轨、烧录；无样式模板、无动效 | 部分 | P0-2：样式模板 + 逐词高亮 + 安全区 |
@@ -39,7 +39,7 @@ FocuSee 公开能力（来源见文末）：
 
 ### P0（比赛交付前，直接影响成片质量）
 
-#### P0-1 聚光灯强调 ✅ 本轮已实现
+#### P0-1 聚光灯强调 ✅ 已实现（随 PR #87 合入）
 
 - 现状证据：`web/js/studio.js:142-150` 只有固定上下渐变遮罩，无局部高亮。
 - 目标：每个镜头可开启聚光灯，指定区域保持原亮度，其余压暗并羽化；可跟随主体框。
@@ -147,7 +147,7 @@ star、许可证、最近推送均为 `gh api repos/<owner>/<repo>` 实测值。
 | 项目 | star | 许可证 | 最近推送 | 用途 | 盐火可参考点 |
 | --- | --- | --- | --- | --- | --- |
 | [OpenCut](https://github.com/OpenCut-app/OpenCut) | 100684 | MIT | 2026-09-24 | Web 端开源 CapCut 替代 | 多轨时间轴与剪辑点抽象 |
-| [OpenScreen](https://github.com/siddharthvaddem/openscreen) | 40039 | MIT | 2026-10-17 | Screen Studio 开源替代 | 自动缩放、背景包装、运动模糊 |
+| [OpenScreen](https://github.com/siddharthvaddem/openscreen) | 40039 | MIT（**仓库已归档**，不再维护） | 2026-10-17 | Screen Studio 开源替代 | 自动缩放、背景包装、运动模糊（只读参考，不作为依赖） |
 | [motion-canvas](https://github.com/motion-canvas/motion-canvas) | 21343 | MIT | 2026-07-02 | 代码驱动的可视化动画 | 时间轴与关键帧模型 |
 | [ffmpeg.wasm](https://github.com/ffmpegwasm/ffmpeg.wasm) | 18041 | MIT | 2026-09-29 | 浏览器内 FFmpeg | 浏览器端预览档 |
 | [fframes](https://github.com/dmtrKovalenko/fframes) | 7303 | MIT | 2026-12-17 | 编程式视频渲染框架 | 声明式 JSON → 成片 |
@@ -211,7 +211,7 @@ B站 播放量反映的是**教程/测评内容供给量**，不等于产品好�
 | --- | --- | --- | --- | --- | --- |
 | [什么神仙录屏软件，也太高级了！Screen Studio](https://www.bilibili.com/video/BV1AL411v79g) | Xuan_酱 | 34792 | — | 2023-04-19 | Screen Studio |
 | [这款录屏软件简直太过好用，终于可以卸载其他软件了！](https://www.bilibili.com/video/BV1UouL6QE6U) | 星之墨辰 | 24059 | 346 | 2026-08-08 | FocuSee |
-| [夯到爆！Github又出狠活神器！斩获36.9k Stars](https://www.bilibili.com/video/BV1ZVsu6QEC4) | 小锅饭Official | 15053 | 576 | 2026-11-16 | **Recordly（AGPL-3.0）** |
+| [夯到爆！Github又出狠活神器！斩获36.9k Stars](https://www.bilibili.com/video/BV1ZVsu6QEC4) | 小锅饭Official | 15053 | 576 | 2026-11-17 | **Recordly（AGPL-3.0）** |
 | [为什么你的录屏看起来很业余？缺了这三样东西](https://www.bilibili.com/video/BV1k5hu6kEfu) | Tech指南 | 12980 | — | 2026-08-24 | 免费录屏工具 |
 | [Windows终于有了全能录屏神器！FocuSee全方位测评！](https://www.bilibili.com/video/BV18EhGzmErz) | TK讲科技 | 12714 | 184 | 2025-08-03 | FocuSee |
 | [Screen Studio 太贵？开源平替来了](https://www.bilibili.com/video/BV1SiA3zMEyL) | 资源汇社区 | 6182 | 196 | 2026-03-22 | **Recordly（AGPL-3.0）** |
@@ -225,7 +225,7 @@ B站 播放量反映的是**教程/测评内容供给量**，不等于产品好�
 | [FocuSee录屏软件深度体验与测评，是否可以平替ScreenStudio？](https://www.bilibili.com/video/BV14qgezHEb4) | 创意树莓君 | 4141 | — | 2025-07-20 | FocuSee vs Screen Studio |
 
 **关键结论：B站 上被叫作「开源平替」的头部视频，多数指向 Recordly（AGPL-3.0，实测 38565 star），不是 OpenScreen。**
-照着这些视频去抄实现会直接踩到 AGPL；盐火只能借产品思路。真正可复用的是 OpenScreen（MIT）与 capptivo（MIT）。
+照着这些视频去抄实现会直接踩到 AGPL；盐火只能借产品思路。真正可复用的是 OpenScreen（MIT，但仓库已归档、不再维护）与 capptivo（MIT）。
 
 ### 6.2 国内剪辑软件
 
