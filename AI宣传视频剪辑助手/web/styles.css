@@ -585,18 +585,25 @@ h1 { margin: 7px 0 0; font-family: STKaiti, KaiTi, serif; font-size: clamp(23px,
 
 /* 1) 小字下限 —— 标注类 10px */
 .asset-info small, .asset-duration, .asset-tags span, .semantic-summary, .analysis-spinner,
-.monitor-head small, .transport span, .legend, .timeline-head small, .ruler,
+.monitor-head small, .transport span, .timeline-head small, .ruler,
 .track-label small, .timeline-clip small, .clip-inspector > span, .analysis-title small,
 .analysis-badge, .analysis-explainer span, .metric-grid small, .analysis-log, .api-note span,
 .copilot-title small, .suggestion-card .tag, .command-hints, .menu-card dt, .menu-tags span,
 .warn-chip, .price-band, .shot-tech span, .shot-prompt small { font-size: 10px; }
 
 /* 1) 次要文字对比度 */
-.panel-toolbar small, .legend, .timeline-head small, .ruler, .caption-track > span,
+.panel-toolbar small, .timeline-head small, .ruler, .caption-track > span,
 .clip-inspector > span, .timeline-hint, .analysis-title small, .metric-grid small,
 .api-note span, .copilot-title small, .command-hints, .menu-card dt, .shot-tech span,
 .shot-prompt small, .asset-info small, .drop-zone small, .render-fields label,
 #renderProgressText { color: var(--ink-muted); }
+/* 中价带徽章原本 4.25:1，未达 AA；本次顺手加深（其余两档实测已达标） */
+.price-band.band-mid { color: #6f5015; }
+/* 复验时发现的三处既有低对比度，一并补齐 */
+.shot time { color: var(--ink-muted); }
+.track-label small, .analysis-badge { color: var(--ink-soft); }
+/* 侧栏是深底，方向相反：把说明文字提亮到约 6.2:1 */
+.engine-note small { color: #a99f96; }
 
 /* 2) 键盘焦点可见 */
 :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
