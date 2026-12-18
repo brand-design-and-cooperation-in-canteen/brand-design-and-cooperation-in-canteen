@@ -44,6 +44,8 @@
           <div class="top-actions">
             <span id="saveState" class="save-state"></span>
             <button id="newProjectBtn" class="button ghost">新建项目</button>
+            <button id="importBtn" class="button ghost">导入项目 JSON</button>
+            <input id="importFile" type="file" accept="application/json,.json" hidden />
             <button id="exportBtn" class="button dark">导出项目 JSON</button>
           </div>
         </header>
@@ -271,6 +273,8 @@
                 <b>拖入视频片段</b>
                 <small>支持浏览器可播放的 MP4、WebM、MOV</small>
               </label>
+              <p id="assetNotice" class="panel-note" role="status" hidden></p>
+              <input id="missingAssetFile" type="file" accept="video/*" hidden />
               <div id="assetGrid" class="asset-grid"></div>
               <section class="speech-panel" aria-labelledby="speechHeading">
                 <h3 id="speechHeading">按原声选段</h3>

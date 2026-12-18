@@ -32,7 +32,7 @@
   const els = {
     briefForm: $("#briefForm"), scriptEmpty: $("#scriptEmpty"), scriptOutput: $("#scriptOutput"),
     scriptMeta: $("#scriptMeta"), fileInput: $("#fileInput"), assetGrid: $("#assetGrid"),
-    assetCount: $("#assetCount"), dropZone: $("#dropZone"), previewVideo: $("#previewVideo"),
+    assetCount: $("#assetCount"), dropZone: $("#dropZone"), assetNotice: $("#assetNotice"), previewVideo: $("#previewVideo"),
     previewPlaceholder: $("#previewPlaceholder"), previewStage: $("#previewStage"), previewCaption: $("#previewCaption"),
     videoTrack: $("#videoTrack"), captionTrack: $("#captionTrack"), timelineMeta: $("#timelineMeta"),
     clipInspector: $("#clipInspector"), suggestionList: $("#suggestionList"), toast: $("#toast"),
@@ -268,21 +268,25 @@
     document.dispatchEvent(new Event("yh:assets-updated"));
     refreshSpeechAssets();
     els.assetCount.textContent = `${state.assets.length} 个视频`;
+    const missing = state.assets.filter(asset => !asset.file).length;
+    els.assetNotice.hidden = !missing;
+    els.assetNotice.textContent = missing ? `已导入工程：${missing} 个素材需要重新选择本地文件（浏览器不允许 JSON 携带视频）。时间线、字幕和建议已还原，点击对应卡片补回文件后即可预览、分析和导出。` : "";
     els.dropZone.classList.toggle("hidden", state.assets.length > 0);
     els.assetGrid.innerHTML = state.assets.map(asset => `
       <article class="asset-card ${asset.status === "analyzing" ? "is-analyzing" : asset.status === "ready" ? "is-analyzed" : ""}" data-id="${asset.id}" tabindex="0">
-        <div class="asset-thumb">${asset.thumbnail ? `<img src="${asset.thumbnail}" alt="素材代表帧" />` : `<video src="${asset.url}" muted preload="metadata"></video>`}<span class="asset-duration">${formatTime(asset.duration)}</span></div>
-        <div class="asset-info"><b title="${esc(asset.name)}">${esc(asset.name)}</b><small>${asset.status === "analyzing" ? '<span class="analysis-spinner">正在抽帧分析…</span>' : `${(asset.size / 1024 / 1024).toFixed(1)} MB · ${asset.status === "ready" ? `质量 ${asset.analysis.score} 分` : "待分析"}`}</small>
+        <div class="asset-thumb">${asset.file ? (asset.thumbnail ? `<img src="${asset.thumbnail}" alt="素材代表帧" />` : `<video src="${asset.url}" muted preload="metadata"></video>`) : ""}<span class="asset-duration">${asset.file ? formatTime(asset.duration) : "文件未选择"}</span></div>
+        <div class="asset-info"><b title="${esc(asset.name)}">${esc(asset.name)}</b><small>${!asset.file ? "点击卡片重新选择本地文件" : asset.status === "analyzing" ? '<span class="analysis-spinner">正在抽帧分析…</span>' : `${(asset.size / 1024 / 1024).toFixed(1)} MB · ${asset.status === "ready" ? `质量 ${asset.analysis.score} 分` : "待分析"}`}</small>
         ${asset.analysis ? `<div class="asset-quality"><span>推荐度</span><div class="quality-bar"><i style="width:${asset.analysis.score}%"></i></div></div><div class="asset-tags">${asset.analysis.tags.map(tag => `<span>${esc(tag)}</span>`).join("")}${(asset.semantic?.tags || []).slice(0,4).map(tag => `<span class="semantic">${esc(tag)}</span>`).join("")}</div>` : ""}
         ${asset.semanticStatus === "analyzing" ? '<div class="semantic-summary">✦ AI 正在理解画面与语音…</div>' : asset.semantic ? `<div class="semantic-summary">✦ ${esc(asset.semantic.summary)}</div>` : ""}</div>
-        <button class="asset-add" title="添加到时间线" aria-label="添加到时间线">＋</button>
+        ${asset.file ? '<button class="asset-add" title="添加到时间线" aria-label="添加到时间线">＋</button>' : ""}
       </article>`).join("");
     $$(".asset-card", els.assetGrid).forEach(card => {
       card.addEventListener("click", event => {
         if (event.target.closest(".asset-add")) addAssetToTimeline(card.dataset.id);
+        else if (needsFile(card.dataset.id)) pickAssetFile(card.dataset.id);
         else previewAsset(card.dataset.id);
       });
-      card.addEventListener("keydown", event => { if (event.key === "Enter") previewAsset(card.dataset.id); });
+      card.addEventListener("keydown", event => { if (event.key === "Enter") (needsFile(card.dataset.id) ? pickAssetFile(card.dataset.id) : previewAsset(card.dataset.id)); });
     });
   }
 
@@ -531,6 +535,7 @@
   $("#speechRun").onclick = async () => {
     const asset = selectedSpeechAsset();
     if (!asset || speechBusy) return;
+    if (!asset.file) return toast("请先为这个素材重新选择本地文件");
     if (asset.offlineTranscript && !confirm("重新识别将替换这段素材已编辑的字幕，继续吗？")) return;
     speechBusy = true;
     asset.speechError = "";
@@ -566,6 +571,7 @@
   function previewAsset(id, start = 0, end = null) {
     const asset = state.assets.find(item => item.id === id);
     if (!asset) return;
+    if (!asset.url) return toast("请先为这个素材重新选择本地文件");
     auditionEnd = end;
     if (els.previewVideo.src !== asset.url) els.previewVideo.src = asset.url;
     els.previewVideo.currentTime = start;
@@ -576,6 +582,7 @@
   function addAssetToTimeline(assetId) {
     const asset = state.assets.find(item => item.id === assetId);
     if (!asset) return;
+    if (!asset.file) return toast("请先为这个素材重新选择本地文件");
     remember();
     const best = asset.analysis?.segments?.[0];
     const maxDuration = Math.max(1, Math.min(asset.duration || 5, 6));
@@ -586,6 +593,7 @@
 
   async function analyzeAsset(asset) {
     if (asset.status === "ready") return asset.analysis;
+    if (!asset.file) throw new Error("请先为这个素材重新选择本地文件");
     asset.status = "analyzing"; renderAssets(); updateAnalysisBoard(`${asset.name}：读取视频帧`);
     const result = await window.YH.visionAnalysis.analyze(asset, (current, total) =>
       updateAnalysisBoard(`${asset.name}：分析第 ${current}/${total} 帧`));
@@ -901,7 +909,7 @@
   let programLoadToken = 0;
   async function loadProgramClip(index, offset = 0, autoplay = false) {
     const clip = state.timeline[index], asset = clip && state.assets.find(item => item.id === clip.assetId);
-    if (!clip || !asset) return;
+    if (!clip || !asset?.url) return;
     const token = ++programLoadToken;
     state.program.switching = true; state.program.clipIndex = index;
     const target = clamp(clip.start + offset, clip.start, clip.end - .01);
@@ -1078,10 +1086,13 @@
     suggestion.id = uid(); suggestion.status = "open"; state.suggestions.unshift(suggestion); input.value = ""; renderSuggestions();
   });
 
+  // 导出与导入共用同一份格式标识；tests/test_structure.py 会校验 version 与 yanhu.version.VERSION 一致。
+  const PROJECT_FORMAT = { version: "0.4.1", engine: "yanhu-editor" };
+
   $("#exportBtn").addEventListener("click", () => {
     window.YH.founder.recheck();
     const exportData = {
-      version: "0.4.1", exportedAt: new Date().toISOString(), engine: "yanhu-editor",
+      version: PROJECT_FORMAT.version, exportedAt: new Date().toISOString(), engine: PROJECT_FORMAT.engine,
       promotion: window.YH.promo.snapshot(),
       brief: state.brief, script: state.script,
       assets: state.assets.map(({ id, name, size, duration, type, status, analysis, semanticStatus, semantic, offlineTranscript }) => ({ id, name, size, duration, type, status, analysis, semanticStatus, semantic, offlineTranscript })),
@@ -1090,6 +1101,137 @@
     };
     const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: "application/json" });
     const link = document.createElement("a"); link.href = URL.createObjectURL(blob); link.download = `盐火剪辑项目-${new Date().toISOString().slice(0,10)}.json`; link.click(); URL.revokeObjectURL(link.href); toast("项目 JSON 已导出");
+  });
+
+  // 导入只还原导出文件里有的内容：策划、剧本、素材元数据、时间线与建议；素材文件需重新选择。
+  function readProject(text) {
+    let data;
+    try { data = JSON.parse(text); }
+    catch { throw new Error("文件不是有效的 JSON，请选择盐火导出的项目文件"); }
+    if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("文件内容不是项目对象");
+    if (data.engine !== PROJECT_FORMAT.engine) throw new Error("不是盐火导出的项目文件（engine 字段不符）");
+    if (typeof data.version !== "string") throw new Error("缺少 version 字段，无法确认文件版本");
+    if (data.version.split(".").slice(0, 2).join(".") !== PROJECT_FORMAT.version.split(".").slice(0, 2).join("."))
+      throw new Error(`项目版本 ${data.version} 与当前版本 ${PROJECT_FORMAT.version} 不匹配`);
+    if (!data.brief || typeof data.brief !== "object" || Array.isArray(data.brief)) throw new Error("缺少 brief 字段（策划信息）");
+    if (!Array.isArray(data.editDecisionList)) throw new Error("缺少 editDecisionList 字段（时间线）");
+    const assets = data.assets ?? [], suggestions = data.suggestions ?? [];
+    if (!Array.isArray(assets)) throw new Error("assets 字段应为数组");
+    if (!Array.isArray(suggestions)) throw new Error("suggestions 字段应为数组");
+    const assetIds = new Set();
+    assets.forEach((asset, index) => {
+      if (!asset || typeof asset !== "object" || typeof asset.id !== "string" || !asset.id) throw new Error(`第 ${index + 1} 个素材缺少 id`);
+      if (asset.analysis && (typeof asset.analysis.score !== "number" || !Array.isArray(asset.analysis.tags) || !Array.isArray(asset.analysis.segments)))
+        throw new Error(`第 ${index + 1} 个素材的 analysis 字段不完整`);
+      assetIds.add(asset.id);
+    });
+    const clips = data.editDecisionList.map((clip, index) => {
+      const at = `时间线第 ${index + 1} 段`;
+      if (!clip || typeof clip !== "object") throw new Error(`${at}不是对象`);
+      if (typeof clip.id !== "string" || !clip.id) throw new Error(`${at}缺少 id`);
+      if (typeof clip.assetId !== "string" || !assetIds.has(clip.assetId)) throw new Error(`${at}引用了不存在的素材`);
+      if (!Number.isFinite(clip.start) || !Number.isFinite(clip.end) || clip.end <= clip.start) throw new Error(`${at}的入点或出点无效`);
+      if (clip.interview && !Array.isArray(clip.interview.parts)) throw new Error(`${at}的采访信息缺少 parts`);
+      if (clip.cutaway && (typeof clip.cutaway.asset !== "string" || !Number.isFinite(clip.cutaway.start) || !Number.isFinite(clip.cutaway.duration) || !Number.isFinite(clip.cutaway.at)))
+        throw new Error(`${at}的配画信息不完整`);
+      if (clip.storyMatch && (!Number.isFinite(clip.storyMatch.start) || !Number.isFinite(clip.storyMatch.end))) throw new Error(`${at}的分镜匹配信息不完整`);
+      const restored = { ...clip };
+      delete restored.order;
+      delete restored.duration;
+      return restored;
+    });
+    suggestions.forEach((item, index) => {
+      if (!item || typeof item !== "object" || typeof item.id !== "string") throw new Error(`第 ${index + 1} 条建议缺少 id`);
+    });
+    const script = data.script ?? null;
+    if (script !== null) {
+      if (typeof script !== "object" || Array.isArray(script)) throw new Error("script 字段应为对象");
+      if (!Array.isArray(script.shots) || script.shots.some(shot => !shot || typeof shot !== "object")) throw new Error("script.shots 字段缺失或含无效分镜");
+      for (const key of ["tags", "captions", "storyCues", "checklist"]) {
+        if (script[key] !== undefined && !Array.isArray(script[key])) throw new Error(`script.${key} 字段应为数组`);
+      }
+      if (script.compliance && !Array.isArray(script.compliance.hits)) throw new Error("script.compliance.hits 字段应为数组");
+      if (script.publishing && !Array.isArray(script.publishing.titles)) throw new Error("script.publishing.titles 字段应为数组");
+    }
+    return { brief: data.brief, script, assets, clips, suggestions };
+  }
+
+  function applyProject(project) {
+    scriptRevision++;
+    window.YH.founder.reset();
+    resetCutaways();
+    window.YH.studio.reset();
+    stopProgram();
+    state.assets.forEach(asset => { if (asset.url) URL.revokeObjectURL(asset.url); });
+    state.assets = project.assets.map(asset => ({
+      id: asset.id, name: String(asset.name ?? "未命名素材"), size: Number(asset.size) || 0,
+      duration: Number(asset.duration) || 0, type: asset.type || "video",
+      status: asset.status === "ready" && asset.analysis ? "ready" : "pending",
+      analysis: asset.analysis || null,
+      semanticStatus: asset.semanticStatus === "ready" && asset.semantic ? "ready" : "pending",
+      semantic: asset.semantic || null, offlineTranscript: asset.offlineTranscript || null,
+      file: null, url: "", thumbnail: ""
+    }));
+    state.brief = { ...initialBrief, ...project.brief };
+    state.script = project.script;
+    state.timeline = project.clips;
+    state.suggestions = project.suggestions;
+    state.selectedClipId = null;
+    state.history = [];
+    state.future = [];
+    state.captionsEnabled = true;
+    Object.entries(state.brief).forEach(([key, value]) => { if (els.briefForm.elements[key]) els.briefForm.elements[key].value = value; });
+    if (state.script) renderScript();
+    else { els.scriptEmpty.classList.remove("hidden"); els.scriptOutput.classList.add("hidden"); els.scriptMeta.textContent = "等待生成"; }
+    window.YH.promo.reset();
+    updatePreviewRatio();
+    els.captionTrack.replaceChildren();
+    renderAssets(); renderTimeline(); renderSuggestions(); updateAnalysisBoard(); resetProgram(false);
+    saveLocal();
+  }
+
+  function needsFile(assetId) {
+    const asset = state.assets.find(item => item.id === assetId);
+    return Boolean(asset) && !asset.file;
+  }
+
+  let pendingAssetId = null;
+  function pickAssetFile(assetId) {
+    pendingAssetId = assetId;
+    $("#missingAssetFile").click();
+  }
+
+  $("#missingAssetFile").addEventListener("change", event => {
+    const file = event.target.files[0], asset = state.assets.find(item => item.id === pendingAssetId);
+    event.target.value = "";
+    pendingAssetId = null;
+    if (!file || !asset) return;
+    if (!(file.type.startsWith("video/") || /\.(mp4|mov|webm|m4v)$/i.test(file.name))) return toast("请选择浏览器可播放的视频文件");
+    const url = URL.createObjectURL(file), probe = document.createElement("video");
+    probe.preload = "metadata"; probe.muted = true; probe.src = url;
+    probe.onloadedmetadata = () => {
+      if (asset.url) URL.revokeObjectURL(asset.url);
+      const duration = Number.isFinite(probe.duration) && probe.duration > 0 ? probe.duration : asset.duration;
+      const drift = Math.abs(duration - asset.duration) > .5;
+      Object.assign(asset, {file, url, size: file.size, type: file.type || asset.type, duration});
+      renderAssets(); renderTimeline(); resetProgram(false);
+      toast(drift ? `已补回 ${asset.name}，时长与原素材不一致，请检查时间线片段范围` : `已补回 ${asset.name}`);
+    };
+    probe.onerror = () => { URL.revokeObjectURL(url); toast("无法读取这个视频文件，请更换文件"); };
+  });
+
+  $("#importBtn").addEventListener("click", () => $("#importFile").click());
+  $("#importFile").addEventListener("change", async event => {
+    const file = event.target.files[0];
+    event.target.value = "";
+    if (!file) return;
+    let project;
+    try { project = readProject(await file.text()); }
+    catch (error) { return toast(error.message); }
+    if (!confirm("导入会替换当前项目的素材、时间线、剧本和建议，确定继续吗？")) return;
+    applyProject(project);
+    const missing = state.assets.filter(asset => !asset.file).length;
+    toast(missing ? `已导入工程，${missing} 个素材需重新选择文件` : "已导入工程");
   });
 
   $("#newProjectBtn").addEventListener("click", () => {
