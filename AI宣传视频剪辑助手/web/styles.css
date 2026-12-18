@@ -591,6 +591,9 @@ h1 { margin: 7px 0 0; font-family: STKaiti, KaiTi, serif; font-size: clamp(23px,
 .copilot-title small, .suggestion-card .tag, .command-hints, .menu-card dt, .menu-tags span,
 .warn-chip, .price-band, .shot-tech span, .shot-prompt small, .paper-title em { font-size: 10px; }
 .analysis-log div { font-size: 10px; }
+/* 复审 S3：这三处标注类原先 8–9px，没被上面两组覆盖 */
+.brand small, .preview-placeholder small, .program-empty small,
+.script-lead small, .legend, .timeline-clip.is-locked::after { font-size: 10px; }
 
 /* 1) 次要文字对比度 */
 .panel-toolbar small, .timeline-head small, .ruler, .caption-track > span,
@@ -606,6 +609,12 @@ h1 { margin: 7px 0 0; font-family: STKaiti, KaiTi, serif; font-size: clamp(23px,
 /* 侧栏是深底，方向相反：把说明文字提亮到约 6.2:1 */
 .engine-note small { color: #a99f96; }
 .step small { color: #968c82; }
+/* 复审 S1：步骤序号 01–06 原先 2.73–3.0:1，低于 AA；比 .step small 再亮一档，
+   因为 10px 序号比 11px 说明文字更小，在侧栏渐变最亮处需要更多余量 */
+.step i { color: #9d948a; }
+.step.is-active i { color: #f2a08e; }
+/* 复审 S2：.step:hover 背景提亮但 small 未变，实测掉到 3.92:1；补一条与 is-active 同档的 :hover 变体 */
+.step:hover small { color: #b5aaa0; }
 /* 复核指出 `.topbar .eyebrow`（0,2,0）在 ≤470px 会压过上面的 `.eyebrow`（0,1,0），补一条同特异性规则 */
 .topbar .eyebrow { font-size: 11px; }
 /* 侧栏内容在矮视口（如 1440×700）会溢出底边，改为可纵向滚动 */
@@ -636,6 +645,11 @@ h1 { margin: 7px 0 0; font-family: STKaiti, KaiTi, serif; font-size: clamp(23px,
     scroll-snap-type: x proximity;
     /* padding-block 给焦点描边留出空间：.steps 是 overflow-x:auto 的滚动容器，会连带裁掉上下边 */
     padding-block: 5px;
+    /* 复审 S4：左右同样会被裁，补 5px 让 2px 描边 + 2px 偏移完整落在容器内 */
+    padding-inline: 5px;
+    /* 375px 下 .steps 内容溢出，聚焦时浏览器会自动滚动并把 padding-left 滚出视口，
+       scroll-padding 让聚焦滚动保留这 5px，焦点环才不会被裁 */
+    scroll-padding: 5px;
     -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 30px), transparent);
     mask-image: linear-gradient(90deg, #000 calc(100% - 30px), transparent);
   }
