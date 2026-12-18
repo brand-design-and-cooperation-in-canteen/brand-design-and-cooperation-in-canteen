@@ -84,9 +84,6 @@
     state.future = [];
   }
 
-  // 锁定片段与新增指令建议不入撤销历史，需要单独清空重做栈，否则重做会把它们静默回退。
-  function dropRedo() { state.future = []; }
-
   function updateHistory(transform) {
     // 撤回授权或更换配画时两个栈都要改写，否则重做会把已撤回的原话和配画带回来。
     state.history = state.history.map(entry => rewriteState(entry, transform));
@@ -878,7 +875,8 @@
     $("#trimStart").addEventListener("change", event => { remember(); clip.start = clamp(Number(event.target.value), 0, clip.end - .1); renderTimeline(); resetProgram(false); });
     $("#trimEnd").addEventListener("change", event => { remember(); clip.end = clamp(Number(event.target.value), clip.start + .1, asset?.duration || 999); renderTimeline(); resetProgram(false); });
     $("#previewClip").addEventListener("click", () => { const index = state.timeline.findIndex(item => item.id === clip.id); seekProgram(globalStartOf(index), true); });
-    $("#lockClip").addEventListener("click", () => { clip.locked = !clip.locked; dropRedo(); renderTimeline(); toast(clip.locked ? "片段已锁定，AI 不会修改" : "已解除锁定"); });
+    // 锁定与新增建议都进撤销历史：撤销时以显式操作回退，而不是让重做静默改回它们。
+    $("#lockClip").addEventListener("click", () => { remember(); clip.locked = !clip.locked; renderTimeline(); toast(clip.locked ? "片段已锁定，AI 不会修改" : "已解除锁定"); });
     $("#deleteClip").addEventListener("click", () => deleteSelected());
   }
 
@@ -1039,12 +1037,15 @@
     state.timeline = parsed.timeline;
     state.suggestions = parsed.suggestions;
     state.selectedClipId = state.timeline.some(clip => clip.id === parsed.selectedClipId) ? parsed.selectedClipId : null;
+    state.draggedClipId = null; // 快照里不含拖拽态，回退后必须清掉，否则会拖动已不存在的片段。
     renderTimeline(); renderSuggestions(); resetProgram(state.timeline.length > 0);
   }
 
   function undoTimeline() {
     if (!state.history.length) return toast("没有可撤销的操作");
     state.future.push(captureState());
+    // 重做栈与撤销栈同源（每次撤销弹出一条历史），这里显式裁剪以守住 HISTORY_LIMIT 上限。
+    if (state.future.length > HISTORY_LIMIT) state.future.shift();
     restoreState(state.history.pop());
     toast("已撤销上一步操作");
   }
@@ -1105,7 +1106,7 @@
     else if (/保留|锁定/.test(text)) suggestion = { type: "指令", title: "保护关键镜头", text: "锁定当前选中的片段；如果尚未选择，则锁定第一个片段。", action: "keep" };
     else if (/烟火|真实|生活/.test(text)) suggestion = { type: "指令", title: "增强烟火气", text: "建议保留更多同期声，并减少连续特效转场；基础版将锁定中段现场镜头。", action: "warmth" };
     else suggestion = { type: "指令", title: "已理解你的修改意图", text: `“${text}”已转化为剪辑建议。基础版暂不会直接执行未识别操作，请审核后手动调整。`, action: "note" };
-    suggestion.id = uid(); suggestion.status = "open"; state.suggestions.unshift(suggestion); dropRedo(); input.value = ""; renderSuggestions();
+    remember(); suggestion.id = uid(); suggestion.status = "open"; state.suggestions.unshift(suggestion); input.value = ""; renderSuggestions();
   });
 
   $("#exportBtn").addEventListener("click", () => {
