@@ -10,6 +10,7 @@
   const rate = 24000, duration = 15, fps = 24;
   const pictures = new Map();
   const footage = window.YH.liveShots;
+  const templates = window.YH.templates;
   const framing = window.YH.framing, focusMap = $("#adFocusMap"), fit = $("#adFit");
   const grader = framing.createGrader();
   let tracking, anchor;
@@ -72,6 +73,7 @@
     ]
   };
   let scenes, index, time, request, sound, started, player, voice, exporting;
+  let templateStarts = null, templateApplied = false;
   let revision = 0, activePreset = preset.value, cachedFilm;
   const ease = t => .5 - .5 * Math.cos(Math.PI * Math.min(1, Math.max(0, t)));
   const endAt = i => scenes[i + 1]?.start ?? duration;
@@ -528,6 +530,8 @@
   function reset() {
     stop();
     reference = null;
+    templateStarts = null;
+    templateApplied = false;
     $("#adGradeInfo").textContent = "";
     $("#adBalance").textContent = "自动校正";
     cachedFilm = null;
@@ -542,14 +546,22 @@
     seek(.6);
   }
 
+  // 模板模式下替换素材保留模板的取景与调色；跟随采样点绑定旧素材，必须丢弃。
+  function swapMedia(shot, patch, defaults) {
+    const keep = templateApplied
+      ? {fit: shot.fit, box: shot.box, grade: shot.grade, x: shot.x, y: shot.y, motion: shot.motion}
+      : defaults;
+    footage.release(shot);
+    Object.assign(shot, keep, patch);
+  }
+
   media.replaceChildren(...Object.entries(names).map(([key, name]) => new Option(name, key)));
   const custom = new Option("本地素材", "custom");
   custom.disabled = true;
   media.append(custom);
   media.onchange = () => {
     const shot = scenes[index];
-    footage.release(shot);
-    Object.assign(shot, {key: media.value, x: media.value === "kitchen" ? .33 : .5, y: .5});
+    swapMedia(shot, {key: media.value}, {x: media.value === "kitchen" ? .33 : .5, y: .5});
     thumbnails();
     draw(time);
   };
@@ -585,8 +597,7 @@
       const live = await footage.open(file, rate);
       if (revision !== id || shot !== scenes[index]) { footage.release({live}); return; }
       cachedFilm = null;
-      footage.release(shot);
-      Object.assign(shot, {live, x: .5, y: .5, motion: "still"});
+      swapMedia(shot, {live}, {x: .5, y: .5, motion: "still"});
       live.video.onseeked = () => {
         if (!tracking && !exporting && !player && !play.disabled && shot.live === live) {
           draw(time);
@@ -631,8 +642,7 @@
         photo = smaller;
       }
       if (id !== revision) { photo.close(); return; }
-      footage.release(shot);
-      Object.assign(shot, {photo, x: .5, y: .5});
+      swapMedia(shot, {photo}, {x: .5, y: .5});
       thumbnails();
       draw(time);
       status.textContent = "";
@@ -841,7 +851,7 @@
     const greeting = activeTake?.greeting;
     const finalSound = greeting ? activeTake.greetingAt + audition.lastActive(greeting) : end;
     const gap = duration - finalSound;
-    const fixed = reels[activePreset].map(row => row[0]);
+    const fixed = templateStarts || reels[activePreset].map(row => row[0]);
     const follow = end > 0 && timing.value === "auto" && activeTake?.script?.mode !== "shots";
     const closing = Math.min(12.7, Math.max(8, finalSound - 1.8));
     const invitation = greeting ? Math.min(closing - 1.2, Math.max(6.5, end)) : closing * .78;
@@ -1126,6 +1136,85 @@
     previousTake = null;
     showTake(null);
   };
+
+  const templateName = $("#adTemplateName"), templateList = $("#adTemplateList");
+  function syncTemplates(selected) {
+    const items = templates.list();
+    templateList.replaceChildren(...(items.length
+      ? items.map(item => new Option(item.name, item.name))
+      : [new Option("暂无模板", "")]));
+    if (selected) templateList.value = selected;
+    $("#adTemplateApply").disabled = $("#adTemplateDelete").disabled = $("#adTemplateExport").disabled = !items.length;
+  }
+  function findTemplate() {
+    const item = templates.list().find(entry => entry.name === templateList.value);
+    if (!item) status.textContent = "请先选择模板";
+    return item;
+  }
+  $("#adTemplateSave").onclick = () => {
+    try {
+      const item = templates.capture(templateName.value, {credit: creditInput.value, location: locationInput.value}, scenes);
+      if (templates.list().some(entry => entry.name === item.name) && !confirm(`已存在模板「${item.name}」，覆盖吗？`)) {
+        status.textContent = `已取消覆盖模板「${item.name}」`;
+        return;
+      }
+      templates.save(item);
+      syncTemplates(item.name);
+      status.textContent = `已保存模板「${item.name}」`;
+    } catch (error) { status.textContent = error.message; }
+  };
+  $("#adTemplateApply").onclick = () => {
+    const item = findTemplate();
+    if (!item) return;
+    if (exporting || tracking || speechJob || recording) { status.textContent = "请先结束正在进行的任务"; return; }
+    stop();
+    try {
+      templates.apply(scenes, item);
+    } catch (error) { status.textContent = error.message; return; }
+    creditInput.value = item.film.credit;
+    locationInput.value = item.film.location;
+    templateStarts = item.shots.map(shot => shot.start);
+    templateApplied = true;
+    // 模板自带分镜节奏，切到固定分镜后不会再被口播长度改写。
+    timing.value = "fixed";
+    if (activeTake) activeTake.timing = "fixed";
+    cachedFilm = null;
+    syncTiming();
+    select(index);
+    status.textContent = `已套用模板「${item.name}」· 分镜节奏已固定 · 素材与文案保持不变`;
+  };
+  $("#adTemplateDelete").onclick = () => {
+    const item = findTemplate();
+    if (!item) return;
+    if (!confirm(`删除模板「${item.name}」？`)) { status.textContent = `已取消删除模板「${item.name}」`; return; }
+    templates.remove(item.name);
+    syncTemplates();
+    status.textContent = `已删除模板「${item.name}」`;
+  };
+  $("#adTemplateExport").onclick = () => {
+    const item = findTemplate();
+    if (!item) return;
+    window.YH.subtitles.download(templates.serialize(item), templates.fileName(item.name), "application/json");
+    status.textContent = `已导出模板「${item.name}」`;
+  };
+  $("#adTemplateImport").onclick = () => $("#adTemplateFile").click();
+  $("#adTemplateFile").onchange = async event => {
+    const file = event.target.files[0];
+    event.target.value = "";
+    if (!file) return;
+    if (file.size > templates.limits.maxFileBytes) { status.textContent = `模板文件超过 ${templates.limits.maxFileBytes / 1024} KB`; return; }
+    try {
+      const item = templates.parse(await file.text(), file.size);
+      if (templates.list().some(entry => entry.name === item.name) && !confirm(`已存在模板「${item.name}」，覆盖吗？`)) {
+        status.textContent = `已取消导入模板「${item.name}」`;
+        return;
+      }
+      templates.save(item);
+      syncTemplates(item.name);
+      status.textContent = `已导入模板「${item.name}」，点「套用」生效`;
+    } catch (error) { status.textContent = error.message; }
+  };
+  syncTemplates();
 
   function jpeg(sourceCanvas = canvas) {
     return new Promise((resolve, reject) => sourceCanvas.toBlob(blob => {
