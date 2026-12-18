@@ -240,18 +240,20 @@
     h.fill();
     h.globalCompositeOperation = "lighter";
     if (shape === "ellipse") {
+      // Equal-width band: concentric rings are stroked additively, so the feather
+      // measures the same on every side as the rounded rectangle. A radial gradient
+      // under scale(rx, ry) would stretch it by rx/ry along the long axis instead.
       const rx = bw / 2, ry = bh / 2;
-      const R = 1 + feather / Math.max(1, Math.min(rx, ry));
-      h.save();
-      h.translate(cx, cy);
-      h.scale(rx, ry);
-      const gradient = h.createRadialGradient(0, 0, 0, 0, 0, R);
-      gradient.addColorStop(0, white(1));
-      gradient.addColorStop(1 / R, white(1));
-      gradient.addColorStop(1, white(0));
-      h.fillStyle = gradient;
-      h.fillRect(-R, -R, R * 2, R * 2);
-      h.restore();
+      const steps = Math.min(64, Math.max(1, Math.round(feather / 1.5)));
+      const step = feather / steps;
+      h.lineWidth = step;
+      for (let i = 0; i < steps; i++) {
+        h.strokeStyle = white(1 - (i + .5) / steps);
+        h.beginPath();
+        h.ellipse(cx, cy, rx + (i + .5) * step, ry + (i + .5) * step, 0, 0, Math.PI * 2);
+        h.closePath();
+        h.stroke();
+      }
     } else {
       const x0 = cx - bw / 2, y0 = cy - bh / 2;
       const r = Math.min(bw, bh) * .08;
@@ -432,6 +434,7 @@
   }
 
   function select(i) {
+    if (spotPickMode || spotDrag) leaveSpotPick();
     index = i;
     const scene = scenes[i];
     $("#adTitle").value = scene.title;
@@ -701,6 +704,7 @@
     scenes?.forEach(footage.release);
     scenes = reels[preset.value].map(([start, key, title, line, motion, x, transition, length, words]) =>
       ({start, key, title, line, motion, x, y: .5, transition, length, words}));
+    if (spotPickMode || spotDrag) leaveSpotPick();
     if (restore) restoreSpots(); else clearSpots();
     index = 0;
     status.textContent = "";
@@ -868,6 +872,7 @@
   const spotOn = $("#adSpotOn"), spotShape = $("#adSpotShape"), spotFollow = $("#adSpotFollow");
   const spotDim = $("#adSpotDim"), spotFeather = $("#adSpotFeather");
   const spotDimLabel = $("#adSpotDimLabel"), spotFeatherLabel = $("#adSpotFeatherLabel"), spotInfo = $("#adSpotInfo");
+  const spotPickButton = $("#adSpotPick");
   let spotPickMode = false, spotDrag = null;
   function sanitizeSpot(raw) {
     const {clamp} = window.YH.utils;
@@ -887,9 +892,11 @@
     scene.spot = sanitizeSpot(scene.spot);
     return scene.spot;
   }
+  // Each theme keeps its own slot, so switching themes never drops another theme's spots.
+  function spotKey() { return `${SPOT_STORAGE}:${activePreset}`; }
   function saveSpots() {
     try {
-      localStorage.setItem(SPOT_STORAGE, JSON.stringify({
+      localStorage.setItem(spotKey(), JSON.stringify({
         preset: activePreset,
         spots: scenes.map(scene => scene.spot ? sanitizeSpot(scene.spot) : null)
       }));
@@ -897,16 +904,26 @@
   }
   function restoreSpots() {
     try {
-      const saved = JSON.parse(localStorage.getItem(SPOT_STORAGE) || "null");
+      const saved = JSON.parse(localStorage.getItem(spotKey()) || "null");
       if (!saved || saved.preset !== activePreset || !Array.isArray(saved.spots)) return;
       scenes.forEach((scene, i) => {
         const raw = saved.spots[i];
-        if (raw && typeof raw === "object" && raw.on) scene.spot = sanitizeSpot(raw);
+        // Restore mirrors save: a switched-off spotlight keeps its shape and feather.
+        if (raw && typeof raw === "object") scene.spot = sanitizeSpot(raw);
       });
     } catch {}
   }
   function clearSpots() {
-    try { localStorage.removeItem(SPOT_STORAGE); } catch {}
+    try { localStorage.removeItem(spotKey()); } catch {}
+  }
+  // Pick mode only waits for a box on the preview: Esc, the button again, another
+  // control, or a shot change leaves it, so a later click can never silently move
+  // the spotlight. Leaving keeps the spotlight as it is; 撤销取景 still reverts it.
+  function leaveSpotPick(note = "") {
+    spotPickMode = false;
+    spotDrag = null;
+    spotPickButton.setAttribute("aria-pressed", "false");
+    status.textContent = note;
   }
   function syncSpotUI(scene) {
     $("#adUndoFocus").disabled = !scene?.undoFocus;
@@ -947,22 +964,32 @@
       scheduleDraw();
     };
   }
-  $("#adSpotPick").onclick = () => {
+  spotPickButton.onclick = () => {
+    if (spotPickMode) { leaveSpotPick("已取消框选聚光灯"); return; }
     const scene = scenes[index];
     rememberFocus(scene);
     const spot = ensureSpot(scene);
     spot.on = true;
     spotPickMode = true;
+    spotPickButton.setAttribute("aria-pressed", "true");
     cachedFilm = null;
     saveSpots();
     syncSpotUI(scene);
-    status.textContent = "请在预览画面上拖动框选聚光灯区域";
+    status.textContent = "请在预览画面上拖动框选聚光灯区域，按 Esc 取消";
     draw(time);
   };
   $("#adSpotSubject").onclick = () => {
     const box = subject(scenes[index], frameTime(time));
     updateSpot(spot => { Object.assign(spot, {on: true, follow: true, x: box.x, y: box.y, w: box.w, h: box.h}); });
   };
+  // Any pointer that goes down anywhere but the preview or the pick button ends the
+  // wait, so the status hint never outlives the pick.
+  document.addEventListener("pointerdown", event => {
+    if (spotPickMode && event.target !== canvas && !spotPickButton.contains(event.target)) leaveSpotPick();
+  }, true);
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && (spotPickMode || spotDrag)) leaveSpotPick("已取消框选聚光灯");
+  });
   function spotPoint(e) {
     const r = canvas.getBoundingClientRect(), {clamp} = window.YH.utils;
     return {x: clamp((e.clientX - r.left) / Math.max(1, r.width), 0, 1),
@@ -1067,14 +1094,12 @@
           y: clamp(spotDrag.anchor.y, h / 2, 1 - h / 2)
         });
       }
-      spotDrag = null;
-      spotPickMode = false;
+      leaveSpotPick();
       cachedFilm = null;
       saveSpots();
       syncSpotUI(scene);
       select(index);
       draw(time);
-      status.textContent = "";
       return;
     }
     drag = null;
@@ -1738,21 +1763,21 @@
       if (matchesFilm(initial, filmState())) window.YH.subtitles.download(blob, "何世榴-封面.jpg", "image/jpeg");
     } catch (error) { status.textContent = error.message; }
   };
-  function newReel() {
+  function newReel(restore = false) {
     clearVoice.onclick();
     $("#adLocation").value = $("#adLocation").defaultValue;
     $("#adCredit").value = $("#adCredit").defaultValue;
     $("#adVolume").value = $("#adVolume").defaultValue;
     $("#adSpeechLevel").value = $("#adSpeechLevel").defaultValue;
-    reset();
+    reset(restore);
     syncQuote();
   }
   preset.onchange = () => {
-    if (!confirm("切换主题会重置当前短片的照片、文案和旁白。继续吗？")) {
+    if (!confirm("切换主题会重置当前短片的照片、文案和旁白；聚光灯按主题分别保留。继续吗？")) {
       preset.value = activePreset;
       return;
     }
-    newReel();
+    newReel(true);
   };
   async function applyPromotion(plan, frame) {
     if (plan.interviewQuote && !window.YH.founder.recheck().includes(plan.interviewQuote)) return;
