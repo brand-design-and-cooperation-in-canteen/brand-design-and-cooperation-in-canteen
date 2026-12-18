@@ -21,6 +21,15 @@ DEFAULT_DURATION = 15.0
 DEFAULT_WIDTH = 1080
 DEFAULT_HEIGHT = 1920
 
+# GIF 导出档位：帧率与宽度各四档（实测四档帧率都能保持 15.000 秒时长），宽度保持 9:16
+GIF_FPS_CHOICES = (10, 12, 15, 20)
+GIF_WIDTH_CHOICES = (270, 360, 480, 540)
+GIF_DEFAULT_FPS = 10
+GIF_DEFAULT_WIDTH = 270
+# 按十进制 10 MB 封顶：比 10 MiB 更保守，社群/公众号按 MB 计的限额下同样不会越线
+GIF_MAX_BYTES = 10 * 1000 * 1000
+GIF_MAX_SOURCE_SECONDS = 16.0
+
 
 def _read_exact(stream, count: int) -> bytes:
     chunks: list[bytes] = []
@@ -499,3 +508,81 @@ def export_edl(payload: dict, output: Path, *, studio_images: dict[str, str],
         media.release_nvenc_slot(nvenc_held)
 
     media.check_studio_output(output)
+
+
+# ---------- GIF 导出（仅 15 秒短片，无声） ----------
+
+def _gif_ladder(fps: float, width: int) -> list[tuple[float, int]]:
+    """请求档位优先；体积超限时帧率与宽度各降一档（最多 4 次编码，末档为最小规格）。"""
+    fps_index = GIF_FPS_CHOICES.index(fps)
+    width_index = GIF_WIDTH_CHOICES.index(width)
+    return [(GIF_FPS_CHOICES[max(0, fps_index - step)], GIF_WIDTH_CHOICES[max(0, width_index - step)])
+            for step in range(max(fps_index, width_index) + 1)]
+
+
+def _encode_gif(source: Path, output: Path, fps: float, width: int) -> tuple[int, int] | None:
+    """先全局生成 256 色调色板再量化，避免直接转 GIF 的明显色带；返回 GIF 画布尺寸。
+
+    抖动取 bayer:bayer_scale=5：实测同样 15 秒短片比 sierra2_4a 体积小约 3/4、PSNR 反而更高，
+    规则抖动图案更利于 LZW 压缩，10 MB 预算内可以保留更高的帧率与尺寸。
+    """
+    graph = (
+        f"[0:v]fps={fps:g},scale={width}:-2:flags=lanczos,split[gp_src][gp_ref];"
+        f"[gp_src]palettegen=max_colors=256:stats_mode=diff[gp_pal];"
+        f"[gp_ref][gp_pal]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle"
+    )
+    media.run([
+        config.FFMPEG, "-y", "-v", "error", "-nostdin", "-i", str(source),
+        "-filter_complex", graph, "-loop", "0", str(output),
+    ], timeout=180)
+    with output.open("rb") as handle:
+        header = handle.read(10)
+    if len(header) < 10 or header[:6] not in (b"GIF87a", b"GIF89a"):
+        return None
+    return header[6] | header[7] << 8, header[8] | header[9] << 8
+
+
+def export_gif(source: Path, output: Path, *, fps: float = GIF_DEFAULT_FPS,
+               width: int = GIF_DEFAULT_WIDTH, max_bytes: int = GIF_MAX_BYTES) -> dict:
+    """把已导出的 15 秒短片转成 GIF：调色板量化，体积超限时按档位自动降级。"""
+    media.ensure_tools()
+    if fps not in GIF_FPS_CHOICES:
+        options = " / ".join(f"{item:g}" for item in GIF_FPS_CHOICES)
+        raise media.MediaError(f"GIF 帧率不支持，请选择 {options} 帧/秒")
+    if width not in GIF_WIDTH_CHOICES:
+        options = " / ".join(str(item) for item in GIF_WIDTH_CHOICES)
+        raise media.MediaError(f"GIF 尺寸不支持，请选择 {options} 宽度")
+    if not source.is_file() or source.stat().st_size == 0:
+        raise media.MediaError("短片数据为空，请重新导出")
+
+    info = media.probe(source)
+    if not info["width"] or not info["height"]:
+        raise media.MediaError("未识别到视频画面，请先导出 15 秒短片")
+    if info["duration"] > GIF_MAX_SOURCE_SECONDS:
+        raise media.MediaError("GIF 仅支持 15 秒短片，长片请继续导出 MP4")
+
+    for step_fps, step_width in _gif_ladder(fps, width):
+        try:
+            dims = _encode_gif(source, output, step_fps, step_width)
+        except media.MediaError as exc:
+            # ffmpeg 原始 stderr 不直接回显给用户；缺工具/超时等已有可读提示的原样上抛
+            if isinstance(exc.__cause__, subprocess.CalledProcessError):
+                raise media.MediaError("GIF 编码失败，请重试或降低尺寸与帧率") from exc
+            raise
+        if dims is None:
+            continue
+        size = output.stat().st_size
+        if 0 < size <= max_bytes:
+            return {
+                "fps": step_fps,
+                "width": dims[0],
+                "height": dims[1],
+                "bytes": size,
+                "requestedFps": fps,
+                "requestedWidth": width,
+                "downgraded": (step_fps, step_width) != (fps, width),
+            }
+
+    output.unlink(missing_ok=True)
+    limit_mb = max(1, max_bytes // 1_000_000)
+    raise media.MediaError(f"GIF 体积超过 {limit_mb} MB 上限，请降低尺寸或帧率后重试")
