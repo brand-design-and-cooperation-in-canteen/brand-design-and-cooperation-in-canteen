@@ -1114,6 +1114,9 @@
     if (data.version.split(".").slice(0, 2).join(".") !== PROJECT_FORMAT.version.split(".").slice(0, 2).join("."))
       throw new Error(`项目版本 ${data.version} 与当前版本 ${PROJECT_FORMAT.version} 不匹配`);
     if (!data.brief || typeof data.brief !== "object" || Array.isArray(data.brief)) throw new Error("缺少 brief 字段（策划信息）");
+    for (const [key, value] of Object.entries(data.brief)) {
+      if (value !== null && typeof value !== "string") throw new Error(`brief.${key} 字段应为字符串`);
+    }
     if (!Array.isArray(data.editDecisionList)) throw new Error("缺少 editDecisionList 字段（时间线）");
     const assets = data.assets ?? [], suggestions = data.suggestions ?? [];
     if (!Array.isArray(assets)) throw new Error("assets 字段应为数组");
@@ -1180,7 +1183,7 @@
     state.history = [];
     state.future = [];
     state.captionsEnabled = true;
-    Object.entries(state.brief).forEach(([key, value]) => { if (els.briefForm.elements[key]) els.briefForm.elements[key].value = value; });
+    Object.entries(state.brief).forEach(([key, value]) => { if (els.briefForm.elements[key]) els.briefForm.elements[key].value = value ?? ""; });
     if (state.script) renderScript();
     else { els.scriptEmpty.classList.remove("hidden"); els.scriptOutput.classList.add("hidden"); els.scriptMeta.textContent = "等待生成"; }
     window.YH.promo.reset();
@@ -1228,7 +1231,7 @@
     let project;
     try { project = readProject(await file.text()); }
     catch (error) { return toast(error.message); }
-    if (!confirm("导入会替换当前项目的素材、时间线、剧本和建议，确定继续吗？")) return;
+    if (!confirm("导入会替换当前项目的素材、时间线、剧本和建议，并重置采访授权、配画登记、包装与品牌短片，确定继续吗？")) return;
     applyProject(project);
     const missing = state.assets.filter(asset => !asset.file).length;
     toast(missing ? `已导入工程，${missing} 个素材需重新选择文件` : "已导入工程");
