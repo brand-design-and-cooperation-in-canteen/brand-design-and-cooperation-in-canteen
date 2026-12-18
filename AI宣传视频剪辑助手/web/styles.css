@@ -563,3 +563,71 @@ h1 { margin: 7px 0 0; font-family: STKaiti, KaiTi, serif; font-size: clamp(23px,
   #promo, #brief, #render, #promo :is(input, textarea, select, button) { scroll-margin-top: 78px; }
 }
 @media (max-width: 550px) { .promo-edit { grid-template-columns: minmax(0, 1fr); } }
+
+/* ============================================================
+   界面可读性与移动端导航优化 · 2026-12-18
+   1) 小字下限：说明类 ≥ 11px、标注类 ≥ 10px，并把过浅的次要文字统一到
+      --ink-muted（浅底对比度约 5.2:1，满足 WCAG AA 4.5:1）
+   2) 键盘焦点可见：统一 :focus-visible 描边，深色面板改用金色
+   3) 尊重系统「减少动态效果」
+   4) 移动端步骤导航：不再折行、可横向滑动，右侧渐隐提示还有后续步骤
+   ============================================================ */
+:root { --ink-muted: #6f655b; }
+
+/* 1) 小字下限 —— 说明类 11px */
+.step small, .engine-note b, .engine-note small, .eyebrow, .icon-button, .panel-toolbar small,
+.shot p, .shot time, .script-tags span, .drop-zone small, .asset-info b,
+.timeline-tools button, .timeline-clip b, .caption-track > span, .caption-segment,
+.clip-inspector label, .clip-inspector button, .timeline-hint, .analysis-explainer p,
+.api-note b, .assistant-intro b, .assistant-intro p, .suggestion-card p,
+.suggestion-actions button, .command-box input, .render-fields label,
+#renderProgressText, .render-log { font-size: 11px; }
+
+/* 1) 小字下限 —— 标注类 10px */
+.asset-info small, .asset-duration, .asset-tags span, .semantic-summary, .analysis-spinner,
+.monitor-head small, .transport span, .legend, .timeline-head small, .ruler,
+.track-label small, .timeline-clip small, .clip-inspector > span, .analysis-title small,
+.analysis-badge, .analysis-explainer span, .metric-grid small, .analysis-log, .api-note span,
+.copilot-title small, .suggestion-card .tag, .command-hints, .menu-card dt, .menu-tags span,
+.warn-chip, .price-band, .shot-tech span, .shot-prompt small { font-size: 10px; }
+
+/* 1) 次要文字对比度 */
+.panel-toolbar small, .legend, .timeline-head small, .ruler, .caption-track > span,
+.clip-inspector > span, .timeline-hint, .analysis-title small, .metric-grid small,
+.api-note span, .copilot-title small, .command-hints, .menu-card dt, .shot-tech span,
+.shot-prompt small, .asset-info small, .drop-zone small, .render-fields label,
+#renderProgressText { color: var(--ink-muted); }
+
+/* 2) 键盘焦点可见 */
+:is(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--red);
+  outline-offset: 2px;
+}
+.menu-table input:focus-visible, .menu-table select:focus-visible { outline: 2px solid var(--red); outline-offset: 1px; }
+.sidebar :focus-visible, .program-monitor :focus-visible, .preview-panel :focus-visible,
+.studio-screen :focus-visible, .film-take :focus-visible { outline-color: #f2c65d; }
+
+/* 3) 尊重系统「减少动态效果」 */
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+  }
+  .button:hover { transform: none; }
+}
+
+/* 4) 移动端步骤导航：不再折行 + 横向滑动 + 右侧渐隐提示 */
+@media (max-width: 760px) {
+  .steps {
+    scrollbar-width: none;
+    scroll-snap-type: x proximity;
+    -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 30px), transparent);
+    mask-image: linear-gradient(90deg, #000 calc(100% - 30px), transparent);
+  }
+  .steps::-webkit-scrollbar { display: none; }
+  .steps::after { content: ""; flex: 0 0 30px; }
+  .steps .step { flex: 0 0 auto; padding-inline: 9px; scroll-snap-align: start; }
+  .steps .step span { white-space: nowrap; }
+}
