@@ -140,7 +140,7 @@
 
   function clean(item) {
     // 文字上限与输入框 maxlength 一致，避免本地保存里的超长文字把定位框撑满画面。
-    const max = Object.prototype.hasOwnProperty.call(KINDS, item.type) ? KINDS[item.type].max || 24 : 24;
+    const max = Object.prototype.hasOwnProperty.call(KINDS, item.type) ? KINDS[item.type].max ?? 24 : 24;
     const out = {
       id: String(item.id || uid()),
       type: item.type,
@@ -372,12 +372,13 @@
   }
 
   // 采访授权撤回：文字含被撤回原话、或绑定该原话的标注一并清除，且不再写入本地保存。
+  // stripQuote 对单字与纯标点原话不做替换，绑定字段必须再走一次精确与子串匹配。
   function linked(item, words) {
     if (!words || !item || typeof item !== "object") return false;
-    const text = item.text || "";
-    if (text && stripQuote(text, words) !== text) return true;
-    const quote = item.quote || "";
-    return !!quote && stripQuote(quote, words) !== quote;
+    const text = typeof item.text === "string" ? item.text : "";
+    if (text && (text === words || stripQuote(text, words) !== text)) return true;
+    const quote = typeof item.quote === "string" ? item.quote : "";
+    return !!quote && (quote === words || quote.includes(words) || stripQuote(quote, words) !== quote);
   }
   // 返回清洗后的新数组；没有命中时返回 null，调用方据此判断是否需要改写。
   function scrubList(items, words) {
@@ -386,9 +387,12 @@
     return kept.length === items.length ? null : kept;
   }
   // 其它主题的本地保存同样要清，否则切回该主题时被撤回原话会重新出现。
+  // 单键损坏或写入失败只跳过这一条，不能让后面的主题键漏洗。
   function scrubStore(words) {
-    try {
-      for (let i = localStorage.length - 1; i >= 0; i--) {
+    let count;
+    try { count = localStorage.length; } catch { return; }
+    for (let i = count - 1; i >= 0; i--) {
+      try {
         const key = localStorage.key(i);
         if (!key || !key.startsWith(KEY)) continue;
         const saved = JSON.parse(localStorage.getItem(key) || "null");
@@ -401,8 +405,8 @@
           return kept;
         });
         if (changed) localStorage.setItem(key, JSON.stringify({ ...saved, shots }));
-      }
-    } catch { /* 隐私模式或配额已满：只保留本次会话的清洗结果 */ }
+      } catch { /* 这一条读不出或写不进：继续清洗其余主题键 */ }
+    }
   }
   function purge(words) {
     if (!host) return;
