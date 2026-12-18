@@ -804,6 +804,10 @@
       if (index === 2) select(2);
       thumbnails();
       draw(time);
+      // 促销镜头的标注带的是 promoQuote 归属戳（annotations.js:300），而 promoQuote 必然是原话的子串；
+      // 撤回原话那一次清洗按「标注 ⊇ 原话」匹配不到，这里按 promoQuote 本身再洗一次，
+      // 否则打在促销镜头上的标注会把原话子串留在画面、导出帧与本地保存里。
+      window.YH.annotations.purge(words);
     }
   });
   for (const field of [$("#filmConsent"), $("#filmSource"), $("#filmInterview")]) {

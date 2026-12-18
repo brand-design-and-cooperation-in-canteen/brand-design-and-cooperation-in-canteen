@@ -371,7 +371,7 @@
     }
   }
 
-  // 采访授权撤回：文字含被撤回原话、或绑定该原话的标注一并清除，且不再写入本地保存。
+  // 采访授权撤回：文字等于被撤回原话或经 stripQuote 判定命中、或绑定该原话的标注一并清除，且不再写入本地保存。
   // stripQuote 对单字与纯标点原话不做替换，绑定字段必须再走一次精确与子串匹配。
   function linked(item, words) {
     if (!words || !item || typeof item !== "object") return false;
