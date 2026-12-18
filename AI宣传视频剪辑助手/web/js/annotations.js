@@ -21,6 +21,8 @@
   let measure = null;
   let drag = null;
   let frame = 0;
+  const born = new WeakMap();  // 快照 → 生成时的撤回轮次
+  let round = 0;               // 每撤回一次采访授权 +1
 
   const canvas = $("#adCanvas");
   const list = $("#adAnnotList");
@@ -137,10 +139,12 @@
   }
 
   function clean(item) {
+    // 文字上限与输入框 maxlength 一致，避免本地保存里的超长文字把定位框撑满画面。
+    const max = Object.prototype.hasOwnProperty.call(KINDS, item.type) ? KINDS[item.type].max || 24 : 24;
     const out = {
       id: String(item.id || uid()),
       type: item.type,
-      text: String(item.text ?? "").slice(0, 24),
+      text: String(item.text ?? "").slice(0, max),
       x: clamp(Number(item.x), 0, 1),
       y: clamp(Number(item.y), 0, 1)
     };
@@ -182,7 +186,10 @@
   }
   function snapshot(scene) {
     const items = scene && scene.annot;
-    return items && items.length ? items.map(item => ({ ...item })) : undefined;
+    if (!items || !items.length) return undefined;
+    const copy = items.map(item => ({ ...item }));
+    born.set(copy, round);
+    return copy;
   }
 
   function current() {
@@ -197,11 +204,13 @@
     if (scene === lastScene && signature(scene) === lastSignature) return;
     lastScene = scene;
     lastSignature = signature(scene);
-    const items = (scene && scene.annot) || [];
-    list.replaceChildren(...items.map((item, i) => row(scene, item, i)));
+    const all = (scene && scene.annot) || [];
+    // 非法条目既不绘制也不入列表，避免 KINDS[type] 取不到时抛错；删除按钮仍按原下标对齐。
+    const shown = all.map((item, i) => ({ item, i })).filter(({ item }) => valid(item));
+    list.replaceChildren(...shown.map(({ item, i }) => row(scene, item, i)));
     if (info) {
-      info.textContent = items.length
-        ? `本镜 ${items.length} 处标注 · 在预览画面上拖动定位，↶ 可撤销`
+      info.textContent = shown.length
+        ? `本镜 ${shown.length} 处标注 · 在预览画面上拖动定位，↶ 可撤销`
         : "本镜暂无标注 · 添加后可在预览画面上拖动定位";
     }
   }
@@ -261,6 +270,9 @@
 
   function remember(scene, before) {
     if (!host || before === undefined) return;
+    // 撤回之前生成、撤回之后才提交的快照不得写入撤销槽：它可能带着已撤回原话，
+    // 「↶ 撤销」会把它写回画面、导出帧与本地保存。
+    if (born.get(before) !== round) { host.syncUndo(); return; }
     host.remember(scene, before);
     host.syncUndo();
   }
@@ -361,11 +373,36 @@
 
   // 采访授权撤回：文字含被撤回原话、或绑定该原话的标注一并清除，且不再写入本地保存。
   function linked(item, words) {
-    if (!words) return false;
+    if (!words || !item || typeof item !== "object") return false;
     const text = item.text || "";
     if (text && stripQuote(text, words) !== text) return true;
     const quote = item.quote || "";
     return !!quote && stripQuote(quote, words) !== quote;
+  }
+  // 返回清洗后的新数组；没有命中时返回 null，调用方据此判断是否需要改写。
+  function scrubList(items, words) {
+    if (!Array.isArray(items) || !items.length) return null;
+    const kept = items.filter(item => !linked(item, words));
+    return kept.length === items.length ? null : kept;
+  }
+  // 其它主题的本地保存同样要清，否则切回该主题时被撤回原话会重新出现。
+  function scrubStore(words) {
+    try {
+      for (let i = localStorage.length - 1; i >= 0; i--) {
+        const key = localStorage.key(i);
+        if (!key || !key.startsWith(KEY)) continue;
+        const saved = JSON.parse(localStorage.getItem(key) || "null");
+        if (!saved || saved.v !== 1 || !Array.isArray(saved.shots)) continue;
+        let changed = false;
+        const shots = saved.shots.map(items => {
+          const kept = scrubList(items, words);
+          if (!kept) return items;
+          changed = true;
+          return kept;
+        });
+        if (changed) localStorage.setItem(key, JSON.stringify({ ...saved, shots }));
+      }
+    } catch { /* 隐私模式或配额已满：只保留本次会话的清洗结果 */ }
   }
   function purge(words) {
     if (!host) return;
@@ -373,13 +410,21 @@
     const text = typeof words === "string" ? words.trim() : "";
     let removed = 0;
     for (const scene of scenes) {
-      const items = scene.annot;
-      if (!items || !items.length) continue;
-      const kept = items.filter(item => !linked(item, text));
-      if (kept.length === items.length) continue;
-      removed += items.length - kept.length;
-      if (kept.length) scene.annot = kept; else delete scene.annot;
+      const kept = scrubList(scene.annot, text);
+      if (kept) {
+        removed += scene.annot.length - kept.length;
+        if (kept.length) scene.annot = kept; else delete scene.annot;
+      }
+      // 撤销快照一并清洗：否则「↶ 撤销」会把已撤回原话写回画面、导出帧与本地保存。
+      const undo = scene.undoFocus;
+      if (undo && Array.isArray(undo.annot)) {
+        const left = scrubList(undo.annot, text);
+        if (left) { if (left.length) undo.annot = left; else delete undo.annot; }
+      }
     }
+    scrubStore(text);
+    if (text) round++;
+    host.syncUndo();
     if (!removed) return;
     host.invalidate();
     host.abortExport();
