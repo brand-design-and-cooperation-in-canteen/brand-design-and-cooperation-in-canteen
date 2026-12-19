@@ -10,6 +10,7 @@
   const rate = 24000, duration = 15, fps = 24;
   const pictures = new Map();
   const footage = window.YH.liveShots;
+  const templates = window.YH.templates;
   const framing = window.YH.framing, focusMap = $("#adFocusMap"), fit = $("#adFit");
   const grader = framing.createGrader();
   let tracking, anchor;
@@ -72,6 +73,7 @@
     ]
   };
   let scenes, index, time, request, sound, started, player, voice, exporting;
+  let templateStarts = null, templateApplied = false, templateRhythm = false;
   let revision = 0, activePreset = preset.value, cachedFilm;
   const ease = t => .5 - .5 * Math.cos(Math.PI * Math.min(1, Math.max(0, t)));
   const endAt = i => scenes[i + 1]?.start ?? duration;
@@ -697,6 +699,13 @@
   function reset(restore = false) {
     stop();
     reference = null;
+    templateStarts = null;
+    templateApplied = false;
+    templateRhythm = false;
+    // 切换主题 / 新建项目会清掉模板节奏，下拉也要跟着回落，否则会一直停在「固定分镜」。
+    // 现有两条调用路径（newReel() 与初始化）走到这里时 activeTake 必为 null，这行恒等于 auto；
+    // activeTake?.timing 只是给将来直接调 reset() 留的兜底（对外暴露的 window.YH.studio.reset 是 newReel）。
+    timing.value = activeTake?.timing || "auto";
     $("#adGradeInfo").textContent = "";
     $("#adBalance").textContent = "自动校正";
     cachedFilm = null;
@@ -713,14 +722,22 @@
     seek(.6);
   }
 
+  // 模板模式下替换素材保留模板的取景与调色；跟随采样点绑定旧素材，必须丢弃。
+  function swapMedia(shot, patch, defaults) {
+    const keep = templateApplied
+      ? {fit: shot.fit, box: shot.box, grade: shot.grade, x: shot.x, y: shot.y, motion: shot.motion}
+      : defaults;
+    footage.release(shot);
+    Object.assign(shot, keep, patch);
+  }
+
   media.replaceChildren(...Object.entries(names).map(([key, name]) => new Option(name, key)));
   const custom = new Option("本地素材", "custom");
   custom.disabled = true;
   media.append(custom);
   media.onchange = () => {
     const shot = scenes[index];
-    footage.release(shot);
-    Object.assign(shot, {key: media.value, x: media.value === "kitchen" ? .33 : .5, y: .5});
+    swapMedia(shot, {key: media.value}, {x: media.value === "kitchen" ? .33 : .5, y: .5});
     thumbnails();
     draw(time);
   };
@@ -756,8 +773,7 @@
       const live = await footage.open(file, rate);
       if (revision !== id || shot !== scenes[index]) { footage.release({live}); return; }
       cachedFilm = null;
-      footage.release(shot);
-      Object.assign(shot, {live, x: .5, y: .5, motion: "still"});
+      swapMedia(shot, {live}, {x: .5, y: .5, motion: "still"});
       live.video.onseeked = () => {
         if (!tracking && !exporting && !player && !play.disabled && shot.live === live) {
           draw(time);
@@ -802,8 +818,7 @@
         photo = smaller;
       }
       if (id !== revision) { photo.close(); return; }
-      footage.release(shot);
-      Object.assign(shot, {photo, x: .5, y: .5});
+      swapMedia(shot, {photo}, {x: .5, y: .5});
       thumbnails();
       draw(time);
       status.textContent = "";
@@ -1193,8 +1208,10 @@
     const greeting = activeTake?.greeting;
     const finalSound = greeting ? activeTake.greetingAt + audition.lastActive(greeting) : end;
     const gap = duration - finalSound;
-    const fixed = reels[activePreset].map(row => row[0]);
+    const fixed = templateStarts || reels[activePreset].map(row => row[0]);
     const follow = end > 0 && timing.value === "auto" && activeTake?.script?.mode !== "shots";
+    // 兜底：模板节奏仍在库里却走到跟随口播分支时必须给出提示，不能静默改写起点。
+    if (follow && templateStarts) status.textContent = "模板分镜节奏已停用 · 当前按口播长度重排起点";
     const closing = Math.min(12.7, Math.max(8, finalSound - 1.8));
     const invitation = greeting ? Math.min(closing - 1.2, Math.max(6.5, end)) : closing * .78;
     const starts = follow ? [0, invitation * .31, invitation * .65, invitation, closing] : fixed;
@@ -1208,7 +1225,23 @@
     thumbnails();
     seek(time);
   }
-  timing.onchange = () => { stop(); activeTake.timing = timing.value; syncTiming(); };
+  timing.onchange = () => {
+    stop();
+    // 没有旁白时 #adMonitor 整段隐藏，界面点不到这个下拉；这里仍然加护栏，
+    // 免得脚本或后续改动触发 change 时在 activeTake 上抛错并中断 syncTiming()。
+    if (activeTake) activeTake.timing = timing.value;
+    // 只有切到「跟随口播」才算放弃模板节奏：keep / mute 不按口播重排起点，模板起点仍在生效。
+    // 若按「是否 fixed」判定，状态栏会说反，下一次导入旁白还会把用户选的档位打回 auto。
+    templateRhythm = templateStarts !== null && timing.value !== "auto";
+    if (templateStarts) {
+      status.textContent = timing.value === "auto"
+        ? "已改回跟随口播 · 模板的分镜节奏不再生效"
+        : timing.value === "fixed"
+          ? "已切回固定分镜 · 模板的分镜节奏重新生效"
+          : `已切换到${timing.value === "keep" ? "保留留白" : "静音门店版"} · 模板的分镜节奏仍生效`;
+    }
+    syncTiming();
+  };
   $("#adTailPlay").onclick = () => { stop(); seek(Math.max(0, scenes[3].start - .7)); play.onclick(); };
   $("#adGreetingBtn").onclick = () => $("#adGreeting").click();
   $("#adGreeting").onchange = async event => {
@@ -1246,7 +1279,11 @@
   }
   function showTake(item) {
     activeTake = item;
-    timing.value = item?.timing || "auto";
+    // 套用模板后分镜节奏归模板管：导入 / 录制 / 生成旁白与「还原」都会走到这里，
+    // 而 audition.prepare() 返回的 take 不带 timing 字段，沿用 item?.timing 会把它打回
+    // 「跟随口播」，syncTiming() 随即按口播长度静默重算起点，模板节奏丢失。
+    // 用户手动选过的 keep / mute 档位同样要保留，不能一律打回 fixed。
+    timing.value = templateRhythm ? (timing.value === "auto" ? "fixed" : timing.value) : (item?.timing || "auto");
     audition.show(item);
     clearVoice.hidden = !item;
     voiceInfo.textContent = item ? `${item.label} · ${voice.duration.toFixed(1)}s` : "15 秒内";
@@ -1313,8 +1350,13 @@
     const item = await audition.prepare(decoded);
     if (id !== revision) return;
     if (activeTake) previousTake = activeTake;
-    showTake({...item, label, script: generated ? scriptState() : null});
-    status.textContent = "";
+    const take = {...item, label, script: generated ? scriptState() : null};
+    // 模板节奏生效期间，新 take 要记下当前档位，否则 timing.onchange 记账与后续还原会对不上。
+    if (templateRhythm) take.timing = timing.value;
+    showTake(take);
+    // 模板节奏停用时也要留提示：syncTiming() 刚写的说明不能被这里清掉。
+    status.textContent = templateRhythm ? "旁白已导入 · 模板分镜节奏保持不变"
+      : templateStarts ? "旁白已导入 · 模板分镜节奏已停用，按口播长度重排起点" : "";
   }
   function syncProvider() {
     const engine = engines[provider.value];
@@ -1478,6 +1520,91 @@
     previousTake = null;
     showTake(null);
   };
+
+  const templateName = $("#adTemplateName"), templateList = $("#adTemplateList");
+  function syncTemplates(selected) {
+    const items = templates.list();
+    templateList.replaceChildren(...(items.length
+      ? items.map(item => new Option(item.name, item.name))
+      : [new Option("暂无模板", "")]));
+    if (selected) templateList.value = selected;
+    $("#adTemplateApply").disabled = $("#adTemplateDelete").disabled = $("#adTemplateExport").disabled = !items.length;
+  }
+  function findTemplate() {
+    const item = templates.list().find(entry => entry.name === templateList.value);
+    if (!item) status.textContent = "请先选择模板";
+    return item;
+  }
+  $("#adTemplateSave").onclick = () => {
+    try {
+      const item = templates.capture(templateName.value, {credit: creditInput.value, location: locationInput.value}, scenes);
+      if (templates.list().some(entry => entry.name === item.name) && !confirm(`已存在模板「${item.name}」，覆盖吗？`)) {
+        status.textContent = `已取消覆盖模板「${item.name}」`;
+        return;
+      }
+      templates.save(item);
+      syncTemplates(item.name);
+      status.textContent = `已保存模板「${item.name}」`;
+    } catch (error) { status.textContent = error.message; }
+  };
+  $("#adTemplateApply").onclick = () => {
+    const item = findTemplate();
+    if (!item) return;
+    if (exporting || tracking || speechJob || recording) { status.textContent = "请先结束正在进行的任务"; return; }
+    stop();
+    try {
+      templates.apply(scenes, item);
+    } catch (error) { status.textContent = error.message; return; }
+    creditInput.value = item.film.credit;
+    locationInput.value = item.film.location;
+    templateStarts = item.shots.map(shot => shot.start);
+    templateApplied = true;
+    templateRhythm = true;
+    // 模板自带分镜节奏：auto 提升为固定分镜后不会再被口播长度改写。
+    // 用户已选的 keep / mute 不能被静默改写，否则「静音门店版」套模板后会变成带人声的
+    // 固定分镜（mix() 只按 timing.value === "mute" 决定是否出静音轨）。与 showTake() 的口径一致。
+    const appliedTiming = timing.value === "auto" ? "fixed" : timing.value;
+    timing.value = appliedTiming;
+    if (activeTake) activeTake.timing = appliedTiming;
+    cachedFilm = null;
+    syncTiming();
+    select(index);
+    status.textContent = appliedTiming === "fixed"
+      ? `已套用模板「${item.name}」· 分镜节奏已固定 · 素材与文案保持不变`
+      : `已套用模板「${item.name}」· 分镜节奏已固定 · 片尾仍为「${appliedTiming === "keep" ? "保留留白" : "静音门店版"}」`;
+  };
+  $("#adTemplateDelete").onclick = () => {
+    const item = findTemplate();
+    if (!item) return;
+    if (!confirm(`删除模板「${item.name}」？`)) { status.textContent = `已取消删除模板「${item.name}」`; return; }
+    templates.remove(item.name);
+    syncTemplates();
+    status.textContent = `已删除模板「${item.name}」`;
+  };
+  $("#adTemplateExport").onclick = () => {
+    const item = findTemplate();
+    if (!item) return;
+    window.YH.subtitles.download(templates.serialize(item), templates.fileName(item.name), "application/json");
+    status.textContent = `已导出模板「${item.name}」`;
+  };
+  $("#adTemplateImport").onclick = () => $("#adTemplateFile").click();
+  $("#adTemplateFile").onchange = async event => {
+    const file = event.target.files[0];
+    event.target.value = "";
+    if (!file) return;
+    if (file.size > templates.limits.maxFileBytes) { status.textContent = `模板文件超过 ${templates.limits.maxFileBytes / 1024} KB`; return; }
+    try {
+      const item = templates.parse(await file.text(), file.size);
+      if (templates.list().some(entry => entry.name === item.name) && !confirm(`已存在模板「${item.name}」，覆盖吗？`)) {
+        status.textContent = `已取消导入模板「${item.name}」`;
+        return;
+      }
+      templates.save(item);
+      syncTemplates(item.name);
+      status.textContent = `已导入模板「${item.name}」，点「套用」生效`;
+    } catch (error) { status.textContent = error.message; }
+  };
+  syncTemplates();
 
   function jpeg(sourceCanvas = canvas) {
     return new Promise((resolve, reject) => sourceCanvas.toBlob(blob => {

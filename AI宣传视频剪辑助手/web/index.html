@@ -126,6 +126,12 @@
                 <div id="adScript" hidden></div>
                 <div class="ad-tools"><button class="button primary" id="adSpeak" disabled>生成并试听</button><button class="button ghost" id="adResample" hidden>重新采样</button><small id="adEngine"></small></div>
               </details>
+              <details id="adTemplates"><summary>工程模板</summary>
+                <div class="ad-tools"><input id="adTemplateName" maxlength="24" placeholder="模板名" aria-label="模板名"><button class="button dark" id="adTemplateSave">保存为模板</button></div>
+                <div class="ad-tools"><select id="adTemplateList" aria-label="已保存的模板"></select><button class="button dark" id="adTemplateApply">套用</button><button class="button ghost" id="adTemplateDelete">删除</button></div>
+                <div class="ad-tools"><button class="button ghost" id="adTemplateExport">导出 JSON</button><button class="button ghost" id="adTemplateImport">导入 JSON</button><input type="file" id="adTemplateFile" accept="application/json,.json" hidden></div>
+                <small>模板保存分镜节奏、运镜、转场、调色与署名落款；套用后素材与文案保持不变，可单独替换，替换素材时保留模板取景与调色。</small>
+              </details>
             </fieldset>
             <div class="ad-tools" id="adRecording" hidden><strong id="adTimer"></strong><button class="button primary" id="adStop">结束录音</button><button class="button ghost" id="adDiscard">放弃录音</button></div>
             <div class="ad-tools"><button class="button primary" id="adExport">导出 15 秒 MP4</button><button id="adCover" class="button ghost">保存当前帧</button><button id="adInsert" class="button dark">送入素材库</button><button id="adCancel" class="button ghost" hidden>取消</button></div>
@@ -646,6 +652,7 @@
     <script src="./js/audition.js"></script>
     <script src="./js/live-shots.js"></script>
     <script src="./js/framing.js"></script>
+    <script src="./js/templates.js"></script>
     <script src="./js/studio.js"></script>
     <script src="./js/vision-analysis.js"></script>
     <script src="./brand.js"></script>
