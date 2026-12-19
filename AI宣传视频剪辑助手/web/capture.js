@@ -10,18 +10,40 @@
     return;
   }
   let recorder = null;
+  // 录屏与摄像头录制互斥：摄像头录制期间提词浮层（含采访原话）渲染在页面上，录屏会把它一起录进去。
+  // 互斥必须覆盖「正在选择共享窗口」这一段：getDisplayMedia 返回之前就要广播占用。
+  let cameraBusy = false;
+  let cameraPhase = "recording";
+  let opening = false;
+  document.addEventListener("yh:capture-busy", event => {
+    if (event.detail?.source !== "camera") return;
+    cameraBusy = !!event.detail.active;
+    cameraPhase = event.detail.phase === "opening" ? "opening" : "recording";
+  });
+  const CAMERA_BUSY = "正在录制摄像头，请先结束摄像头录制再录屏";
+  const CAMERA_OPENING = "摄像头正在打开，请等它就绪或取消后再录屏";
   button.onclick = async () => {
     if (recorder?.state === "recording") {
       recorder.stop();
       return;
     }
+    if (opening) return;
+    if (cameraBusy) {
+      status.textContent = cameraPhase === "opening" ? CAMERA_OPENING : CAMERA_BUSY;
+      return;
+    }
     button.disabled = true;
+    opening = true;
+    status.textContent = "正在选择共享窗口…";
+    document.dispatchEvent(new CustomEvent("yh:capture-busy", {detail: {source: "screen", active: true, phase: "opening"}}));
     let stream;
     const reset = () => {
       stream?.getTracks().forEach(track => track.stop());
       recorder = null;
+      opening = false;
       button.disabled = false;
       button.textContent = "录制屏幕";
+      document.dispatchEvent(new CustomEvent("yh:capture-busy", {detail: {source: "screen", active: false}}));
     };
     try {
       stream = await navigator.mediaDevices.getDisplayMedia({video: true, audio: true});
@@ -68,6 +90,7 @@
       recorder.start(1000);
       button.textContent = "结束并导入";
       button.disabled = false;
+      document.dispatchEvent(new CustomEvent("yh:capture-busy", {detail: {source: "screen", active: true, phase: "recording"}}));
       status.textContent = stream.getAudioTracks().length ? "正在录屏并录制共享音频" : "正在录屏（无共享音频）";
     } catch (error) {
       reset();

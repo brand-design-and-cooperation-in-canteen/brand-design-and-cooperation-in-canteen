@@ -686,3 +686,15 @@ h1 { margin: 7px 0 0; font-family: STKaiti, KaiTi, serif; font-size: clamp(23px,
 .annot-switch { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
 #adAnnot .annot-switch input { width: auto; min-width: 0; padding: 0; border: 0; background: transparent; accent-color: var(--red); }
 .annot-info { display: block; margin-top: 8px; font-size: 12px; color: var(--ink-soft); }
+
+/* 摄像头录制期间的提词浮层：只画在页面上，不进入 getUserMedia 采集流。 */
+.camera-prompter:not([hidden]) { position: fixed; right: 24px; bottom: 24px; z-index: 60; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 10px; width: min(520px, 92vw); max-height: 70vh; padding: 14px 16px; color: #fff7e9; border-radius: 4px; background: rgba(24, 20, 17, .93); box-shadow: 0 20px 55px rgba(0, 0, 0, .4); }
+.camera-prompter-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.camera-prompter-head b { font-size: 13px; }
+.camera-prompter-head small { color: #b9ada1; font-size: 10px; }
+.camera-prompter-tools { display: flex; gap: 6px; margin-left: auto; }
+.camera-prompter-tools .button { padding: 6px 10px; color: #f3e9dc; border-color: rgba(255, 255, 255, .28); background: transparent; }
+.camera-prompter-lines { margin: 0; padding: 0 4px; overflow-y: auto; list-style: none; font-size: 22px; line-height: 1.7; }
+.camera-prompter-lines li { padding: 4px 8px; opacity: .45; cursor: pointer; }
+.camera-prompter-lines li.is-current { opacity: 1; background: rgba(184, 59, 45, .38); }
+.camera-preview { width: 100%; max-height: 150px; object-fit: contain; background: #000; border-radius: 3px; }
