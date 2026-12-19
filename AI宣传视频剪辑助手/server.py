@@ -198,6 +198,14 @@ class Handler(SafeHandler):
             _STATUS_CACHE = (time.monotonic(), payload)
         return payload
 
+    def _studio_size(self) -> tuple[int, int]:
+        try:
+            width = int((self.headers.get("X-Width") or str(studio_export.DEFAULT_WIDTH)).strip())
+            height = int((self.headers.get("X-Height") or str(studio_export.DEFAULT_HEIGHT)).strip())
+        except ValueError as exc:
+            raise media.MediaError("短片尺寸请求头无效") from exc
+        return studio_export.studio_size(width, height)
+
     def post_studio_film(self) -> None:
         # Tier 1: Stream 15s PCM + 360 JPEG frames straight into ffmpeg pipe:0 with in-flight validation.
         length = self._content_length()
@@ -206,9 +214,10 @@ class Handler(SafeHandler):
         if length > config.MAX_UPLOAD_BYTES:
             self.close_connection = True
             raise media.MediaError(f"请求体超过 {self._format_limit(config.MAX_UPLOAD_BYTES)} 上限")
+        width, height = self._studio_size()
         with tempfile.TemporaryDirectory(prefix="yanhu-studio-") as tmp:
             output = Path(tmp) / "film.mp4"
-            studio_export.export_mjpeg_stream(self.rfile, length, output)
+            studio_export.export_mjpeg_stream(self.rfile, length, output, width=width, height=height)
             return self.send_file(output, "video/mp4")
 
     def post_studio_film_mux(self) -> None:
@@ -224,9 +233,11 @@ class Handler(SafeHandler):
             fps = int((self.headers.get("X-Fps") or str(studio_export.DEFAULT_FPS)).strip())
         except ValueError as exc:
             raise media.MediaError("封装请求头参数无效") from exc
+        width, height = self._studio_size()
         with tempfile.TemporaryDirectory(prefix="yanhu-mux-") as tmp:
             output = Path(tmp) / "film.mp4"
-            studio_export.export_mux_stream(self.rfile, length, output, audio_bytes=audio_bytes, fps=fps)
+            studio_export.export_mux_stream(self.rfile, length, output, audio_bytes=audio_bytes, fps=fps,
+                                            width=width, height=height)
             return self.send_file(output, "video/mp4")
 
     def post_studio_film_edl(self) -> None:

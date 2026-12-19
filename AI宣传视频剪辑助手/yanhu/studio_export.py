@@ -20,6 +20,19 @@ DEFAULT_FPS = 24
 DEFAULT_DURATION = 15.0
 DEFAULT_WIDTH = 1080
 DEFAULT_HEIGHT = 1920
+# 五渠道宣传方案只用到这四种画幅；尺寸白名单之外的请求一律拒绝。
+STUDIO_SIZES = frozenset({(1080, 1920), (1080, 1080), (1920, 1080), (1080, 1350)})
+
+
+def studio_size(width: Any, height: Any) -> tuple[int, int]:
+    """校验并返回短片画幅；帧率、帧数与时长仍由各档导出函数各自把关。"""
+    try:
+        size = (int(width), int(height))
+    except (TypeError, ValueError) as exc:
+        raise media.MediaError("短片尺寸参数无效") from exc
+    if size not in STUDIO_SIZES:
+        raise media.MediaError("短片尺寸仅支持 1080×1920、1080×1080、1920×1080 与 1080×1350")
+    return size
 
 
 def _read_exact(stream, count: int) -> bytes:
@@ -38,9 +51,11 @@ def _read_exact(stream, count: int) -> bytes:
 
 
 def export_mjpeg_stream(stream, content_length: int, output: Path, *,
-                        audio_bytes: int = DEFAULT_AUDIO_BYTES) -> None:
+                        audio_bytes: int = DEFAULT_AUDIO_BYTES,
+                        width: int = DEFAULT_WIDTH, height: int = DEFAULT_HEIGHT) -> None:
     """Tier 1: 边收 HTTP MJPEG 边喂 ffmpeg stdin，零 film.bin 落盘与零 ffprobe 预扫。"""
     media.ensure_tools()
+    width, height = studio_size(width, height)
     if content_length <= audio_bytes or content_length > config.MAX_UPLOAD_BYTES:
         raise media.MediaError("短片数据长度无效，请重新导出")
 
@@ -57,7 +72,7 @@ def export_mjpeg_stream(stream, content_length: int, output: Path, *,
         "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", str(output),
     ]
 
-    validator = media.MjpegValidator(DEFAULT_WIDTH, DEFAULT_HEIGHT)
+    validator = media.MjpegValidator(width, height)
     proc = None
     remaining = content_length - audio_bytes
     try:
@@ -95,13 +110,15 @@ def export_mjpeg_stream(stream, content_length: int, output: Path, *,
             proc.kill()
             proc.wait()
 
-    media.check_studio_output(output)
+    media.check_studio_output(output, (width, height))
 
 
 def export_mux_stream(stream, content_length: int, output: Path, *,
-                      audio_bytes: int = DEFAULT_AUDIO_BYTES, fps: int = DEFAULT_FPS) -> None:
+                      audio_bytes: int = DEFAULT_AUDIO_BYTES, fps: int = DEFAULT_FPS,
+                      width: int = DEFAULT_WIDTH, height: int = DEFAULT_HEIGHT) -> None:
     """Tier 2: WebCodecs Annex-B H.264 + PCM 零视频重编码快速封装。"""
     media.ensure_tools()
+    width, height = studio_size(width, height)
     if fps < 1 or fps > 60:
         raise media.MediaError("帧率参数无效")
     if audio_bytes <= 0 or audio_bytes > 15 * 48000 * 4 or content_length <= audio_bytes:
@@ -137,7 +154,7 @@ def export_mux_stream(stream, content_length: int, output: Path, *,
         "-t", "15", "-c:v", "copy", "-c:a", "aac", "-b:a", "128k", "-ar", "48000",
         "-avoid_negative_ts", "make_zero", "-movflags", "+faststart", str(output),
     ], timeout=60)
-    media.check_studio_output(output)
+    media.check_studio_output(output, (width, height))
 
 
 def _finite(value: Any, default: float = 0.0) -> float:
