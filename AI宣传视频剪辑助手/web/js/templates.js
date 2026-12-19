@@ -17,8 +17,10 @@ window.YH.templates = (() => {
   // 用 Unicode 属性类覆盖整类，而不是逐段枚举：Cf 只覆盖一部分（软连字符、阿拉伯字母标记、
   // 标签字符等），组合连接符 U+034F 与变体选择符 U+FE00-FE0F 属 Mn，蒙古文元音分隔符 U+180E
   // 属 Cf；再加 Default_Ignorable_Code_Point（含谚文填充符 U+115F/U+1160/U+3164/U+FFA0）与
-  // 盲文空白 U+2800。判定只在「剥掉后什么都不剩」时拒绝，带可见文字的名称不受影响。
-  const INVISIBLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Mn}\p{Default_Ignorable_Code_Point}\u2800]/gu;
+  // 盲文空白 U+2800。Me（包围标记）同样要收：U+20DD 组合包围圆与 U+20DE 组合包围方在下拉里
+  // 渲染成 0 列墨迹的空白项，U+1ABE 组合括弧只剩 2 列。判定只在「剥掉后什么都不剩」时拒绝，
+  // 带可见文字的名称不受影响；Co / Cn / Cs 渲染为可见豆腐块，不收（收 Co 会挡住图标字体的私用字符）。
+  const INVISIBLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Mn}\p{Me}\p{Default_Ignorable_Code_Point}\u2800]/gu;
 
   function fail(message) { throw new Error(message); }
 

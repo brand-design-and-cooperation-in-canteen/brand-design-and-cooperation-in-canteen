@@ -534,6 +534,8 @@
     templateApplied = false;
     templateRhythm = false;
     // 切换主题 / 新建项目会清掉模板节奏，下拉也要跟着回落，否则会一直停在「固定分镜」。
+    // 现有两条调用路径（newReel() 与初始化）走到这里时 activeTake 必为 null，这行恒等于 auto；
+    // activeTake?.timing 只是给将来直接调 reset() 留的兜底（对外暴露的 window.YH.studio.reset 是 newReel）。
     timing.value = activeTake?.timing || "auto";
     $("#adGradeInfo").textContent = "";
     $("#adBalance").textContent = "自动校正";
@@ -1206,13 +1208,18 @@
     templateStarts = item.shots.map(shot => shot.start);
     templateApplied = true;
     templateRhythm = true;
-    // 模板自带分镜节奏，切到固定分镜后不会再被口播长度改写。
-    timing.value = "fixed";
-    if (activeTake) activeTake.timing = "fixed";
+    // 模板自带分镜节奏：auto 提升为固定分镜后不会再被口播长度改写。
+    // 用户已选的 keep / mute 不能被静默改写，否则「静音门店版」套模板后会变成带人声的
+    // 固定分镜（mix() 只按 timing.value === "mute" 决定是否出静音轨）。与 showTake() 的口径一致。
+    const appliedTiming = timing.value === "auto" ? "fixed" : timing.value;
+    timing.value = appliedTiming;
+    if (activeTake) activeTake.timing = appliedTiming;
     cachedFilm = null;
     syncTiming();
     select(index);
-    status.textContent = `已套用模板「${item.name}」· 分镜节奏已固定 · 素材与文案保持不变`;
+    status.textContent = appliedTiming === "fixed"
+      ? `已套用模板「${item.name}」· 分镜节奏已固定 · 素材与文案保持不变`
+      : `已套用模板「${item.name}」· 分镜节奏已固定 · 片尾仍为「${appliedTiming === "keep" ? "保留留白" : "静音门店版"}」`;
   };
   $("#adTemplateDelete").onclick = () => {
     const item = findTemplate();
