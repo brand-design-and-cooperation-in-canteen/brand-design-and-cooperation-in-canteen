@@ -14,7 +14,11 @@ window.YH.templates = (() => {
   const LENGTHS = [0, .25, .5, .75];
   const EPS = 1e-6;
   // 控制符与零宽字符在界面里不可见：只由它们组成的名称会让下拉出现渲染为空的选项。
-  const INVISIBLE = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2064\ufeff]/g;
+  // 用 Unicode 属性类覆盖整类，而不是逐段枚举：Cf 只覆盖一部分（软连字符、阿拉伯字母标记、
+  // 标签字符等），组合连接符 U+034F 与变体选择符 U+FE00-FE0F 属 Mn，蒙古文元音分隔符 U+180E
+  // 属 Cf；再加 Default_Ignorable_Code_Point（含谚文填充符 U+115F/U+1160/U+3164/U+FFA0）与
+  // 盲文空白 U+2800。判定只在「剥掉后什么都不剩」时拒绝，带可见文字的名称不受影响。
+  const INVISIBLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Mn}\p{Default_Ignorable_Code_Point}\u2800]/gu;
 
   function fail(message) { throw new Error(message); }
 

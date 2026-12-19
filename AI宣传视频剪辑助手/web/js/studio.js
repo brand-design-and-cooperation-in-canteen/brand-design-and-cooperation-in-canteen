@@ -533,6 +533,8 @@
     templateStarts = null;
     templateApplied = false;
     templateRhythm = false;
+    // 切换主题 / 新建项目会清掉模板节奏，下拉也要跟着回落，否则会一直停在「固定分镜」。
+    timing.value = activeTake?.timing || "auto";
     $("#adGradeInfo").textContent = "";
     $("#adBalance").textContent = "自动校正";
     cachedFilm = null;
@@ -871,14 +873,18 @@
   }
   timing.onchange = () => {
     stop();
-    activeTake.timing = timing.value;
-    // 用户手动改节奏即视为放弃模板节奏；改回「固定分镜」则重新生效。两种方向都要写状态栏，
-    // 否则上一条「已停用」会一直留着，看起来像模板节奏仍然没生效。
-    templateRhythm = templateStarts !== null && timing.value === "fixed";
+    // 没有旁白时 #adMonitor 整段隐藏，界面点不到这个下拉；这里仍然加护栏，
+    // 免得脚本或后续改动触发 change 时在 activeTake 上抛错并中断 syncTiming()。
+    if (activeTake) activeTake.timing = timing.value;
+    // 只有切到「跟随口播」才算放弃模板节奏：keep / mute 不按口播重排起点，模板起点仍在生效。
+    // 若按「是否 fixed」判定，状态栏会说反，下一次导入旁白还会把用户选的档位打回 auto。
+    templateRhythm = templateStarts !== null && timing.value !== "auto";
     if (templateStarts) {
-      status.textContent = templateRhythm
-        ? "已切回固定分镜 · 模板的分镜节奏重新生效"
-        : "已改回跟随口播 · 模板的分镜节奏不再生效";
+      status.textContent = timing.value === "auto"
+        ? "已改回跟随口播 · 模板的分镜节奏不再生效"
+        : timing.value === "fixed"
+          ? "已切回固定分镜 · 模板的分镜节奏重新生效"
+          : `已切换到${timing.value === "keep" ? "保留留白" : "静音门店版"} · 模板的分镜节奏仍生效`;
     }
     syncTiming();
   };
@@ -922,7 +928,8 @@
     // 套用模板后分镜节奏归模板管：导入 / 录制 / 生成旁白与「还原」都会走到这里，
     // 而 audition.prepare() 返回的 take 不带 timing 字段，沿用 item?.timing 会把它打回
     // 「跟随口播」，syncTiming() 随即按口播长度静默重算起点，模板节奏丢失。
-    timing.value = templateRhythm ? "fixed" : (item?.timing || "auto");
+    // 用户手动选过的 keep / mute 档位同样要保留，不能一律打回 fixed。
+    timing.value = templateRhythm ? (timing.value === "auto" ? "fixed" : timing.value) : (item?.timing || "auto");
     audition.show(item);
     clearVoice.hidden = !item;
     voiceInfo.textContent = item ? `${item.label} · ${voice.duration.toFixed(1)}s` : "15 秒内";
@@ -990,8 +997,8 @@
     if (id !== revision) return;
     if (activeTake) previousTake = activeTake;
     const take = {...item, label, script: generated ? scriptState() : null};
-    // 模板节奏生效期间，新 take 也要带上 fixed，否则 timing.onchange 记账与后续还原会对不上。
-    if (templateRhythm) take.timing = "fixed";
+    // 模板节奏生效期间，新 take 要记下当前档位，否则 timing.onchange 记账与后续还原会对不上。
+    if (templateRhythm) take.timing = timing.value;
     showTake(take);
     // 模板节奏停用时也要留提示：syncTiming() 刚写的说明不能被这里清掉。
     status.textContent = templateRhythm ? "旁白已导入 · 模板分镜节奏保持不变"
