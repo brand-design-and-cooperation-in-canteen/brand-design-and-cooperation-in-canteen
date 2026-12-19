@@ -1122,6 +1122,23 @@
   const observer = new IntersectionObserver(entries => entries.forEach(entry => { if (entry.isIntersecting) { $$(".step").forEach(s => s.classList.toggle("is-active", s.dataset.target === entry.target.id)); } }), { rootMargin: "-25% 0px -65%", threshold: 0 });
   $$(".workspace-section").forEach(section => observer.observe(section));
 
+  // 键盘聚焦步骤时把它连同焦点环完整滚进可视区。浏览器只在元素完全不可见时才滚动，
+  // 半露的步骤（如 375px 下的第 04 步，只露 21px）不触发滚动，右半圈焦点环会被
+  // .steps 的右边缘裁掉。scroll-margin / scroll-padding 都改变不了这个判定（跨宽度实测）。
+  const stepsNav = document.querySelector(".steps");
+  stepsNav?.addEventListener("focusin", event => {
+    const step = event.target.closest?.(".step");
+    if (!step || !stepsNav.contains(step)) return;
+    const ring = 8; // 焦点环 2px 描边 + 2px 外偏移，再留 4px 余量
+    const navBox = stepsNav.getBoundingClientRect();
+    const stepBox = step.getBoundingClientRect();
+    const navRight = navBox.left + stepsNav.clientWidth;
+    let delta = 0;
+    if (stepBox.right + ring > navRight) delta = stepBox.right + ring - navRight;
+    else if (stepBox.left - ring < navBox.left) delta = -(navBox.left - (stepBox.left - ring));
+    if (delta) stepsNav.scrollLeft = Math.max(0, stepsNav.scrollLeft + delta);
+  });
+
   document.addEventListener("keydown", event => {
     if (event.target.closest?.("#studio")) return;
     const editing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName) || document.activeElement?.isContentEditable;
