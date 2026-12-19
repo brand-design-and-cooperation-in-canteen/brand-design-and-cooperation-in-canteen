@@ -13,6 +13,8 @@ window.YH.templates = (() => {
   const TRANSITIONS = ["dissolve", "wipe", "dip", "cut"];
   const LENGTHS = [0, .25, .5, .75];
   const EPS = 1e-6;
+  // 控制符与零宽字符在界面里不可见：只由它们组成的名称会让下拉出现渲染为空的选项。
+  const INVISIBLE = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2064\ufeff]/g;
 
   function fail(message) { throw new Error(message); }
 
@@ -84,6 +86,7 @@ window.YH.templates = (() => {
     if (raw.version !== VERSION) fail(`不支持的模板版本 ${raw.version}`);
     const name = text(raw.name, MAX_NAME, "模板名");
     if (!name) fail("模板名不能为空");
+    if (!name.replace(INVISIBLE, "").trim()) fail("模板名不能只包含控制符或零宽字符");
     const film = plainObject(raw.film, "模板装饰层");
     const credit = text(film.credit, 20, "署名");
     const location = text(film.location, 28, "门店落款");
@@ -158,12 +161,15 @@ window.YH.templates = (() => {
   }
 
   function save(item) {
+    // 入参一律先过白名单再落库：直接写未校验的对象，list() 读回时会把它当损坏条目丢掉，
+    // 模板从库里静默消失（UI 两条入口都先校验，这里是接口自身的健壮性）。
+    const clean = validate(item);
     const items = list();
-    const at = items.findIndex(entry => entry.name === item.name);
-    if (at >= 0) items[at] = item;
+    const at = items.findIndex(entry => entry.name === clean.name);
+    if (at >= 0) items[at] = clean;
     else {
       if (items.length >= MAX_TEMPLATES) fail(`模板库最多保存 ${MAX_TEMPLATES} 个，请先删除不用的模板`);
-      items.push(item);
+      items.push(clean);
     }
     write(items);
     return items;

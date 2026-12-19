@@ -73,7 +73,7 @@
     ]
   };
   let scenes, index, time, request, sound, started, player, voice, exporting;
-  let templateStarts = null, templateApplied = false;
+  let templateStarts = null, templateApplied = false, templateRhythm = false;
   let revision = 0, activePreset = preset.value, cachedFilm;
   const ease = t => .5 - .5 * Math.cos(Math.PI * Math.min(1, Math.max(0, t)));
   const endAt = i => scenes[i + 1]?.start ?? duration;
@@ -532,6 +532,7 @@
     reference = null;
     templateStarts = null;
     templateApplied = false;
+    templateRhythm = false;
     $("#adGradeInfo").textContent = "";
     $("#adBalance").textContent = "自动校正";
     cachedFilm = null;
@@ -853,6 +854,8 @@
     const gap = duration - finalSound;
     const fixed = templateStarts || reels[activePreset].map(row => row[0]);
     const follow = end > 0 && timing.value === "auto" && activeTake?.script?.mode !== "shots";
+    // 兜底：模板节奏仍在库里却走到跟随口播分支时必须给出提示，不能静默改写起点。
+    if (follow && templateStarts) status.textContent = "模板分镜节奏已停用 · 当前按口播长度重排起点";
     const closing = Math.min(12.7, Math.max(8, finalSound - 1.8));
     const invitation = greeting ? Math.min(closing - 1.2, Math.max(6.5, end)) : closing * .78;
     const starts = follow ? [0, invitation * .31, invitation * .65, invitation, closing] : fixed;
@@ -866,7 +869,19 @@
     thumbnails();
     seek(time);
   }
-  timing.onchange = () => { stop(); activeTake.timing = timing.value; syncTiming(); };
+  timing.onchange = () => {
+    stop();
+    activeTake.timing = timing.value;
+    // 用户手动改节奏即视为放弃模板节奏；改回「固定分镜」则重新生效。两种方向都要写状态栏，
+    // 否则上一条「已停用」会一直留着，看起来像模板节奏仍然没生效。
+    templateRhythm = templateStarts !== null && timing.value === "fixed";
+    if (templateStarts) {
+      status.textContent = templateRhythm
+        ? "已切回固定分镜 · 模板的分镜节奏重新生效"
+        : "已改回跟随口播 · 模板的分镜节奏不再生效";
+    }
+    syncTiming();
+  };
   $("#adTailPlay").onclick = () => { stop(); seek(Math.max(0, scenes[3].start - .7)); play.onclick(); };
   $("#adGreetingBtn").onclick = () => $("#adGreeting").click();
   $("#adGreeting").onchange = async event => {
@@ -904,7 +919,10 @@
   }
   function showTake(item) {
     activeTake = item;
-    timing.value = item?.timing || "auto";
+    // 套用模板后分镜节奏归模板管：导入 / 录制 / 生成旁白与「还原」都会走到这里，
+    // 而 audition.prepare() 返回的 take 不带 timing 字段，沿用 item?.timing 会把它打回
+    // 「跟随口播」，syncTiming() 随即按口播长度静默重算起点，模板节奏丢失。
+    timing.value = templateRhythm ? "fixed" : (item?.timing || "auto");
     audition.show(item);
     clearVoice.hidden = !item;
     voiceInfo.textContent = item ? `${item.label} · ${voice.duration.toFixed(1)}s` : "15 秒内";
@@ -971,8 +989,13 @@
     const item = await audition.prepare(decoded);
     if (id !== revision) return;
     if (activeTake) previousTake = activeTake;
-    showTake({...item, label, script: generated ? scriptState() : null});
-    status.textContent = "";
+    const take = {...item, label, script: generated ? scriptState() : null};
+    // 模板节奏生效期间，新 take 也要带上 fixed，否则 timing.onchange 记账与后续还原会对不上。
+    if (templateRhythm) take.timing = "fixed";
+    showTake(take);
+    // 模板节奏停用时也要留提示：syncTiming() 刚写的说明不能被这里清掉。
+    status.textContent = templateRhythm ? "旁白已导入 · 模板分镜节奏保持不变"
+      : templateStarts ? "旁白已导入 · 模板分镜节奏已停用，按口播长度重排起点" : "";
   }
   function syncProvider() {
     const engine = engines[provider.value];
@@ -1175,6 +1198,7 @@
     locationInput.value = item.film.location;
     templateStarts = item.shots.map(shot => shot.start);
     templateApplied = true;
+    templateRhythm = true;
     // 模板自带分镜节奏，切到固定分镜后不会再被口播长度改写。
     timing.value = "fixed";
     if (activeTake) activeTake.timing = "fixed";
