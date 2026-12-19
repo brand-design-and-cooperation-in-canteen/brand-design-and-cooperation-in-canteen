@@ -1328,6 +1328,12 @@
     const previous = { brief: state.brief, script: state.script, assets: state.assets, timeline: state.timeline,
       suggestions: state.suggestions, selectedClipId: state.selectedClipId, history: state.history, future: state.future,
       captionsEnabled: state.captionsEnabled, draggedClipId: state.draggedClipId };
+    // 采访原话与配画必须丢弃：先在赋入 state 与首次渲染前剥离未授权内容，避免模块重置失败时残留 DOM。
+    const tainted = project.clips.some(clip => clip.interview) || Boolean(project.script?.interview || project.script?.unquoted);
+    const words = project.script?.interview?.text
+      || project.clips.flatMap(clip => clip.interview?.parts?.map(part => part.text) || []).join("");
+    const safeScript = tainted ? (project.script?.unquoted || null) : project.script;
+    const safeClips = tainted ? project.clips.filter(clip => !clip.interview) : project.clips;
     try {
       stopProgram();
       state.assets = project.assets.map(asset => ({
@@ -1340,8 +1346,8 @@
         file: null, url: "", thumbnail: ""
       }));
       state.brief = { ...initialBrief, ...project.brief };
-      state.script = project.script;
-      state.timeline = project.clips;
+      state.script = safeScript;
+      state.timeline = safeClips;
       state.suggestions = project.suggestions;
       state.selectedClipId = null;
       state.history = [];
@@ -1366,11 +1372,6 @@
     els.previewVideo.removeAttribute("src");
     els.previewVideo.load();
     els.previewPlaceholder.classList.remove("hidden");
-    // 采访原话与配画必须丢弃：即使模块重置出错，也不能让未授权原话留在工程里。
-    const tainted = project.clips.some(clip => clip.interview) || Boolean(project.script?.interview || project.script?.unquoted);
-    // 撤回时要按原话删掉卖点里的引用：script.interview 缺 text 时退回时间线采访句，避免原话留在策划里。
-    const words = project.script?.interview?.text
-      || project.clips.flatMap(clip => clip.interview?.parts?.map(part => part.text) || []).join("");
     let failure = null;
     const attempt = run => { try { run(); } catch (error) { failure = failure || error; } };
     attempt(() => window.YH.founder.reset());

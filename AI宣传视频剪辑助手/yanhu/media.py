@@ -297,7 +297,7 @@ def check_studio_output(path: Path, size: tuple[int, int] = (1080, 1920)) -> Non
     try:
         streams = {s["codec_type"]: s for s in json.loads(result.stdout).get("streams", []) if isinstance(s, dict) and "codec_type" in s}
         video = streams["video"]
-        dims_ok = (int(video.get("width") or size[0]), int(video.get("height") or size[1])) == size
+        dims_ok = (int(video.get("width") or 0), int(video.get("height") or 0)) == size
         complete = dims_ok and int(video["nb_frames"]) == 360 and all(
             abs(float(streams[kind]["duration"]) - 15) < .025 for kind in ("video", "audio")
         )

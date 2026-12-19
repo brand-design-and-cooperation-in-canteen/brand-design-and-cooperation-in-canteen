@@ -10,6 +10,7 @@ import base64
 import math
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -537,7 +538,7 @@ def _gif_ladder(fps: float, width: int) -> list[tuple[float, int]]:
             for step in range(max(fps_index, width_index) + 1)]
 
 
-def _encode_gif(source: Path, output: Path, fps: float, width: int) -> tuple[int, int] | None:
+def _encode_gif(source: Path, output: Path, fps: float, width: int, timeout: int = 180) -> tuple[int, int] | None:
     """先全局生成 256 色调色板再量化，避免直接转 GIF 的明显色带；返回 GIF 画布尺寸。
 
     抖动取 bayer:bayer_scale=5：实测同样 15 秒短片比 sierra2_4a 体积小约 3/4、PSNR 反而更高，
@@ -551,7 +552,9 @@ def _encode_gif(source: Path, output: Path, fps: float, width: int) -> tuple[int
     media.run([
         config.FFMPEG, "-y", "-v", "error", "-nostdin", "-i", str(source),
         "-filter_complex", graph, "-loop", "0", str(output),
-    ], timeout=180)
+    ], timeout=timeout)
+    if not output.is_file():
+        return None
     with output.open("rb") as handle:
         header = handle.read(10)
     if len(header) < 10 or header[:6] not in (b"GIF87a", b"GIF89a"):
@@ -578,9 +581,14 @@ def export_gif(source: Path, output: Path, *, fps: float = GIF_DEFAULT_FPS,
     if info["duration"] > GIF_MAX_SOURCE_SECONDS:
         raise media.MediaError("GIF 仅支持 15 秒短片，长片请继续导出 MP4")
 
+    deadline = time.monotonic() + 240.0
     for step_fps, step_width in _gif_ladder(fps, width):
+        remaining = int(deadline - time.monotonic())
+        if remaining < 5:
+            output.unlink(missing_ok=True)
+            raise media.MediaError("GIF 编码超时，请降低尺寸或帧率后重试")
         try:
-            dims = _encode_gif(source, output, step_fps, step_width)
+            dims = _encode_gif(source, output, step_fps, step_width, timeout=min(180, remaining))
         except media.MediaError as exc:
             # ffmpeg 原始 stderr 不直接回显给用户；缺工具/超时等已有可读提示的原样上抛
             if isinstance(exc.__cause__, subprocess.CalledProcessError):

@@ -361,13 +361,37 @@
     return mask;
   }
   // Off = zero drawing: return before touching target or any canvas state.
+  function projectSpotBox(scene, clock, box, outW, outH) {
+    const image = visual(scene);
+    if (!image || !image.width || !image.height) return box;
+    if (scene.fit === "contain") {
+      const scale = Math.min(outW / image.width, outH / image.height);
+      const dw = image.width * scale, dh = image.height * scale;
+      const ox = (outW - dw) / 2, oy = (outH - dh) / 2;
+      return {
+        x: (ox + box.x * dw) / outW,
+        y: (oy + box.y * dh) / outH,
+        w: (box.w * dw) / outW,
+        h: (box.h * dh) / outH,
+      };
+    }
+    const frameWidth = outW === canvas.width && outH === canvas.height ? FULL_W : outW;
+    const frame = shotCrop(scene, image, outW / outH, clock ?? scene.start, frameWidth);
+    return {
+      x: (box.x - frame.x) / frame.width,
+      y: (box.y - frame.y) / frame.height,
+      w: box.w / frame.width,
+      h: box.h / frame.height,
+    };
+  }
   function drawSpotlight(scene, clock, target, frozen = false) {
     const spot = spotSettings(scene);
     if (!spot) return;
-    const box = spot.follow
+    const outW = target.canvas.width, outH = target.canvas.height;
+    const rawBox = spot.follow
       ? (frozen ? (scene.box || {x: .5, y: .5, w: .2, h: .25}) : subject(scene, clock ?? scene.start))
       : spot;
-    const outW = target.canvas.width, outH = target.canvas.height;
+    const box = spot.follow ? projectSpotBox(scene, clock, rawBox, outW, outH) : rawBox;
     const cx = box.x * outW, cy = box.y * outH;
     const bw = Math.max(2, box.w * outW), bh = Math.max(2, box.h * outH);
     const featherPx = Math.max(0, spot.feather * Math.min(outW, outH));
@@ -1041,7 +1065,7 @@
   spotFollow.onchange = () => updateSpot(spot => { spot.follow = spotFollow.checked; });
   for (const input of [spotDim, spotFeather]) {
     input.addEventListener("pointerdown", () => rememberFocus(scenes[index]));
-    input.addEventListener("keydown", () => rememberFocus(scenes[index]));
+    input.addEventListener("keydown", e => { if (!e.repeat) rememberFocus(scenes[index]); });
     input.oninput = () => {
       const spot = ensureSpot(scenes[index]);
       if (input === spotDim) spot.dim = Number(spotDim.value);
@@ -1216,11 +1240,29 @@
       draw(time);
     }
   }
+  const PROMO_QUOTES_KEY = "yanhu-studio-promo-quotes-v1";
+  function readPromoQuotes() {
+    try {
+      const data = JSON.parse(localStorage.getItem(PROMO_QUOTES_KEY) || "{}");
+      return data && typeof data === "object" && !Array.isArray(data) ? data : {};
+    } catch { return {}; }
+  }
+  function writePromoQuote(theme, words) {
+    try {
+      const map = readPromoQuotes();
+      if (words) map[theme] = words;
+      else delete map[theme];
+      if (Object.keys(map).length) localStorage.setItem(PROMO_QUOTES_KEY, JSON.stringify(map));
+      else localStorage.removeItem(PROMO_QUOTES_KEY);
+    } catch { /* 存储不可用时仅清理内存态 */ }
+  }
   document.addEventListener("yh:interview-withdrawn", () => {
     syncQuote();
     cachedFilm = null;
+    const storedQuotes = new Set(Object.values(readPromoQuotes()).filter(q => typeof q === "string" && q.trim()));
     if (scenes[2].promoQuote) {
       const words = scenes[2].promoQuote;
+      storedQuotes.add(words);
       delete scenes[2].promoQuote;
       exporting?.abort();
       stop();
@@ -1240,13 +1282,9 @@
       if (index === 2) select(2);
       thumbnails();
       draw(time);
-      // 促销镜头的标注带的是 promoQuote 归属戳（annotations.js:300），而 promoQuote 必然是原话的子串；
-      // 撤回原话那一次清洗按「标注 ⊇ 原话」匹配不到，这里按 promoQuote 本身再洗一次，
-      // 否则打在促销镜头上的标注会把原话子串留在画面、导出帧与本地保存里。
-      // 第二个参数限定只按绑定字段判定：promoQuote 是原话子串，若连自由文本一起洗，
-      // 其它镜头上文字含该子串、与采访无关的标注也会被静默删掉。
-      window.YH.annotations.purge(words, true);
     }
+    try { localStorage.removeItem(PROMO_QUOTES_KEY); } catch { /* 忽略 */ }
+    for (const pq of storedQuotes) window.YH.annotations.purge(pq, true);
   });
   for (const field of [$("#filmConsent"), $("#filmSource"), $("#filmInterview")]) {
     field.addEventListener("change", syncQuote);
@@ -1858,7 +1896,7 @@
   }
   function filmState() {
     const key = JSON.stringify([activePreset, timing.value, activeTake?.greetingAt, locationInput.value,
-      creditInput.value, volumeInput.value, speechLevelInput.value,
+      creditInput.value, volumeInput.value, speechLevelInput.value, Boolean(window.YH.annotations?.enabled),
       scenes.map(s => [s.start, s.key, s.title, s.line, s.motion, s.x, s.y, s.transition, s.length,
         s.fit, s.box, s.track, s.grade, s.live?.offset, s.live?.level, s.spot, s.annot])]);
     const sources = [voice, activeTake?.greeting, pictures.get("seal"), ...scenes.map(visual)];
@@ -2145,7 +2183,10 @@
     Object.assign(scenes[0], {photo, x: .5, y: .5, title: plan.hook || plan.title,
       line: [plan.detail, plan.price].filter(Boolean).join(" · ").slice(0, 32)});
     if (plan.beat) scenes[2].title = plan.beat;
-    if (plan.interviewQuote) scenes[2].promoQuote = plan.interviewQuote;
+    if (plan.interviewQuote) {
+      scenes[2].promoQuote = plan.interviewQuote;
+      writePromoQuote(activePreset, plan.interviewQuote);
+    }
     Object.assign(scenes[4], {title: plan.title, line: plan.action});
     const dish = plan.hook && plan.hook !== plan.title ? plan.title : "";
     const cues = [plan.hook || plan.title, plan.detail, plan.beat, [dish, plan.price].filter(Boolean).join("，"), plan.action];

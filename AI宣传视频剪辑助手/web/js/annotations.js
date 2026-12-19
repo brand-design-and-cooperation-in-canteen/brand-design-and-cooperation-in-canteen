@@ -51,10 +51,10 @@
     return { w: Math.min(FULL_W - 40, width + 80), h: item.type === "price" ? 108 : 96 };
   }
   // 绘制与命中都用纯函数定位，避免在导出途中改写镜头参数。
-  function frameOf(item) {
+  function frameOf(item, dw = FULL_W, dh = FULL_H) {
     const { w, h } = sizeOf(item);
-    const halfW = Math.min(.5, w / 2 / FULL_W), halfH = Math.min(.5, h / 2 / FULL_H);
-    return { x: clamp(item.x, halfW, 1 - halfW) * FULL_W - w / 2, y: clamp(item.y, halfH, 1 - halfH) * FULL_H - h / 2, w, h };
+    const halfW = Math.min(.5, w / 2 / dw), halfH = Math.min(.5, h / 2 / dh);
+    return { x: clamp(item.x, halfW, 1 - halfW) * dw - w / 2, y: clamp(item.y, halfH, 1 - halfH) * dh - h / 2, w, h };
   }
   function settle(item) {
     const { w, h } = sizeOf(item);
@@ -126,11 +126,13 @@
     const items = scene && scene.annot;
     if (!enabled || !items || !items.length) return;
     const outW = target.canvas.width, outH = target.canvas.height;
+    const u = Math.min(outW / FULL_W, outH / FULL_H);
+    const dw = outW / u, dh = outH / u;
     target.save();
-    target.scale(outW / FULL_W, outH / FULL_H);
+    target.scale(u, u);
     for (const item of items) {
       if (!valid(item)) continue;
-      const { x, y, w, h } = frameOf(item);
+      const { x, y, w, h } = frameOf(item, dw, dh);
       if (item.type === "dish") drawDish(target, item, x, y, w, h);
       else if (item.type === "price") drawPrice(target, item, x, y, w, h);
       else drawArrow(target, item, x, y, w, h);
@@ -460,6 +462,7 @@
   window.YH.annotations = Object.freeze({
     attach(api) { host = api; },
     draw, sync, reset, snapshot, persist, purge,
+    get enabled() { return enabled; },
     get host() { return host; }
   });
 })();
