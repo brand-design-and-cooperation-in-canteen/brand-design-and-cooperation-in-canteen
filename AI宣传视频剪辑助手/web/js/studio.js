@@ -1,6 +1,13 @@
 (() => {
   const { $, formatTime } = window.YH.utils;
   const FULL_W = 1080, FULL_H = 1920;
+  // 一次导出的四份画幅，渠道比例定义见 promo.js:9-20。
+  const RATIOS = [
+    {name: "9:16", width: 1080, height: 1920},
+    {name: "1:1", width: 1080, height: 1080},
+    {name: "16:9", width: 1920, height: 1080},
+    {name: "4:5", width: 1080, height: 1350}
+  ];
   const canvas = $("#adCanvas"), ctx = canvas.getContext("2d", {alpha: false});
   const strip = $("#adStrip"), status = $("#adStatus"), preset = $("#adPreset");
   const media = $("#adMedia"), timeline = $("#adTime"), play = $("#adPlay");
@@ -21,16 +28,27 @@
   const transition = $("#adTransition"), length = $("#adLength");
   const incoming = document.createElement("canvas");
   const layer = incoming.getContext("2d");
-  let exportCanvas = null, exportCtx = null;
-  function getExportSurface() {
-    if (!exportCanvas) {
-      exportCanvas = document.createElement("canvas");
-      exportCanvas.width = FULL_W;
-      exportCanvas.height = FULL_H;
-      exportCtx = exportCanvas.getContext("2d", {alpha: false});
+  const exportSurfaces = new Map();
+  function getExportSurface(width = FULL_W, height = FULL_H) {
+    const key = `${width}x${height}`;
+    let surface = exportSurfaces.get(key);
+    if (!surface) {
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      surface = {canvas, ctx: canvas.getContext("2d", {alpha: false})};
+      exportSurfaces.set(key, surface);
     }
-    return {canvas: exportCanvas, ctx: exportCtx};
+    return surface;
   }
+  // 等比缩放 1080×1920 版式：画幅再宽也只平移不拉伸，设计空间恒不小于 1080×1920，文字不会溢出或重叠。
+  function design(target) {
+    const outW = target.canvas.width, outH = target.canvas.height;
+    const u = Math.min(outW / FULL_W, outH / FULL_H);
+    return {outW, outH, u, dw: outW / u, dh: outH / u};
+  }
+  // 画幅比 9:16 更宽时放宽文字列上限，9:16 保持原值。
+  const widen = (base, d) => d.dw > FULL_W * 1.01 ? Math.min(d.dw - 168, base * 2) : base;
   function syncPreviewSize() {
     const cssW = canvas.clientWidth || 322;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -84,7 +102,7 @@
     return scene.track ? {...box, ...framing.position(scene.track, t - scene.start)} : box;
   }
 
-  function shotCrop(scene, image, ratio, clock) {
+  function shotCrop(scene, image, ratio, clock, frameWidth = FULL_W) {
     if (scene.fit === "contain") return {x: 0, y: 0, width: 1, height: 1};
     const box = subject(scene, clock);
     if (scene.fit === "follow") return framing.crop(image, ratio, box);
@@ -95,7 +113,7 @@
     const pan = scene.motion === "pan";
     const progress = pan ? 1 : scene.motion === "still" ? 0 : ease(scene.motion === "in" ? t : 1 - t);
     const {width, height} = framing.crop(image, ratio, box, 1 + .065 * progress);
-    const shift = pan ? (ease(t) - .5) * Math.min(142 * width / FULL_W, 1 - width) : 0;
+    const shift = pan ? (ease(t) - .5) * Math.min(142 * width / frameWidth, 1 - width) : 0;
     const x = window.YH.utils.clamp((1 - width) * scene.x + shift, 0, 1 - width);
     return {x, y: (1 - height) * scene.y, width, height};
   }
@@ -119,7 +137,11 @@
       else target.drawImage(image, dx, dy, w, h);
       return;
     }
-    const frame = shotCrop(scene, image, FULL_W / FULL_H, clock);
+    // 预览画布只有 322 px 宽：移镜幅度按 1080 设计空间归一，预览才和导出面一致
+    // （否则预览里的移镜是成片的 3.4 倍，也更容易撞上 clamp 边界）。导出面仍按自己的画宽；
+    // wipe 用的 layer 与预览同尺寸，所以「与预览画布同尺寸」这一条同时覆盖它。
+    const frameWidth = outW === canvas.width && outH === canvas.height ? FULL_W : outW;
+    const frame = shotCrop(scene, image, outW / outH, clock, frameWidth);
     if (adjust) {
       grader.draw(target, image, frame, settings, 0, 0, outW, outH);
     } else {
@@ -130,7 +152,8 @@
 
   const overlayCache = {canvas: document.createElement("canvas"), key: ""};
   function drawStaticOverlay(target, closing) {
-    const outW = target.canvas.width, outH = target.canvas.height;
+    const d = design(target);
+    const {outW, outH} = d;
     const hasSeal = pictures.has("seal");
     const showBadge = !closing || !hasSeal;
     const credit = creditInput.value;
@@ -141,7 +164,7 @@
       const octx = ov.getContext("2d");
       octx.clearRect(0, 0, outW, outH);
       octx.save();
-      octx.scale(outW / FULL_W, outH / FULL_H);
+      octx.scale(d.u, d.u);
       const shade = octx.createLinearGradient(0, 0, 0, FULL_H);
       shade.addColorStop(0, "rgba(14,9,5,.68)");
       shade.addColorStop(.09, "rgba(14,9,5,.5)");
@@ -150,7 +173,7 @@
       shade.addColorStop(.72, "rgba(14,9,5,.83)");
       shade.addColorStop(1, "#110e0b");
       octx.fillStyle = shade;
-      octx.fillRect(0, 0, FULL_W, FULL_H);
+      octx.fillRect(0, 0, d.dw, d.dh);
       if (showBadge) {
         octx.fillStyle = "#b63023";
         octx.fillRect(80, 122, 76, 76);
@@ -162,7 +185,7 @@
       }
       octx.font = '30px "Microsoft YaHei", sans-serif';
       octx.fillStyle = "#ddcdb9";
-      octx.fillText(credit, 84, 1730, 900);
+      octx.fillText(credit, 84, 1730, widen(900, d));
       octx.restore();
       overlayCache.key = key;
     }
@@ -171,30 +194,30 @@
 
   function lettering(scene, reveal, closing, target = ctx) {
     if (reveal <= 0) return;
-    const outW = target.canvas.width, outH = target.canvas.height;
-    const base = closing ? 1300 : 1320;
+    const d = design(target);
+    const base = d.dh - (closing ? 620 : 600);
     const size = Math.min(closing ? 132 : 108, 901 / Math.max(1, Array.from(scene.title).length));
     target.save();
-    target.scale(outW / FULL_W, outH / FULL_H);
+    target.scale(d.u, d.u);
     target.translate(0, 30 * (1 - reveal));
     target.globalAlpha = reveal;
     if (closing && pictures.has("seal")) {
       const logo = pictures.get("seal");
       const w = 270 * logo.width / logo.height;
-      target.drawImage(logo, 980 - w, 140, w, 270);
+      target.drawImage(logo, d.dw - 100 - w, 140, w, 270);
     }
     target.fillStyle = "#e5bd78";
     target.fillRect(84, base - 164, 86, 6);
     target.fillStyle = "#fffaf1";
     target.font = `bold ${size}px STKaiti, KaiTi, serif`;
-    target.fillText(scene.title, 78, base, 916);
+    target.fillText(scene.title, 78, base, widen(916, d));
     target.font = '48px "Microsoft YaHei", sans-serif';
     target.fillStyle = "#f9e6c9";
-    target.fillText(scene.line, 84, base + 104, 910);
+    target.fillText(scene.line, 84, base + 104, widen(910, d));
     if (closing) {
       target.font = 'bold 42px "Microsoft YaHei", sans-serif';
       target.fillStyle = "#e5bd78";
-      target.fillText(locationInput.value, 84, base + 218, 910);
+      target.fillText(locationInput.value, 84, base + 218, widen(910, d));
     }
     target.restore();
   }
@@ -534,6 +557,8 @@
       return btn;
     }));
     select(index);
+    // 素材、拖拽取景、居中这些改动都走 thumbnails()，顺手让构图报告跟上。
+    refreshRatioReport();
   }
 
   function stop() {
@@ -753,6 +778,7 @@
     length.disabled = scene.transition === "cut";
     select(index);
     seek(scene.start + .55);
+    refreshRatioReport();
   };
   $("#adSettings").addEventListener("focusin", event => {
     if (!speechJob && !event.target.closest("#adLoop, #adShotPlay, #adTailPlay")) stop();
@@ -764,6 +790,10 @@
     strip.children[index].title = scenes[index].title;
     draw(time);
   };
+  // 运镜提交后报告也要重算：oninput 只重绘画面，报告仍指着旧运镜算出来的最差镜头
+  // （评审实测：第 4 镜 in → pan，面板仍写 9:16 第 4 镜 64%，实际是 9:16 第 4 镜 55% / 4:5 第 4 镜 92%）。
+  // 单独挂 change 而不是塞进 oninput：输入或拖动过程中不逐次重算。
+  $("#adMotion").onchange = () => refreshRatioReport();
   $("#adReplace").onclick = () => $("#adPhoto").click();
   $("#adVideoBtn").onclick = () => $("#adVideo").click();
   $("#adVideo").onchange = async event => {
@@ -876,8 +906,46 @@
     scene.undoFocus = {fit, box, track, x, y, spot: spot ? {...spot} : null, annot: window.YH.annotations.snapshot(scene)};
     cachedFilm = null;
   }
-  function updateFocus() { select(index); draw(time); }
-  $("#adFraming").ontoggle = () => { if ($("#adFraming").open) drawFocus(scenes[index], frameTime(time)); };
+  // 报告只在已经显示时重算：取景或素材一变就刷新，避免出现「报告还指着旧镜头」的过期读数
+  // （评审实测：改完取景报告仍写第 4 镜 64%，点导出才重算成第 5 镜 75%，用户会照着报告改错镜头）。
+  function refreshRatioReport() {
+    if (!$("#adRatioReport").hidden) showRatioReport();
+  }
+  function updateFocus() { select(index); draw(time); refreshRatioReport(); }
+  // 每个目标比例都用导出时的同一套裁切几何逐镜取最差保留率，结果由真实几何算出而非预设。
+  function composition(width, height) {
+    let worst = {keep: 100, shot: 0, missing: 0};
+    scenes.forEach((scene, i) => {
+      const image = visual(scene);
+      if (!image) { worst.missing++; return; }
+      const from = Math.max(0, scene.start - overlap(scene));
+      const to = Math.min(frameTime(duration), endAt(i) + overlap(scenes[i + 1]));
+      for (let clock = from; clock <= to + 1e-6; clock += .25) {
+        const keep = framing.retention(subject(scene, clock), shotCrop(scene, image, width / height, clock, width));
+        if (keep < worst.keep) worst = {keep, shot: i + 1, missing: worst.missing};
+      }
+    });
+    return worst;
+  }
+  function ratioReport() {
+    return RATIOS.map(ratio => ({...ratio, ...composition(ratio.width, ratio.height)}));
+  }
+  function showRatioReport(report = ratioReport()) {
+    const box = $("#adRatioReport");
+    box.replaceChildren(...report.map(ratio => {
+      const line = document.createElement("div");
+      const size = `${ratio.name}（${ratio.width} × ${ratio.height}）`;
+      line.textContent = ratio.missing ? `${size} · 有 ${ratio.missing} 镜未选素材，无法检查`
+        : ratio.keep >= 100 ? `${size} · 构图检查通过 · 主体保留 100%`
+        : `${size} · 构图检查未通过 · 第 ${ratio.shot} 镜主体仅保留 ${ratio.keep}%`;
+      return line;
+    }));
+    box.hidden = !report.length;
+    return report;
+  }
+  $("#adFraming").ontoggle = () => {
+    if ($("#adFraming").open) { drawFocus(scenes[index], frameTime(time)); showRatioReport(); }
+  };
   $("#adRatioCheck").onchange = updateFocus;
   fit.onchange = () => { rememberFocus(scenes[index]); scenes[index].fit = fit.value; updateFocus(); };
   $("#adUndoFocus").onclick = () => {
@@ -1052,7 +1120,7 @@
       scene.fit = "follow";
       status.textContent = `跟随完成 · ${points.length} 个采样点`;
     } catch (error) { status.textContent = tracking.signal.aborted ? "已取消跟随" : error.message; }
-    finally { tracking = null; busy(false); select(index); seek(time); }
+    finally { tracking = null; busy(false); select(index); seek(time); refreshRatioReport(); }
   };
   let drag;
   canvas.onpointerdown = e => {
@@ -1782,7 +1850,7 @@
         delete input.dataset.voiceBusy;
       }
     }
-    for (const control of [preset, play, timeline, $("#adSettings"), $("#adExport"), $("#adInsert"),
+    for (const control of [preset, play, timeline, $("#adSettings"), $("#adExport"), $("#adInsert"), $("#adMulti"),
       $("#adCover"), $("#newProjectBtn"), $("#promoAd"), $("#adGif"), gifFps, gifWidth, ...strip.children]) control.disabled = value;
     if (!value && scenes) select(index);
     $("#adCancel").hidden = !value;
@@ -1807,8 +1875,8 @@
     } else window.YH.subtitles.download(blob, name, "video/mp4");
     status.textContent = insert ? "短片已加入素材库" : "已导出竖屏 MP4 · 1080 × 1920";
   }
-  // 15 秒 MP4 直出：优先 EDL，其次 WebCodecs 封装，最后 MJPEG 流式合成；warn=false 时跳过音频告警（GIF 无声）
-  async function produceFilm(signal, warn = true) {
+  // 一份混音供所有导出共用；warn=false 时跳过音频告警（GIF 无声），用户放弃低电平提示时返回 null。
+  async function exportPcm(warn = true) {
     const audio = await mix();
     if (warn) {
       const {last, gapStart, gap} = audition.activity(audio);
@@ -1824,7 +1892,12 @@
         return null;
       }
     }
-    const pcm = audioToPcmInt16(audio);
+    return audioToPcmInt16(audio);
+  }
+  // 15 秒 MP4 直出：优先 EDL，其次 WebCodecs 封装，最后 MJPEG 流式合成
+  async function produceFilm(signal, warn = true) {
+    const pcm = await exportPcm(warn);
+    if (!pcm) return null;
     let blob = await tryExportEdl(pcm, signal).catch(err => {
       if (signal.aborted) throw err;
       return null;
@@ -1854,7 +1927,6 @@
     }
     return blob;
   }
-
   async function exportFilm(insert) {
     await ensurePresetImages();
     window.YH.founder.recheck();
@@ -1949,7 +2021,79 @@
       seek(time);
     }
   }
+  // 四比例统一走 MJPEG 档：同一档才能保证四份成片的帧率、时长与音频逐参数一致。
+  async function renderRatio(ratio, pcm, signal) {
+    const surface = getExportSurface(ratio.width, ratio.height);
+    const parts = [pcm];
+    let size = pcm.byteLength;
+    for (let i = 0; i < fps * duration; i++) {
+      signal.throwIfAborted();
+      await prepareFrame(i / fps, signal);
+      draw(i / fps, surface.ctx, true);
+      const frame = await jpeg(surface.canvas);
+      size += frame.size;
+      if (size > 200 * 1024 * 1024) throw new Error("画面数据超过 200 MB，请更换素材后重试");
+      parts.push(frame);
+      if (i % 6 === 0) status.textContent = `正在生成 ${ratio.name} 画面 ${Math.round(i * 100 / (duration * fps))}%`;
+    }
+    status.textContent = `正在合成 ${ratio.name} 声音与画面…`;
+    const response = await fetch("/api/studio/film", {
+      method: "POST", signal,
+      headers: {"X-Width": String(ratio.width), "X-Height": String(ratio.height)},
+      body: new Blob(parts)
+    });
+    if (!response.ok) throw new Error((await response.json()).error || "短片合成失败");
+    return await response.blob();
+  }
+  async function exportRatios() {
+    await ensurePresetImages();
+    window.YH.founder.recheck();
+    if (exporting) return;
+    const missing = scenes.findIndex(s => !visual(s));
+    if (missing >= 0) {
+      seek(scenes[missing].start + .6);
+      status.textContent = `请为第 ${missing + 1} 镜选择素材`;
+      return;
+    }
+    stop();
+    const report = showRatioReport();
+    const failed = report.filter(ratio => ratio.keep < 100);
+    if (failed.length && !confirm(`${failed.map(ratio => `${ratio.name} 第 ${ratio.shot} 镜主体仅保留 ${ratio.keep}%`).join("；")}。主体会被裁掉，仍要导出吗？`)) {
+      status.textContent = "已暂停导出，请调整取景后重试";
+      return;
+    }
+    exporting = new AbortController();
+    const {signal} = exporting;
+    busy(true);
+    try {
+      const pcm = await exportPcm(true);
+      if (!pcm) return;
+      const initial = filmState();
+      const films = [];
+      for (const [i, ratio] of RATIOS.entries()) {
+        signal.throwIfAborted();
+        status.textContent = `正在导出 ${ratio.name}（${i + 1}/${RATIOS.length}）…`;
+        const blob = await renderRatio(ratio, pcm, signal);
+        signal.throwIfAborted();
+        if (!matchesFilm(initial, filmState())) throw new Error("导出期间素材或参数已变化，请重新导出");
+        films.push({ratio, blob});
+      }
+      window.YH.founder.recheck();
+      signal.throwIfAborted();
+      for (const {ratio, blob} of films) {
+        window.YH.subtitles.download(blob, `${scenes[0].title || "品牌短片"}-${ratio.name.replace(":", "x")}.mp4`, "video/mp4");
+      }
+      status.textContent = `已导出四比例 MP4 · ${RATIOS.map(ratio => `${ratio.width} × ${ratio.height}`).join(" / ")}`;
+    } catch (error) {
+      status.textContent = signal.aborted ? "已取消导出" : error.message;
+    } finally {
+      exporting = null;
+      busy(false);
+      seek(time);
+    }
+  }
   $("#adGif").onclick = () => exportGif();
+  $("#adMulti").onclick = () => exportRatios();
   $("#adCancel").onclick = () => speechJob ? cancelSpeech() : (tracking || exporting)?.abort();
   $("#adCover").onclick = async () => {
     await ensurePresetImages();

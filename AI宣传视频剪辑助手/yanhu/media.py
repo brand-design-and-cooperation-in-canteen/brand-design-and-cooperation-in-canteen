@@ -278,12 +278,13 @@ def _parse_mp4_studio_info(path: Path) -> dict[str, dict] | None:
     return streams if ("video" in streams and "audio" in streams) else None
 
 
-def check_studio_output(path: Path) -> None:
+def check_studio_output(path: Path, size: tuple[int, int] = (1080, 1920)) -> None:
+    """核对短片成片：尺寸、360 帧与 15 秒音画时长缺一不可。"""
     fast = _parse_mp4_studio_info(path)
     if fast is not None:
         v = fast["video"]
         a = fast["audio"]
-        if ((v["width"], v["height"]) == (1080, 1920)
+        if ((v["width"], v["height"]) == size
                 and v["nb_frames"] == 360
                 and abs(v["duration"] - 15.0) < 0.025
                 and abs(a["duration"] - 15.0) < 0.025):
@@ -296,7 +297,7 @@ def check_studio_output(path: Path) -> None:
     try:
         streams = {s["codec_type"]: s for s in json.loads(result.stdout).get("streams", []) if isinstance(s, dict) and "codec_type" in s}
         video = streams["video"]
-        dims_ok = (int(video.get("width") or 1080), int(video.get("height") or 1920)) == (1080, 1920)
+        dims_ok = (int(video.get("width") or size[0]), int(video.get("height") or size[1])) == size
         complete = dims_ok and int(video["nb_frames"]) == 360 and all(
             abs(float(streams[kind]["duration"]) - 15) < .025 for kind in ("video", "audio")
         )
