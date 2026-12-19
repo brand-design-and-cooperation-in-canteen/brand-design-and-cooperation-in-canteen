@@ -375,9 +375,10 @@
   // stripQuote 对单字与纯标点原话不做替换，绑定字段必须再走一次精确与子串匹配。
   // quoteOnly：只按绑定字段判定、不碰自由文本。促销镜头的二次清洗用它——promoQuote 是原话子串，
   // 按自由文本再洗一遍会把其它镜头上文字含该子串、但与采访无关的标注一并删掉。
+  // 只认布尔 true：字符串 "yes"、数字 1 这类真值若也按收窄生效，会让调用方以为仍在全量清洗。
   function linked(item, words, quoteOnly) {
     if (!words || !item || typeof item !== "object") return false;
-    if (!quoteOnly) {
+    if (quoteOnly !== true) {
       const text = typeof item.text === "string" ? item.text : "";
       if (text && (text === words || stripQuote(text, words) !== text)) return true;
     }
