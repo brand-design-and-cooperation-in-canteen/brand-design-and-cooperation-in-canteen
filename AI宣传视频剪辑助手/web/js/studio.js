@@ -13,7 +13,7 @@
   const framing = window.YH.framing, focusMap = $("#adFocusMap"), fit = $("#adFit");
   const grader = framing.createGrader();
   let tracking, anchor;
-  const inPoint = $("#adIn"), liveGain = $("#adLiveGain");
+  const inPoint = $("#adIn"), liveGain = $("#adLiveGain"), spotPanel = $("#adSpot");
   const visual = scene => scene.live?.video || scene.photo || pictures.get(scene.key);
   let singleEnd = null;
   const transition = $("#adTransition"), length = $("#adLength");
@@ -196,6 +196,172 @@
     target.restore();
   }
 
+  const SPOT_CACHE_LIMIT = 2;
+  const spotMaskCache = new Map();
+  let spotHole = null;
+  function spotSettings(scene) {
+    const spot = scene?.spot;
+    if (!spot || !spot.on) return null;
+    const {clamp} = window.YH.utils;
+    const num = (value, fallback) => Number.isFinite(Number(value)) ? Number(value) : fallback;
+    const dim = clamp(num(spot.dim, .55), 0, 1);
+    if (dim <= 0) return null;
+    return {
+      x: clamp(num(spot.x, .5), 0, 1), y: clamp(num(spot.y, .5), 0, 1),
+      w: clamp(num(spot.w, .4), .02, 1), h: clamp(num(spot.h, .4), .02, 1),
+      dim, feather: clamp(num(spot.feather, .08), 0, .5),
+      shape: spot.shape === "ellipse" ? "ellipse" : "rounded",
+      follow: !!spot.follow
+    };
+  }
+  function traceSpot(c, cx, cy, w, h, shape) {
+    const x = cx - w / 2, y = cy - h / 2;
+    c.beginPath();
+    if (shape === "ellipse") {
+      c.ellipse(cx, cy, w / 2, h / 2, 0, 0, Math.PI * 2);
+      return;
+    }
+    const r = Math.min(w, h) * .08;
+    c.moveTo(x + r, y);
+    c.lineTo(x + w - r, y);
+    c.arcTo(x + w, y, x + w, y + r, r);
+    c.lineTo(x + w, y + h - r);
+    c.arcTo(x + w, y + h, x + w - r, y + h, r);
+    c.lineTo(x + r, y + h);
+    c.arcTo(x, y + h, x, y + h - r, r);
+    c.lineTo(x, y + r);
+    c.arcTo(x, y, x + r, y, r);
+    c.closePath();
+  }
+  function paintSpotHole(h, cx, cy, bw, bh, feather, shape) {
+    const white = alpha => `rgba(255,255,255,${alpha})`;
+    h.fillStyle = "#fff";
+    traceSpot(h, cx, cy, bw, bh, shape);
+    h.fill();
+    h.globalCompositeOperation = "lighter";
+    if (shape === "ellipse") {
+      // Equal-width band: concentric rings are stroked additively, so the feather
+      // measures the same on every side as the rounded rectangle. A radial gradient
+      // under scale(rx, ry) would stretch it by rx/ry along the long axis instead.
+      const rx = bw / 2, ry = bh / 2;
+      const steps = Math.min(64, Math.max(1, Math.round(feather / 1.5)));
+      const step = feather / steps;
+      h.lineWidth = step;
+      for (let i = 0; i < steps; i++) {
+        h.strokeStyle = white(1 - (i + .5) / steps);
+        h.beginPath();
+        h.ellipse(cx, cy, rx + (i + .5) * step, ry + (i + .5) * step, 0, 0, Math.PI * 2);
+        h.closePath();
+        h.stroke();
+      }
+    } else {
+      const x0 = cx - bw / 2, y0 = cy - bh / 2;
+      const r = Math.min(bw, bh) * .08;
+      const bandW = Math.max(0, bw - 2 * r), bandH = Math.max(0, bh - 2 * r);
+      if (bandW > 0) {
+        let g = h.createLinearGradient(0, y0, 0, y0 - feather);
+        g.addColorStop(0, white(1)); g.addColorStop(1, white(0));
+        h.fillStyle = g; h.fillRect(x0 + r, y0 - feather, bandW, feather);
+        g = h.createLinearGradient(0, y0 + bh, 0, y0 + bh + feather);
+        g.addColorStop(0, white(1)); g.addColorStop(1, white(0));
+        h.fillStyle = g; h.fillRect(x0 + r, y0 + bh, bandW, feather);
+      }
+      if (bandH > 0) {
+        let g = h.createLinearGradient(x0, 0, x0 - feather, 0);
+        g.addColorStop(0, white(1)); g.addColorStop(1, white(0));
+        h.fillStyle = g; h.fillRect(x0 - feather, y0 + r, feather, bandH);
+        g = h.createLinearGradient(x0 + bw, 0, x0 + bw + feather, 0);
+        g.addColorStop(0, white(1)); g.addColorStop(1, white(0));
+        h.fillStyle = g; h.fillRect(x0 + bw, y0 + r, feather, bandH);
+      }
+      const corners = [
+        [x0 + r, y0 + r, x0 - feather, y0 - feather],
+        [x0 + bw - r, y0 + r, x0 + bw - r, y0 - feather],
+        [x0 + r, y0 + bh - r, x0 - feather, y0 + bh - r],
+        [x0 + bw - r, y0 + bh - r, x0 + bw - r, y0 + bh - r]
+      ];
+      for (const [ccx, ccy, sx, sy] of corners) {
+        const g = h.createRadialGradient(ccx, ccy, r, ccx, ccy, r + feather);
+        g.addColorStop(0, white(1)); g.addColorStop(1, white(0));
+        h.fillStyle = g;
+        h.fillRect(sx, sy, r + feather, r + feather);
+      }
+    }
+    h.globalCompositeOperation = "source-over";
+  }
+  function buildSpotMask(outW, outH, box, dim, feather, shape) {
+    const cx = box.x * outW, cy = box.y * outH;
+    const bw = Math.max(2, box.w * outW), bh = Math.max(2, box.h * outH);
+    const featherPx = Math.max(0, feather * Math.min(outW, outH));
+    let mask = null;
+    if (spotMaskCache.size >= SPOT_CACHE_LIMIT) {
+      const oldest = spotMaskCache.keys().next().value;
+      mask = spotMaskCache.get(oldest);
+      spotMaskCache.delete(oldest);
+    }
+    if (!mask) mask = document.createElement("canvas");
+    if (mask.width !== outW || mask.height !== outH) {
+      mask.width = outW;
+      mask.height = outH;
+    }
+    const m = mask.getContext("2d");
+    m.setTransform(1, 0, 0, 1, 0, 0);
+    m.globalAlpha = 1;
+    m.globalCompositeOperation = "source-over";
+    m.clearRect(0, 0, outW, outH);
+    m.fillStyle = `rgba(0,0,0,${dim})`;
+    m.fillRect(0, 0, outW, outH);
+    m.globalCompositeOperation = "destination-out";
+    if (featherPx <= .01) {
+      m.fillStyle = "#000";
+      traceSpot(m, cx, cy, bw, bh, shape);
+      m.fill();
+    } else {
+      let hole = spotHole;
+      if (!hole) spotHole = hole = document.createElement("canvas");
+      if (hole.width !== outW || hole.height !== outH) {
+        hole.width = outW;
+        hole.height = outH;
+      }
+      const h = hole.getContext("2d");
+      h.setTransform(1, 0, 0, 1, 0, 0);
+      h.globalAlpha = 1;
+      h.globalCompositeOperation = "source-over";
+      h.clearRect(0, 0, outW, outH);
+      paintSpotHole(h, cx, cy, bw, bh, featherPx, shape);
+      m.drawImage(hole, 0, 0);
+    }
+    m.globalCompositeOperation = "source-over";
+    return mask;
+  }
+  // Off = zero drawing: return before touching target or any canvas state.
+  function drawSpotlight(scene, clock, target, frozen = false) {
+    const spot = spotSettings(scene);
+    if (!spot) return;
+    const box = spot.follow
+      ? (frozen ? (scene.box || {x: .5, y: .5, w: .2, h: .25}) : subject(scene, clock ?? scene.start))
+      : spot;
+    const outW = target.canvas.width, outH = target.canvas.height;
+    const cx = box.x * outW, cy = box.y * outH;
+    const bw = Math.max(2, box.w * outW), bh = Math.max(2, box.h * outH);
+    const featherPx = Math.max(0, spot.feather * Math.min(outW, outH));
+    const key = `${outW}x${outH}|${cx.toFixed(2)}|${cy.toFixed(2)}|${bw.toFixed(2)}|${bh.toFixed(2)}|${spot.dim.toFixed(3)}|${featherPx.toFixed(2)}|${spot.shape}`;
+    let mask = spotMaskCache.get(key);
+    if (mask) {
+      spotMaskCache.delete(key);
+      spotMaskCache.set(key, mask);
+    } else {
+      mask = buildSpotMask(outW, outH, box, spot.dim, spot.feather, spot.shape);
+      spotMaskCache.set(key, mask);
+    }
+    target.save();
+    target.globalAlpha = 1;
+    target.globalCompositeOperation = "source-over";
+    if (typeof target.imageSmoothingEnabled === "boolean") target.imageSmoothingEnabled = true;
+    target.drawImage(mask, 0, 0, outW, outH);
+    target.restore();
+  }
+
   function overlap(scene) {
     return scene ? footage.handle(scenes[scenes.indexOf(scene) - 1], scene) : 0;
   }
@@ -257,6 +423,7 @@
     const boundary = scenes.findIndex(s => Math.abs(t - s.start) < overlap(s));
     if (boundary > 0) blend(boundary, t, target);
     else drawShot(i, t, target);
+    drawSpotlight(scene, t, target);
     const closing = i === scenes.length - 1;
     drawStaticOverlay(target, closing);
     const enter = ease((t - scene.start - overlap(scene) * .45) / .34);
@@ -267,6 +434,7 @@
   }
 
   function select(i) {
+    if (spotPickMode || spotDrag) leaveSpotPick();
     index = i;
     const scene = scenes[i];
     $("#adTitle").value = scene.title;
@@ -294,6 +462,7 @@
     $("#adHandles").hidden = !notes.length;
     $("#adHandles").textContent = notes.join(" · ");
     media.value = scene.photo || scene.live ? "custom" : scene.key;
+    syncSpotUI(scene);
     $("#adLive").hidden = !scene.live;
     if (scene.live) {
       const {video, offset, audio, level, name} = scene.live;
@@ -525,7 +694,7 @@
     }
   };
 
-  function reset() {
+  function reset(restore = false) {
     stop();
     reference = null;
     $("#adGradeInfo").textContent = "";
@@ -535,6 +704,8 @@
     scenes?.forEach(footage.release);
     scenes = reels[preset.value].map(([start, key, title, line, motion, x, transition, length, words]) =>
       ({start, key, title, line, motion, x, y: .5, transition, length, words}));
+    if (spotPickMode || spotDrag) leaveSpotPick();
+    if (restore) restoreSpots(); else clearSpots();
     index = 0;
     status.textContent = "";
     thumbnails();
@@ -682,8 +853,8 @@
     $("#adFocusInfo").textContent = `主体保留 ${framing.retention(box, frame)}%` + (lost ? ` · ${lost} 个采样点失跟，已保持位置` : "");
   }
   function rememberFocus(scene) {
-    const {fit, box, track, x, y} = scene;
-    scene.undoFocus = {fit, box, track, x, y};
+    const {fit, box, track, x, y, spot} = scene;
+    scene.undoFocus = {fit, box, track, x, y, spot: spot ? {...spot} : null};
     cachedFilm = null;
   }
   function updateFocus() { select(index); draw(time); }
@@ -694,8 +865,136 @@
     const scene = scenes[index];
     Object.assign(scene, scene.undoFocus, {undoFocus: null});
     cachedFilm = null;
+    saveSpots();
     updateFocus();
   };
+  const SPOT_STORAGE = "yanhu-studio-spot-v1";
+  const spotOn = $("#adSpotOn"), spotShape = $("#adSpotShape"), spotFollow = $("#adSpotFollow");
+  const spotDim = $("#adSpotDim"), spotFeather = $("#adSpotFeather");
+  const spotDimLabel = $("#adSpotDimLabel"), spotFeatherLabel = $("#adSpotFeatherLabel"), spotInfo = $("#adSpotInfo");
+  const spotPickButton = $("#adSpotPick");
+  let spotPickMode = false, spotDrag = null;
+  function sanitizeSpot(raw) {
+    const {clamp} = window.YH.utils;
+    const num = (value, fallback) => Number.isFinite(Number(value)) ? Number(value) : fallback;
+    raw = raw && typeof raw === "object" ? raw : {};
+    return {
+      on: !!raw.on,
+      x: clamp(num(raw.x, .5), 0, 1), y: clamp(num(raw.y, .5), 0, 1),
+      w: clamp(num(raw.w, .4), .02, 1), h: clamp(num(raw.h, .4), .02, 1),
+      dim: clamp(num(raw.dim, .55), 0, 1),
+      feather: clamp(num(raw.feather, .08), 0, .5),
+      shape: raw.shape === "ellipse" ? "ellipse" : "rounded",
+      follow: !!raw.follow
+    };
+  }
+  function ensureSpot(scene) {
+    scene.spot = sanitizeSpot(scene.spot);
+    return scene.spot;
+  }
+  // Each theme keeps its own slot, so switching themes never drops another theme's spots.
+  function spotKey() { return `${SPOT_STORAGE}:${activePreset}`; }
+  function saveSpots() {
+    try {
+      localStorage.setItem(spotKey(), JSON.stringify({
+        preset: activePreset,
+        spots: scenes.map(scene => scene.spot ? sanitizeSpot(scene.spot) : null)
+      }));
+    } catch {}
+  }
+  function restoreSpots() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(spotKey()) || "null");
+      if (!saved || saved.preset !== activePreset || !Array.isArray(saved.spots)) return;
+      scenes.forEach((scene, i) => {
+        const raw = saved.spots[i];
+        // Restore mirrors save: a switched-off spotlight keeps its shape and feather.
+        if (raw && typeof raw === "object") scene.spot = sanitizeSpot(raw);
+      });
+    } catch {}
+  }
+  function clearSpots() {
+    try { localStorage.removeItem(spotKey()); } catch {}
+  }
+  // Pick mode only waits for a box on the preview: Esc, the button again, another
+  // control, or a shot change leaves it, so a later click can never silently move
+  // the spotlight. Leaving keeps the spotlight as it is; 撤销取景 still reverts it.
+  function leaveSpotPick(note = "") {
+    spotPickMode = false;
+    spotDrag = null;
+    spotPickButton.setAttribute("aria-pressed", "false");
+    status.textContent = note;
+  }
+  function syncSpotUI(scene) {
+    $("#adUndoFocus").disabled = !scene?.undoFocus;
+    const spot = scene?.spot && typeof scene.spot === "object" ? sanitizeSpot(scene.spot) : null;
+    spotOn.checked = !!spot?.on;
+    spotShape.value = spot?.shape === "ellipse" ? "ellipse" : "rounded";
+    spotFollow.checked = !!spot?.follow;
+    spotDim.value = String(spot?.dim ?? .55);
+    spotFeather.value = String(spot?.feather ?? .08);
+    spotDimLabel.textContent = `${Math.round((spot?.dim ?? .55) * 100)}%`;
+    spotFeatherLabel.textContent = `${Math.round((spot?.feather ?? .08) * 100)}%`;
+    spotInfo.textContent = !spot?.on ? "关闭"
+      : spot.follow ? "跟随主体框"
+      : `中心 ${Math.round(spot.x * 100)}% / ${Math.round(spot.y * 100)}% · 范围 ${Math.round(spot.w * 100)}% × ${Math.round(spot.h * 100)}%`;
+  }
+  function updateSpot(mutate, remember = true) {
+    const scene = scenes[index];
+    if (remember) rememberFocus(scene);
+    mutate(ensureSpot(scene));
+    cachedFilm = null;
+    saveSpots();
+    syncSpotUI(scene);
+    draw(time);
+  }
+  spotOn.onchange = () => updateSpot(spot => { spot.on = spotOn.checked; });
+  spotShape.onchange = () => updateSpot(spot => { spot.shape = spotShape.value === "ellipse" ? "ellipse" : "rounded"; });
+  spotFollow.onchange = () => updateSpot(spot => { spot.follow = spotFollow.checked; });
+  for (const input of [spotDim, spotFeather]) {
+    input.addEventListener("pointerdown", () => rememberFocus(scenes[index]));
+    input.addEventListener("keydown", () => rememberFocus(scenes[index]));
+    input.oninput = () => {
+      const spot = ensureSpot(scenes[index]);
+      if (input === spotDim) spot.dim = Number(spotDim.value);
+      else spot.feather = Number(spotFeather.value);
+      cachedFilm = null;
+      saveSpots();
+      syncSpotUI(scenes[index]);
+      scheduleDraw();
+    };
+  }
+  spotPickButton.onclick = () => {
+    if (spotPickMode) { leaveSpotPick("已取消框选聚光灯"); return; }
+    const scene = scenes[index];
+    rememberFocus(scene);
+    const spot = ensureSpot(scene);
+    spot.on = true;
+    spotPickMode = true;
+    spotPickButton.setAttribute("aria-pressed", "true");
+    cachedFilm = null;
+    saveSpots();
+    syncSpotUI(scene);
+    status.textContent = "请在预览画面上拖动框选聚光灯区域，按 Esc 取消";
+    draw(time);
+  };
+  $("#adSpotSubject").onclick = () => {
+    const box = subject(scenes[index], frameTime(time));
+    updateSpot(spot => { Object.assign(spot, {on: true, follow: true, x: box.x, y: box.y, w: box.w, h: box.h}); });
+  };
+  // Any pointer that goes down anywhere but the preview or the pick button ends the
+  // wait, so the status hint never outlives the pick.
+  document.addEventListener("pointerdown", event => {
+    if (spotPickMode && event.target !== canvas && !spotPickButton.contains(event.target)) leaveSpotPick();
+  }, true);
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && (spotPickMode || spotDrag)) leaveSpotPick("已取消框选聚光灯");
+  });
+  function spotPoint(e) {
+    const r = canvas.getBoundingClientRect(), {clamp} = window.YH.utils;
+    return {x: clamp((e.clientX - r.left) / Math.max(1, r.width), 0, 1),
+      y: clamp((e.clientY - r.top) / Math.max(1, r.height), 0, 1)};
+  }
   function cursor(e) {
     const r = focusMap.getBoundingClientRect();
     return {x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height};
@@ -737,13 +1036,43 @@
   };
   let drag;
   canvas.onpointerdown = e => {
-    if (play.disabled || fit.value !== "manual") return;
+    if (play.disabled) return;
+    const scene = scenes[index];
+    if (spotPickMode || (spotPanel.open && !!scene.spot?.on)) {
+      stop();
+      canvas.setPointerCapture(e.pointerId);
+      spotDrag = {anchor: spotPoint(e), moved: false};
+      return;
+    }
+    if (fit.value !== "manual") return;
     stop();
     canvas.setPointerCapture(e.pointerId);
     const shot = scenes[index];
     drag = {x: e.clientX, y: e.clientY, startX: shot.x, startY: shot.y};
   };
   canvas.onpointermove = e => {
+    if (spotDrag && canvas.hasPointerCapture(e.pointerId)) {
+      const scene = scenes[index], end = spotPoint(e), {clamp} = window.YH.utils;
+      if (!spotDrag.moved && (Math.abs(end.x - spotDrag.anchor.x) > .004 || Math.abs(end.y - spotDrag.anchor.y) > .004)) {
+        rememberFocus(scene);
+        spotDrag.moved = true;
+      }
+      if (!spotDrag.moved) return;
+      const w = clamp(Math.abs(end.x - spotDrag.anchor.x), .06, 1);
+      const h = clamp(Math.abs(end.y - spotDrag.anchor.y), .06, 1);
+      const spot = ensureSpot(scene);
+      Object.assign(spot, {
+        on: true, follow: false,
+        x: clamp((end.x + spotDrag.anchor.x) / 2, w / 2, 1 - w / 2),
+        y: clamp((end.y + spotDrag.anchor.y) / 2, h / 2, 1 - h / 2),
+        w, h
+      });
+      cachedFilm = null;
+      saveSpots();
+      syncSpotUI(scene);
+      scheduleDraw();
+      return;
+    }
     if (!drag || !canvas.hasPointerCapture(e.pointerId)) return;
     const scene = scenes[index], im = visual(scene);
     if (!im) return;
@@ -752,7 +1081,30 @@
     scene.y = window.YH.utils.clamp(drag.startY - (e.clientY - drag.y) / Math.max(1, im.height * scale - canvas.clientHeight), 0, 1);
     scheduleDraw();
   };
-  canvas.onlostpointercapture = () => { drag = null; thumbnails(); };
+  canvas.onlostpointercapture = () => {
+    if (spotDrag) {
+      const scene = scenes[index];
+      if (!spotDrag.moved) {
+        const {clamp} = window.YH.utils;
+        rememberFocus(scene);
+        const spot = ensureSpot(scene), w = spot.w, h = spot.h;
+        Object.assign(spot, {
+          on: true, follow: false,
+          x: clamp(spotDrag.anchor.x, w / 2, 1 - w / 2),
+          y: clamp(spotDrag.anchor.y, h / 2, 1 - h / 2)
+        });
+      }
+      leaveSpotPick();
+      cachedFilm = null;
+      saveSpots();
+      syncSpotUI(scene);
+      select(index);
+      draw(time);
+      return;
+    }
+    drag = null;
+    thumbnails();
+  };
   $("#adCenter").onclick = () => { Object.assign(scenes[index], {x: .5, y: .5}); thumbnails(); draw(time); };
   const quote = $("#adQuote");
   function syncQuote() {
@@ -1146,6 +1498,7 @@
     ov.width = FULL_W;
     ov.height = FULL_H;
     const octx = ov.getContext("2d");
+    drawSpotlight(scene, null, octx, true);
     drawStaticOverlay(octx, closing);
     lettering(scene, 1, closing, octx);
     const blob = await new Promise((resolve, reject) => ov.toBlob(b => b ? resolve(b) : reject(new Error("标题层生成失败")), "image/png"));
@@ -1300,7 +1653,7 @@
     const key = JSON.stringify([activePreset, timing.value, activeTake?.greetingAt, locationInput.value,
       creditInput.value, volumeInput.value, speechLevelInput.value,
       scenes.map(s => [s.start, s.key, s.title, s.line, s.motion, s.x, s.y, s.transition, s.length,
-        s.fit, s.box, s.track, s.grade, s.live?.offset, s.live?.level])]);
+        s.fit, s.box, s.track, s.grade, s.live?.offset, s.live?.level, s.spot])]);
     const sources = [voice, activeTake?.greeting, pictures.get("seal"), ...scenes.map(visual)];
     return {key, sources};
   }
@@ -1410,21 +1763,21 @@
       if (matchesFilm(initial, filmState())) window.YH.subtitles.download(blob, "何世榴-封面.jpg", "image/jpeg");
     } catch (error) { status.textContent = error.message; }
   };
-  function newReel() {
+  function newReel(restore = false) {
     clearVoice.onclick();
     $("#adLocation").value = $("#adLocation").defaultValue;
     $("#adCredit").value = $("#adCredit").defaultValue;
     $("#adVolume").value = $("#adVolume").defaultValue;
     $("#adSpeechLevel").value = $("#adSpeechLevel").defaultValue;
-    reset();
+    reset(restore);
     syncQuote();
   }
   preset.onchange = () => {
-    if (!confirm("切换主题会重置当前短片的照片、文案和旁白。继续吗？")) {
+    if (!confirm("切换主题会重置当前短片的照片、文案和旁白；聚光灯按主题分别保留。继续吗？")) {
       preset.value = activePreset;
       return;
     }
-    newReel();
+    newReel(true);
   };
   async function applyPromotion(plan, frame) {
     if (plan.interviewQuote && !window.YH.founder.recheck().includes(plan.interviewQuote)) return;
@@ -1460,7 +1813,7 @@
     video.addEventListener("play", stop);
   }
   window.YH.studio = {reset: newReel, applyPromotion, stop};
-  reset();
+  reset(true);
   let presetLoadPromise = null;
   function ensurePresetImages() {
     if (presetLoadPromise) return presetLoadPromise;

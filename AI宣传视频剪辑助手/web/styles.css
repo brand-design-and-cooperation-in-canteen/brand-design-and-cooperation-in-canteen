@@ -516,6 +516,15 @@ h1 { margin: 7px 0 0; font-family: STKaiti, KaiTi, serif; font-size: clamp(23px,
 #adFraming { grid-column: 1/-1; min-width: 0; font-size: 13px; color: var(--ink-soft); }
 #adFraming summary { color: var(--red-dark); font-weight: 600; cursor: pointer; margin-bottom: 10px; }
 #adFocusMap { display: block; width: min(100%,480px); margin: 10px auto; touch-action: none; cursor: crosshair; background: #172524; }
+#adSpot { grid-column: 1/-1; min-width: 0; font-size: 13px; color: var(--ink-soft); }
+#adSpot summary { color: var(--red-dark); font-weight: 600; cursor: pointer; margin-bottom: 10px; }
+#adSpot label { display: grid; grid-template-columns: 64px 46px 1fr; align-items: center; gap: 8px; margin-top: 12px; font-variant-numeric: tabular-nums; }
+#adSpot label.ad-check { display: inline-flex; align-items: center; gap: 6px; margin-top: 0; }
+#adSpot input { min-width: 0; accent-color: var(--red); }
+#adSpot input[type=checkbox] { width: 16px; height: 16px; padding: 0; border: 0; }
+#adSpot .ad-hint { display: block; margin-top: 10px; font-size: 12px; }
+#adSpot .ad-tools { gap: 8px 10px; }
+#adSpotPick[aria-pressed=true] { background: var(--red); }
 #adStrip { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 7px; margin: 20px 0; }
 #adStrip button { padding: 3px; border: 2px solid transparent; background: transparent; color: var(--ink-soft); font-size: 12px; min-width: 0; }
 #adStrip button[aria-pressed=true] { border-color: var(--red); color: var(--red-dark); font-weight: bold; }

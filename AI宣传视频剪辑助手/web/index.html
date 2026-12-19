@@ -82,6 +82,15 @@
                 <canvas id="adFocusMap" width="480" height="270" aria-label="在原图框选主体" title="点击或拖动框选主体"></canvas>
                 <div class="ad-tools"><button class="button dark" id="adTrack">跟随主体</button><output id="adFocusInfo"></output></div>
               </details>
+              <details id="adSpot"><summary>聚光灯强调</summary>
+                <div class="ad-tools"><label class="ad-check"><input type="checkbox" id="adSpotOn">开启聚光灯</label>
+                <select id="adSpotShape" aria-label="聚光灯形状"><option value="rounded">圆角矩形</option><option value="ellipse">椭圆</option></select>
+                <label class="ad-check"><input type="checkbox" id="adSpotFollow">跟随主体框</label></div>
+                <label>压暗强度 <output id="adSpotDimLabel"></output><input id="adSpotDim" type="range" min="0" max="1" step="0.05" value="0.55"></label>
+                <label>边缘羽化 <output id="adSpotFeatherLabel"></output><input id="adSpotFeather" type="range" min="0" max="0.3" step="0.01" value="0.08"></label>
+                <div class="ad-tools"><button class="button dark" id="adSpotPick" aria-pressed="false">框选聚光灯</button><button class="button ghost" id="adSpotSubject">取主体框</button><output id="adSpotInfo"></output></div>
+                <small class="ad-hint">开启后可在预览画面上拖动框选聚光灯区域，其余画面自动压暗；按 Esc 或再点一次按钮取消框选。</small>
+              </details>
               <div class="ad-tools"><button class="button dark" id="adVideoBtn">导入视频</button><input type="file" id="adVideo" accept="video/*" hidden><button class="button ghost" id="adReplace">更换照片</button><input type="file" id="adPhoto" accept="image/jpeg,image/png,image/webp" hidden><button class="button ghost" id="adCenter">构图居中</button><button class="button ghost" id="adQuote" hidden>带入已确认原话</button></div>
               <div id="adLive" hidden>
                 <output id="adSource"></output>
