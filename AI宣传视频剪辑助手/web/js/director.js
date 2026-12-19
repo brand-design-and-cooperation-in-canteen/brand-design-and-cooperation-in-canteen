@@ -179,12 +179,16 @@ window.YH.director = (() => {
         if (asset) ordered.push({asset, start: ref.start, end: ref.end, shot: shot.name, interview: ref});
         continue;
       }
+      // 角色表是普通对象字面量：原型链上的键（constructor / toString / __proto__）不是正则，
+      // 只写 ?. 会在 ?.test 处抛「is not a function」，让粗剪整段静默失败。
+      const role = typeof shot.name === "string" && Object.prototype.hasOwnProperty.call(roles, shot.name)
+        ? roles[shot.name] : null;
       let best, evidence = [];
       for (const item of candidates) {
         if (ref && item.asset.id === ref.assetId && item.start < ref.end && item.end > ref.start) continue;
         const meta = item.asset.semantic || {};
         const context = [item.semanticLabel, meta.category, meta.tags, item.asset.name].join(" ");
-        if (!roles[shot.name]?.test(context) || ordered.some(c =>
+        if (typeof role?.test !== "function" || !role.test(context) || ordered.some(c =>
           c.asset === item.asset && c.start < item.end && c.end > item.start)) continue;
         const hits = [...new Set(details.filter(word => context.includes(word)))];
         if (!best || hits.length > evidence.length) { best = item; evidence = hits; }
