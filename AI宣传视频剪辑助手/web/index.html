@@ -135,6 +135,11 @@
             </fieldset>
             <div class="ad-tools" id="adRecording" hidden><strong id="adTimer"></strong><button class="button primary" id="adStop">结束录音</button><button class="button ghost" id="adDiscard">放弃录音</button></div>
             <div class="ad-tools"><button class="button primary" id="adExport">导出 15 秒 MP4</button><button id="adCover" class="button ghost">保存当前帧</button><button id="adInsert" class="button dark">送入素材库</button><button id="adCancel" class="button ghost" hidden>取消</button></div>
+            <div class="ad-tools" id="adGifTools">
+              <select id="adGifFps" aria-label="GIF 帧率"><option value="10" selected>10 帧/秒</option><option value="12">12 帧/秒</option><option value="15">15 帧/秒</option><option value="20">20 帧/秒</option></select>
+              <select id="adGifWidth" aria-label="GIF 尺寸"><option value="270" selected>270 宽</option><option value="360">360 宽</option><option value="480">480 宽</option><option value="540">540 宽</option></select>
+              <button class="button dark" id="adGif">导出 GIF</button>
+            </div>
             <small id="adStatus" role="status"></small>
           </div>
         </section>
