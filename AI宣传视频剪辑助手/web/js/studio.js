@@ -586,6 +586,7 @@
     length.disabled = scene.transition === "cut";
     select(index);
     seek(scene.start + .55);
+    refreshRatioReport();
   };
   $("#adSettings").addEventListener("focusin", event => {
     if (!speechJob && !event.target.closest("#adLoop, #adShotPlay, #adTailPlay")) stop();
@@ -597,6 +598,10 @@
     strip.children[index].title = scenes[index].title;
     draw(time);
   };
+  // 运镜提交后报告也要重算：oninput 只重绘画面，报告仍指着旧运镜算出来的最差镜头
+  // （评审实测：第 4 镜 in → pan，面板仍写 9:16 第 4 镜 64%，实际是 9:16 第 4 镜 55% / 4:5 第 4 镜 92%）。
+  // 单独挂 change 而不是塞进 oninput：输入或拖动过程中不逐次重算。
+  $("#adMotion").onchange = () => refreshRatioReport();
   $("#adReplace").onclick = () => $("#adPhoto").click();
   $("#adVideoBtn").onclick = () => $("#adVideo").click();
   $("#adVideo").onchange = async event => {
@@ -796,7 +801,7 @@
       scene.fit = "follow";
       status.textContent = `跟随完成 · ${points.length} 个采样点`;
     } catch (error) { status.textContent = tracking.signal.aborted ? "已取消跟随" : error.message; }
-    finally { tracking = null; busy(false); select(index); seek(time); }
+    finally { tracking = null; busy(false); select(index); seek(time); refreshRatioReport(); }
   };
   let drag;
   canvas.onpointerdown = e => {
