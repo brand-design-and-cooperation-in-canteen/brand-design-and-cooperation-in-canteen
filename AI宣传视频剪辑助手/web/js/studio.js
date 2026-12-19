@@ -134,7 +134,11 @@
       else target.drawImage(image, dx, dy, w, h);
       return;
     }
-    const frame = shotCrop(scene, image, outW / outH, clock, outW);
+    // 预览画布只有 322 px 宽：移镜幅度按 1080 设计空间归一，预览才和导出面一致
+    // （否则预览里的移镜是成片的 3.4 倍，也更容易撞上 clamp 边界）。导出面仍按自己的画宽；
+    // wipe 用的 layer 与预览同尺寸，所以「与预览画布同尺寸」这一条同时覆盖它。
+    const frameWidth = outW === canvas.width && outH === canvas.height ? FULL_W : outW;
+    const frame = shotCrop(scene, image, outW / outH, clock, frameWidth);
     if (adjust) {
       grader.draw(target, image, frame, settings, 0, 0, outW, outH);
     } else {
@@ -379,6 +383,8 @@
       return btn;
     }));
     select(index);
+    // 素材、拖拽取景、居中这些改动都走 thumbnails()，顺手让构图报告跟上。
+    refreshRatioReport();
   }
 
   function stop() {
@@ -705,7 +711,12 @@
     scene.undoFocus = {fit, box, track, x, y};
     cachedFilm = null;
   }
-  function updateFocus() { select(index); draw(time); }
+  // 报告只在已经显示时重算：取景或素材一变就刷新，避免出现「报告还指着旧镜头」的过期读数
+  // （评审实测：改完取景报告仍写第 4 镜 64%，点导出才重算成第 5 镜 75%，用户会照着报告改错镜头）。
+  function refreshRatioReport() {
+    if (!$("#adRatioReport").hidden) showRatioReport();
+  }
+  function updateFocus() { select(index); draw(time); refreshRatioReport(); }
   // 每个目标比例都用导出时的同一套裁切几何逐镜取最差保留率，结果由真实几何算出而非预设。
   function composition(width, height) {
     let worst = {keep: 100, shot: 0, missing: 0};
