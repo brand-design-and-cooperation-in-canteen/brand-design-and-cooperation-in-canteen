@@ -41,6 +41,8 @@
   let stream = null;
   let cursor = 0;
   let onKey = null;
+  let recordStartedAt = 0;
+  let mediaReady = null;
   // 录屏与摄像头录制互斥：提词浮层（含采访原话）渲染在页面上，同时开着录屏会把它一起录进去。
   let screenBusy = false;
   document.addEventListener("yh:capture-busy", event => {
@@ -174,15 +176,33 @@
     stream?.getTracks().forEach(track => track.stop());
     stream = null;
     recorder = null;
+    mediaReady = null;
     button.disabled = false;
     button.textContent = "录制摄像头";
     closePrompter();
     announce(false);
   }
 
-  function stopRecording() {
+  // 刚开播就结束只会拿到 init 段：finalize 的 ffmpeg -c copy 处理不完整 MP4 会失败，
+  // playable() 也读不出画面（videoWidth 为 0），最后只能报「没有录到画面」。
+  // 冷启动时编码器出第一块数据能晚到 1.3–1.9 秒（实测），1 秒内结束有 5/8 概率拿到 9 KB 残缺输入。
+  // 所以「开播不足 2 秒就点结束」需要兜底：先补满 2 秒，补满后若还没有任何真实媒体数据落地
+  // （累计 >= 1 KB，36 B 的 init 段不算），再等首个分片，最多 1 秒。
+  // 2 秒以上结束的录制一律不拉长；设备断开时两样都不等，先把已录部分保住。
+  const MIN_RECORD_MS = 2000;
+  const CHUNK_WAIT_MS = 1000;
+  async function stopRecording(patient = true) {
+    if (recorder?.state !== "recording") return;
     button.disabled = true;
     button.textContent = "正在导入…";
+    const early = performance.now() - recordStartedAt < MIN_RECORD_MS;
+    if (patient && early) {
+      const wait = recordStartedAt + MIN_RECORD_MS - performance.now();
+      if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
+      if (mediaReady) {
+        await Promise.race([mediaReady, new Promise(resolve => setTimeout(resolve, CHUNK_WAIT_MS))]);
+      }
+    }
     if (recorder?.state === "recording") recorder.stop();
   }
 
@@ -239,7 +259,21 @@
       let interrupted = false;
       const type = recorder.mimeType;
       const started = performance.now();
-      recorder.ondataavailable = event => { if (event.data.size) parts.push(event.data); };
+      // mediaReady 在第一块真正的媒体数据落地时兑现；stopRecording() 等它，但最多再等 CHUNK_WAIT_MS。
+      let resolveMedia = null;
+      let bytes = 0;
+      mediaReady = new Promise(resolve => { resolveMedia = resolve; });
+      recorder.ondataavailable = event => {
+        if (!event.data.size) return;
+        parts.push(event.data);
+        bytes += event.data.size;
+        // 开头那块只有 36 字节的 init 段不算媒体分片：放行条件是「500 ms 之后」且「累计超过 1 KB」，
+        // 也就是至少已经有一块真正的媒体数据进了 parts，finalize 的 -c copy 才拿得到视频流。
+        if (resolveMedia && performance.now() - recordStartedAt >= 500 && bytes >= 1024) {
+          resolveMedia();
+          resolveMedia = null;
+        }
+      };
       recorder.onerror = () => { failed = true; status.textContent = "录制中断，请重新录制"; };
       recorder.onstop = async () => {
         const duration = (performance.now() - started) / 1000;
@@ -286,12 +320,13 @@
           if (recorder?.state !== "recording") return;
           interrupted = true;
           status.textContent = "设备中途断开，正在保存已录部分…";
-          stopRecording();
+          stopRecording(false);
         }, {once: true});
       }
       openPrompter();
       preview.srcObject = mediaStream;
       preview.play().catch(() => {});
+      recordStartedAt = performance.now();
       recorder.start(1000);
       button.textContent = "结束并导入";
       button.disabled = false;
