@@ -347,11 +347,24 @@ def probe(path: Path) -> dict:
     except (TypeError, ValueError):
         duration = 0.0
 
+    sar_raw = str(video.get("sample_aspect_ratio") or "1:1").strip()
+    sar_ratio = 1.0
+    if ":" in sar_raw:
+        snum, _, sden = sar_raw.partition(":")
+        try:
+            sn, sd = float(snum), float(sden)
+            if sn > 0 and sd > 0:
+                sar_ratio = sn / sd
+        except ValueError:
+            sar_ratio = 1.0
+
     return {
         "duration": round(max(0.0, duration), 3),
         "width": int(video.get("width") or 0),
         "height": int(video.get("height") or 0),
         "fps": round(fps, 2),
+        "sar": sar_raw if abs(sar_ratio - 1.0) > 0.01 else "1:1",
+        "sarRatio": round(sar_ratio, 6),
         "hasAudio": audio is not None,
         "videoCodec": video.get("codec_name", ""),
         "audioCodec": (audio or {}).get("codec_name", ""),

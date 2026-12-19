@@ -6,12 +6,20 @@ window.YH.utils = Object.freeze({
   $$(selector, parent = document) { return [...parent.querySelectorAll(selector)]; },
   uid() { return Math.random().toString(36).slice(2, 9); },
   stripQuote(text, words) {
+    const raw = typeof words === "string" ? words.trim() : "";
+    if (!raw) return text;
+    // 若整句原话本身就是纯标点，按原样移除；含有效文字时跳过拆分产生的孤立标点尾段（避免误删前文标点）。
+    if (!/[\p{L}\p{N}]/u.test(raw)) return text.replaceAll(raw, "");
     // Match the words even if Chinese punctuation or spacing was edited.
-    for (const part of words.split(/(?<=[。！？；])/u)) {
+    for (const part of raw.split(/(?<=[。！？；])/u)) {
       const trimmed = part.trim();
       const chars = trimmed.match(/[\p{L}\p{N}]/gu);
       if (!chars) continue;
-      if (chars.length < 2 || /[\p{S}]/u.test(trimmed)) {
+      if (chars.length === 1) {
+        text = text.replaceAll(trimmed, "").replaceAll(chars[0], "");
+        continue;
+      }
+      if (/[\p{S}]/u.test(trimmed)) {
         if (trimmed.length >= 2) text = text.replaceAll(trimmed, "");
         continue;
       }

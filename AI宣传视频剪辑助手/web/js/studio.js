@@ -766,7 +766,11 @@
     scenes = reels[preset.value].map(([start, key, title, line, motion, x, transition, length, words]) =>
       ({start, key, title, line, motion, x, y: .5, transition, length, words}));
     if (spotPickMode || spotDrag) leaveSpotPick();
-    if (restore) restoreSpots(); else clearSpots();
+    if (restore) {
+      restoreSpots();
+      const savedPromo = readPromoQuotes()[activePreset];
+      if (savedPromo && scenes[2]) scenes[2].promoQuote = savedPromo;
+    } else clearSpots();
     window.YH.annotations.reset(scenes, activePreset, restore);
     index = 0;
     status.textContent = "";
@@ -1223,13 +1227,19 @@
     const source = $("#filmSource").value.trim(), words = $("#filmInterview").value.trim();
     quote.hidden = !$("#filmConsent").checked || !source || !words;
     let changed = false;
-    for (const scene of scenes) {
+    for (let i = 0; i < scenes.length; i++) {
+      const scene = scenes[i];
       if (!scene.quote) continue;
       if (!quote.hidden && scene.quote.source === source && scene.quote.words === words) continue;
       const ref = scene.quote;
       if (!ref.titleEdited || window.YH.utils.stripQuote(scene.title, ref.words) !== scene.title) scene.title = ref.title;
       // The subtitle is an attributed field until withdrawal, even after edits.
       scene.line = ref.line;
+      if (scene.words && window.YH.utils.stripQuote(scene.words, ref.words) !== scene.words) {
+        scene.words = reels[activePreset]?.[i]?.[8] || "";
+        const scriptInput = $("#adScript").querySelectorAll("input")[i];
+        if (scriptInput) scriptInput.value = scene.words;
+      }
       delete scene.quote;
       changed = true;
     }
@@ -1872,10 +1882,14 @@
         },
         body: new Blob([pcm, ...chunks])
       });
-      if (!response.ok) return null;
+      if (!response.ok) {
+        const err = await response.json().catch(() => ({}));
+        throw new Error(err.error || `封装返回 HTTP ${response.status}`);
+      }
       return await response.blob();
     } catch (error) {
       if (signal.aborted) throw error;
+      lastWebCodecsError = error?.message || "封装失败";
       return null;
     } finally {
       try { if (encoder.state !== "closed") encoder.close(); } catch {}
@@ -1932,8 +1946,10 @@
     }
     return audioToPcmInt16(audio);
   }
+  let lastWebCodecsError = "";
   // 15 秒 MP4 直出：优先 EDL，其次 WebCodecs 封装，最后 MJPEG 流式合成
   async function produceFilm(signal, warn = true) {
+    lastWebCodecsError = "";
     const pcm = await exportPcm(warn);
     if (!pcm) return null;
     let blob = await tryExportEdl(pcm, signal).catch(err => {
@@ -1945,6 +1961,7 @@
       blob = await tryExportWebCodecs(pcm, signal);
     }
     if (!blob) {
+      if (lastWebCodecsError) status.textContent = `WebCodecs 档不可用（${lastWebCodecsError}），已回退到 JPEG 合成…`;
       const surface = getExportSurface();
       const parts = [pcm];
       let size = pcm.byteLength;

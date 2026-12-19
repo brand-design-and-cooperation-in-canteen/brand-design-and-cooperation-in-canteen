@@ -8,6 +8,7 @@ import json
 import math
 import os
 import struct
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -216,6 +217,36 @@ class PerfBackendUnitTests(unittest.TestCase):
             finally:
                 httpd.shutdown()
                 httpd.server_close()
+
+    def test_probe_parses_non_square_sar(self):
+        fake_out = json.dumps({
+            "format": {"duration": "4.0"},
+            "streams": [{"codec_type": "video", "width": 1080, "height": 1920,
+                         "avg_frame_rate": "24/1", "sample_aspect_ratio": "16:9", "codec_name": "h264"}],
+        }).encode("utf-8")
+        with patch.object(config, "FFPROBE", "ffprobe"), \
+                patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, stdout=fake_out, stderr=b"")):
+            info = media.probe(Path("sar.mp4"))
+        self.assertEqual(info["sar"], "16:9")
+        self.assertAlmostEqual(info["sarRatio"], 16 / 9, places=4)
+
+    def test_film_mux_uses_setts_bsf_and_fixed_timescale(self):
+        captured: list[list[str]] = []
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "film.mp4"
+            pcm = bytes(15 * 24000 * 2)
+            stream = io.BytesIO(pcm + b"\x00\x00\x00\x01\x67\x64\x00\x28")
+            with patch.object(config, "FFMPEG", "ffmpeg"), \
+                    patch.object(media, "run", side_effect=lambda args, **_: captured.append(args)), \
+                    patch.object(media, "check_studio_output"):
+                studio_export.export_mux_stream(stream, len(pcm) + 8, out, fps=24, width=1080, height=1920)
+        self.assertEqual(len(captured), 1)
+        cmd = captured[0]
+        self.assertIn("-bsf:v", cmd)
+        self.assertIn("setts=dts=N/24/TB:pts=N/24/TB", cmd)
+        self.assertIn("-video_track_timescale", cmd)
+        self.assertEqual(cmd[cmd.index("-video_track_timescale") + 1], "24000")
+        self.assertNotIn("-probesize", cmd)
 
 
 if __name__ == "__main__":

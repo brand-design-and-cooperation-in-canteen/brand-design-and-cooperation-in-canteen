@@ -90,9 +90,11 @@ window.YH.templates = (() => {
     plainObject(raw, "模板");
     if (raw.format !== FORMAT) fail("这不是盐火短片工程模板文件");
     if (raw.version !== VERSION) fail(`不支持的模板版本 ${raw.version}`);
-    const name = text(raw.name, MAX_NAME, "模板名");
-    if (!name) fail("模板名不能为空");
-    if (!name.replace(INVISIBLE, "").trim()) fail("模板名不能只包含控制符或零宽字符");
+    const rawName = text(raw.name, MAX_NAME, "模板名");
+    if (!rawName) fail("模板名不能为空");
+    // 剥离夹在可见字符中的不可见控制/零宽字符，避免下拉框出现视觉重名的两行。
+    const name = rawName.replace(INVISIBLE, "").trim();
+    if (!name) fail("模板名不能只包含控制符或零宽字符");
     const film = plainObject(raw.film, "模板装饰层");
     const credit = text(film.credit, 20, "署名");
     const location = text(film.location, 28, "门店落款");

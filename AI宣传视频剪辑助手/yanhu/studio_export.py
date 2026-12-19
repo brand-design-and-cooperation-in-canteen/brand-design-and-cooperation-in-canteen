@@ -158,11 +158,13 @@ def export_mux_stream(stream, content_length: int, output: Path, *,
 
     media.run([
         config.FFMPEG, "-y", "-v", "error", "-nostdin",
-        "-probesize", "65536", "-analyzeduration", "0",
-        "-framerate", str(fps), "-f", "h264", "-i", str(h264_path),
+        "-f", "h264", "-r", str(fps), "-i", str(h264_path),
         "-f", "s16le", "-ar", "24000", "-ac", "1", "-i", str(pcm_path),
-        "-t", "15", "-c:v", "copy", "-c:a", "aac", "-b:a", "128k", "-ar", "48000",
-        "-avoid_negative_ts", "make_zero", "-movflags", "+faststart", str(output),
+        "-t", "15", "-c:v", "copy",
+        "-bsf:v", f"setts=dts=N/{fps}/TB:pts=N/{fps}/TB",
+        "-video_track_timescale", str(fps * 1000),
+        "-c:a", "aac", "-b:a", "128k", "-ar", "48000",
+        "-movflags", "+faststart", str(output),
     ], timeout=60)
     media.check_studio_output(output, (width, height))
 
@@ -443,8 +445,15 @@ def export_edl(payload: dict, output: Path, *, studio_images: dict[str, str],
                 rem_start = offset
             chain = [
                 f"trim=start={rem_start:.6f}:duration={span:.6f},setpts=PTS-STARTPTS,fps={fps}",
-                _scene_framing_filter(sc, span, width, height, fps, is_image),
             ]
+            # 若素材像素宽高比 SAR != 1，先按显示比例还原为方形像素再取景，与浏览器 videoWidth/videoHeight 对齐。
+            try:
+                sar_ratio = float(media.probe(src_path).get("sarRatio") or 1.0)
+            except media.MediaError:
+                sar_ratio = 1.0
+            if abs(sar_ratio - 1.0) > 0.01:
+                chain.append("scale=trunc(iw*sar/2)*2:ih:flags=fast_bilinear,setsar=1")
+            chain.append(_scene_framing_filter(sc, span, width, height, fps, is_image))
             if grade_f:
                 chain.append(grade_f)
             chain.append(f"format=yuv420p,fps={fps},settb=1/24000,setsar=1")
