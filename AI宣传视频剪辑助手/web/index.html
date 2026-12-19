@@ -264,6 +264,7 @@
                 <button id="semanticAllBtn" class="button dark compact-button">✦ AI 理解</button>
                 <label class="button primary upload-button" for="fileInput">＋ 导入视频</label>
                 <button id="captureScreen" class="button ghost" type="button">录制屏幕</button>
+                <button id="captureCamera" class="button ghost" type="button">录制摄像头</button>
                 <input id="fileInput" type="file" accept="video/*" multiple hidden />
               </div>
               <label id="dropZone" class="drop-zone" for="fileInput">
@@ -625,6 +626,19 @@
       </main>
     </div>
 
+    <aside id="cameraPrompter" class="camera-prompter" hidden aria-label="采访提词">
+      <div class="camera-prompter-head">
+        <b>采访提词</b><small id="cameraPrompterSource"></small>
+        <div class="camera-prompter-tools">
+          <button type="button" class="button ghost" id="cameraPrev">上一行</button>
+          <button type="button" class="button ghost" id="cameraNext">下一行</button>
+          <button type="button" class="button ghost" id="cameraPrompterToggle">收起提词</button>
+        </div>
+      </div>
+      <ol id="cameraPrompterLines" class="camera-prompter-lines"></ol>
+      <video id="cameraPreview" class="camera-preview" playsinline muted></video>
+    </aside>
+
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
     <script src="./js/utils.js"></script>
     <script src="./js/subtitles.js"></script>
@@ -638,6 +652,7 @@
     <script src="./js/cutaways.js"></script>
     <script src="./app.js"></script>
     <script src="./capture.js"></script>
+    <script src="./camera.js"></script>
     <script src="./menu.js"></script>
     <script src="./js/promo.js"></script>
     <script src="./js/founder.js"></script>
