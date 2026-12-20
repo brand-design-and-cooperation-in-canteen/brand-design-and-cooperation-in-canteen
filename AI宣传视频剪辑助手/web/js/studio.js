@@ -466,6 +466,8 @@
     });
   }
 
+  const filmStyle = window.YH.filmStyle(() => { cachedFilm = null; draw(time); });
+
   function draw(t, target = ctx, skipFocus = false) {
     t = frameTime(t);
     const i = scenes.findIndex((_, j) => t < endAt(j) || j === scenes.length - 1);
@@ -480,6 +482,7 @@
     const exit = scenes[i + 1] ? ease((endAt(i) - t - overlap(scenes[i+1]) * .55) / .22) : 1;
     lettering(scene, enter * exit, closing, target);
     window.YH.annotations.draw(target, scene);
+    filmStyle.frame(target);
     if (!skipFocus && !exporting && !tracking && framingDetails.open) drawFocus(scene, t);
     return i;
   }
@@ -762,6 +765,7 @@
     $("#adBalance").textContent = "自动校正";
     cachedFilm = null;
     activePreset = preset.value;
+    filmStyle.reset(activePreset, restore);
     scenes?.forEach(footage.release);
     scenes = reels[preset.value].map(([start, key, title, line, motion, x, transition, length, words]) =>
       ({start, key, title, line, motion, x, y: .5, transition, length, words}));
@@ -1819,6 +1823,7 @@
         fps,
         width: FULL_W,
         height: FULL_H,
+        frame: filmStyle.edlFrame(FULL_W, FULL_H),
         scenes: scenePayload
       })
     });
@@ -1909,7 +1914,7 @@
     $("#adCancel").textContent = "取消";
   }
   function filmState() {
-    const key = JSON.stringify([activePreset, timing.value, activeTake?.greetingAt, locationInput.value,
+    const key = JSON.stringify([filmStyle.key(), activePreset, timing.value, activeTake?.greetingAt, locationInput.value,
       creditInput.value, volumeInput.value, speechLevelInput.value, Boolean(window.YH.annotations?.enabled),
       scenes.map(s => [s.start, s.key, s.title, s.line, s.motion, s.x, s.y, s.transition, s.length,
         s.fit, s.box, s.track, s.grade, s.live?.offset, s.live?.level, s.spot, s.annot])]);
