@@ -103,6 +103,13 @@
                 <label>同期声 <output id="adLiveLevel"></output><input id="adLiveGain" type="range" min="0" max="100" value="35"></label>
                 <button class="button ghost" id="adShotPlay">预览本镜</button>
               </div>
+              <div class="ad-tools">
+                <label>全片画框<select id="adBorder"><option value="">无画框</option><option value="#411e1a">枣红</option><option value="#ead9b7">米金</option><option value="#192520">墨绿</option></select></label>
+                <label>留边<select id="adInset"><option value="4">窄</option><option value="6">标准</option><option value="8">宽</option></select></label>
+                <label>圆角<select id="adRadius"><option value="0">直角</option><option value="42" selected>柔和</option><option value="84">大圆角</option></select></label>
+                <label><input id="adShadow" type="checkbox" checked>投影</label>
+                <button type="button" class="button ghost" id="adBorderUndo">撤销画框</button>
+              </div>
               <label>门店落款<input id="adLocation" maxlength="28" value="温江 · 自贡"></label>
               <label>封面与片中署名<input id="adCredit" maxlength="20" value="图文示意 · AI 辅助策划"></label>
               <label>配乐音量<input id="adVolume" type="range" min="0" max="100" value="0"></label>
@@ -679,6 +686,7 @@
     <script src="./js/framing.js"></script>
     <script src="./js/templates.js"></script>
     <script src="./js/annotations.js"></script>
+    <script src="./js/film-style.js"></script>
     <script src="./js/studio.js"></script>
     <script src="./js/vision-analysis.js"></script>
     <script src="./brand.js"></script>

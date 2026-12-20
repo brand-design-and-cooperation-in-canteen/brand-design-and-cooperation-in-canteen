@@ -316,6 +316,19 @@ def _feathered_wipe_filters(prev_lbl: str, next_lbl: str, cur_len: float, trans_
     ]
 
 
+def _read_layer(value: str, width: int, height: int) -> bytes:
+    if not isinstance(value, str) or len(value) > 2_000_000:
+        raise media.MediaError("短片图层无效")
+    try:
+        raw = base64.b64decode(value, validate=True)
+    except ValueError as exc:
+        raise media.MediaError("短片图层编码错误") from exc
+    if (not raw.startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
+            or raw[16:24] != width.to_bytes(4, "big") + height.to_bytes(4, "big")):
+        raise media.MediaError("短片图层尺寸错误")
+    return raw
+
+
 def export_edl(payload: dict, output: Path, *, studio_images: dict[str, str],
                assets_root: Path) -> None:
     """Tier 3: 声明式 EDL 服务端直出 15s 1080x1920 MP4。"""
@@ -503,6 +516,20 @@ def export_edl(payload: dict, output: Path, *, studio_images: dict[str, str],
                 filters.append(f"[{cur_lbl}][sc{i}]xfade=transition=fade:duration={trans_dur:.6f}:offset={offset:.6f},fps={fps},settb=1/24000,setsar=1,format=yuv420p[{out_lbl}]")
             cur_len = offset + next_span
         cur_lbl = out_lbl
+
+    frame = payload.get("frame")
+    if frame is not None:
+        if not isinstance(frame, dict) or frame.get("inset") not in (4, 6, 8):
+            raise media.MediaError("画框留边无效")
+        matte = _read_layer(frame.get("png"), width, height)
+        path = work / "frame.png"
+        path.write_bytes(matte)
+        idx = inputs.count("-i")
+        inputs.extend(["-i", str(path)])
+        dx, dy = (2 * round(n * frame["inset"] / 200) for n in (width, height))
+        filters.append(f"[{cur_lbl}]scale={width-2*dx}:{height-2*dy},pad={width}:{height}:{dx}:{dy},"
+                       f"setsar=1[inset];[inset][{idx}:v]overlay=0:0:repeatlast=1[framed]")
+        cur_lbl = "framed"
 
     target_frames = int(round(duration * fps))
     filters.append(
