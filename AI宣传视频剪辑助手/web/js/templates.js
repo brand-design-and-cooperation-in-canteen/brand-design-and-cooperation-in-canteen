@@ -19,8 +19,8 @@ window.YH.templates = (() => {
   // 属 Cf；再加 Default_Ignorable_Code_Point（含谚文填充符 U+115F/U+1160/U+3164/U+FFA0）与
   // 盲文空白 U+2800。Me（包围标记）同样要收：U+20DD 组合包围圆与 U+20DE 组合包围方在下拉里
   // 渲染成 0 列墨迹的空白项，U+1ABE 组合括弧只剩 2 列。判定只在「剥掉后什么都不剩」时拒绝，
-  // 带可见文字的名称不受影响；Co / Cn / Cs 渲染为可见豆腐块，不收（收 Co 会挡住图标字体的私用字符）。
-  const INVISIBLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Mn}\p{Me}\p{Default_Ignorable_Code_Point}\u2800]/gu;
+  // Windows 下拉框中的 U+1CBB、U+1CBC 也可能没有字形。其余未分配码位和私用区保持原样。
+  const INVISIBLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Mn}\p{Me}\p{Default_Ignorable_Code_Point}\u2800\u1CBB\u1CBC]/gu;
 
   function fail(message) { throw new Error(message); }
 
