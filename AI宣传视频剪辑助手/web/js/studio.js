@@ -466,7 +466,9 @@
     });
   }
 
-  const filmStyle = window.YH.filmStyle(() => { cachedFilm = null; draw(time); });
+  const redrawFilm = () => { cachedFilm = null; draw(time); };
+  const filmStyle = window.YH.filmStyle(redrawFilm);
+  const captions = window.YH.filmCaptions(redrawFilm, fps, duration);
 
   function draw(t, target = ctx, skipFocus = false) {
     t = frameTime(t);
@@ -482,6 +484,7 @@
     const exit = scenes[i + 1] ? ease((endAt(i) - t - overlap(scenes[i+1]) * .55) / .22) : 1;
     lettering(scene, enter * exit, closing, target);
     window.YH.annotations.draw(target, scene);
+    captions.draw(target, t, scenes);
     filmStyle.frame(target);
     if (!skipFocus && !exporting && !tracking && framingDetails.open) drawFocus(scene, t);
     return i;
@@ -766,6 +769,7 @@
     cachedFilm = null;
     activePreset = preset.value;
     filmStyle.reset(activePreset, restore);
+    captions.reset(activePreset, restore);
     scenes?.forEach(footage.release);
     scenes = reels[preset.value].map(([start, key, title, line, motion, x, transition, length, words]) =>
       ({start, key, title, line, motion, x, y: .5, transition, length, words}));
@@ -1271,6 +1275,7 @@
     } catch { /* 存储不可用时仅清理内存态 */ }
   }
   document.addEventListener("yh:interview-withdrawn", () => {
+    captions.clear();
     syncQuote();
     cachedFilm = null;
     const storedQuotes = new Set(Object.values(readPromoQuotes()).filter(q => typeof q === "string" && q.trim()));
@@ -1328,6 +1333,7 @@
   let engines = {};
   const timing = $("#adTiming"), tail = $("#adTail");
   const audition = window.YH.audition({stop, mix, rate, duration, select: buffer => {
+    if (voice !== buffer) captions.clear();
     voice = buffer;
     syncTiming();
   }});
@@ -1823,6 +1829,7 @@
         fps,
         width: FULL_W,
         height: FULL_H,
+        captions: captions.atlas(scenes),
         frame: filmStyle.edlFrame(FULL_W, FULL_H),
         scenes: scenePayload
       })
@@ -1914,7 +1921,7 @@
     $("#adCancel").textContent = "取消";
   }
   function filmState() {
-    const key = JSON.stringify([filmStyle.key(), activePreset, timing.value, activeTake?.greetingAt, locationInput.value,
+    const key = JSON.stringify([captions.key(scenes), filmStyle.key(), activePreset, timing.value, activeTake?.greetingAt, locationInput.value,
       creditInput.value, volumeInput.value, speechLevelInput.value, Boolean(window.YH.annotations?.enabled),
       scenes.map(s => [s.start, s.key, s.title, s.line, s.motion, s.x, s.y, s.transition, s.length,
         s.fit, s.box, s.track, s.grade, s.live?.offset, s.live?.level, s.spot, s.annot])]);
@@ -1934,6 +1941,7 @@
   }
   // 一份混音供所有导出共用；warn=false 时跳过音频告警（GIF 无声），用户放弃低电平提示时返回 null。
   async function exportPcm(warn = true) {
+    if (captions.missing()) throw new Error("请先导入逐词 SRT，或切换普通字幕样式");
     const audio = await mix();
     if (warn) {
       const {last, gapStart, gap} = audition.activity(audio);

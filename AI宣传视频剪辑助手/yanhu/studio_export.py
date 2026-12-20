@@ -317,7 +317,7 @@ def _feathered_wipe_filters(prev_lbl: str, next_lbl: str, cur_len: float, trans_
 
 
 def _read_layer(value: str, width: int, height: int) -> bytes:
-    if not isinstance(value, str) or len(value) > 2_000_000:
+    if not isinstance(value, str) or len(value) > 8_000_000:
         raise media.MediaError("短片图层无效")
     try:
         raw = base64.b64decode(value, validate=True)
@@ -327,6 +327,20 @@ def _read_layer(value: str, width: int, height: int) -> bytes:
             or raw[16:24] != width.to_bytes(4, "big") + height.to_bytes(4, "big")):
         raise media.MediaError("短片图层尺寸错误")
     return raw
+
+
+def _caption_crop(ranges: list, count: int) -> str:
+    if not isinstance(ranges, list) or not 1 <= len(ranges) <= 120:
+        raise media.MediaError("字幕条数错误")
+    previous = 0
+    terms = []
+    for index, pair in enumerate(ranges, 1):
+        if (not isinstance(pair, list) or len(pair) != 2 or any(type(n) is not int for n in pair)
+                or not previous <= pair[0] < pair[1] <= count):
+            raise media.MediaError("字幕帧范围错误")
+        previous = pair[1]
+        terms.append(f"{index}*between(n,{pair[0]},{previous-1})")
+    return "+".join(terms)
 
 
 def export_edl(payload: dict, output: Path, *, studio_images: dict[str, str],
@@ -516,6 +530,25 @@ def export_edl(payload: dict, output: Path, *, studio_images: dict[str, str],
                 filters.append(f"[{cur_lbl}][sc{i}]xfade=transition=fade:duration={trans_dur:.6f}:offset={offset:.6f},fps={fps},settb=1/24000,setsar=1,format=yuv420p[{out_lbl}]")
             cur_len = offset + next_span
         cur_lbl = out_lbl
+
+    captions = payload.get("captions")
+    if captions is not None:
+        if not isinstance(captions, dict):
+            raise media.MediaError("字幕格式错误")
+        expr = _caption_crop(captions.get("ranges"), round(duration * fps))
+        stride = captions.get("stride")
+        if type(stride) is not int or stride not in (112, 224) or (stride == 224 and len(captions["ranges"]) > 5):
+            raise media.MediaError("字幕行高错误")
+        image = _read_layer(captions.get("png"), 864, stride * (len(captions["ranges"]) + 1))
+        path = work / "captions.png"
+        path.write_bytes(image)
+        idx = inputs.count("-i")
+        inputs.extend(["-i", str(path)])
+        # Repeat the decoded atlas, then select one strip by absolute frame number.
+        filters.append(f"[{idx}:v]format=rgba,loop=loop=359:size=1:start=0,settb=1/24000,setpts=N/{fps}/TB,"
+                       f"crop=864:{stride}:0:'{stride}*({expr})'[cues]")
+        filters.append(f"[{cur_lbl}][cues]overlay=108:700:repeatlast=1[captioned]")
+        cur_lbl = "captioned"
 
     frame = payload.get("frame")
     if frame is not None:
